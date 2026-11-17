@@ -250,12 +250,12 @@ fn cmyk_to_rgb(cmyk_bytes: &[u8]) -> Vec<u8> {
 fn decode_ccitt(dict: &lopdf::Dictionary, raw_bytes: &[u8]) -> Option<Vec<u8>> {
     let decode_parms = extract_decode_parms(dict)?;
 
-    let width = decode_parms.get(b"Columns").ok()?.as_i64().ok()? as u16;
+    let width = decode_parms.get(b"Columns").ok()?.as_i64().ok()? as u32;
     let height = decode_parms
         .get(b"Rows")
         .ok()
         .and_then(|o| o.as_i64().ok())
-        .map(|v| v as u16);
+        .map(|v| v as u32);
 
     let k = decode_parms
         .get(b"K")
@@ -283,7 +283,7 @@ fn decode_ccitt(dict: &lopdf::Dictionary, raw_bytes: &[u8]) -> Option<Vec<u8>> {
     let pixel_data: Vec<u8> = rows.into_iter().flatten().collect();
 
     let meta = RawImageMeta {
-        width: width as u32,
+        width,
         height: pixel_data.len() as u32 / bytes_per_row as u32,
         bits_per_component: 1,
         channels: 1,
@@ -304,11 +304,11 @@ fn extract_decode_parms(dict: &lopdf::Dictionary) -> Option<&lopdf::Dictionary> 
 }
 
 /// Convert fax transition positions into a packed 1-bit byte array.
-fn pack_row_bits(transitions: &[u16], width: u16) -> Vec<u8> {
+fn pack_row_bits(transitions: &[u32], width: u32) -> Vec<u8> {
     let bytes_per_row = (width as usize).div_ceil(8);
     let mut row = vec![0u8; bytes_per_row];
 
-    let mut set_black_run = |start: u16, end: u16| {
+    let mut set_black_run = |start: u32, end: u32| {
         for col in start..end.min(width) {
             let byte_idx = col as usize / 8;
             let bit_idx = 7 - (col as usize % 8);
@@ -317,7 +317,7 @@ fn pack_row_bits(transitions: &[u16], width: u16) -> Vec<u8> {
     };
 
     let mut is_black = false;
-    let mut prev_pos: u16 = 0;
+    let mut prev_pos: u32 = 0;
 
     for &pos in transitions {
         if is_black {

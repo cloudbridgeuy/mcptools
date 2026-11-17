@@ -395,9 +395,7 @@ impl PdfBackend for LopdfBackend {
     }
 
     fn page_content(&self, page: PageId) -> Result<Vec<u8>, PdfError> {
-        self.doc
-            .get_page_content(page)
-            .map_err(|e| PdfError::Parse(format!("cannot get page content: {}", e)))
+        Ok(self.doc.get_page_content(page))
     }
 
     fn decode_content(&self, data: &[u8]) -> Result<Vec<ContentOp>, PdfError> {

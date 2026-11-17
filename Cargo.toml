@@ -54,12 +54,12 @@ md5 = "0.8.0"
 dirs-next = "2.0.0"
 urlencoding = "2.1.1"
 indicatif = "0.17"
-lopdf = "0.39"
+lopdf = "0.47"
 unicode-normalization = "0.1"
 pdf = { version = "0.1.0", path = "crates/pdf" }
 rand = "0.8"
 image = { version = "0.25", default-features = false, features = ["png"] }
-fax = "0.2"
+fax = "0.3"
 schemars = "1.2"
 jsonschema = "0.56"
 rquickjs = { version = "0.14", features = ["futures"] }
