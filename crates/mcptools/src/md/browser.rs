@@ -22,6 +22,7 @@ pub(super) fn launch_options() -> LaunchOptions<'static> {
         headless: false,
         args: vec![OsStr::new("--headless=new")],
         ignore_certificate_errors: false,
+        port: Some(0),
         ..LaunchOptions::default()
     }
 }

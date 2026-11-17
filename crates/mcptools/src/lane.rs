@@ -945,9 +945,12 @@ mod tests {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
 
+    const TEST_SUBPROCESS_BOUND: Duration = Duration::from_secs(300);
+
     async fn repository() -> (tempfile::TempDir, Runner, PathBuf) {
         let directory = tempfile::tempdir().unwrap();
-        let runner = Runner::new().unwrap();
+        let mut runner = Runner::new().unwrap();
+        runner.timeout = TEST_SUBPROCESS_BOUND;
         let root = directory.path().join("repo");
         std::fs::create_dir(&root).unwrap();
         runner

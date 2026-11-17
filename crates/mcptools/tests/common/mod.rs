@@ -1,6 +1,10 @@
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::time::Duration;
+
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(120);
 
 const CLEARED_ENV: [&str; 11] = [
     "RALPH_INBOX",
@@ -19,7 +23,7 @@ const CLEARED_ENV: [&str; 11] = [
 pub struct McpServer {
     child: Child,
     input: Option<ChildStdin>,
-    output: BufReader<ChildStdout>,
+    lines: Receiver<std::io::Result<String>>,
 }
 
 pub fn spawn_server(env: &[(&str, &str)]) -> std::io::Result<McpServer> {
@@ -31,16 +35,25 @@ pub fn spawn_server(env: &[(&str, &str)]) -> std::io::Result<McpServer> {
     for key in CLEARED_ENV {
         command.env_remove(key);
     }
+    command.env("MCPTOOLS_CONFIG", "/dev/null");
     for (key, value) in env {
         command.env(key, value);
     }
     let mut child = command.spawn()?;
     let input = child.stdin.take().expect("piped stdin");
     let output = BufReader::new(child.stdout.take().expect("piped stdout"));
+    let (sender, lines) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in output.lines() {
+            if sender.send(line).is_err() {
+                return;
+            }
+        }
+    });
     let mut server = McpServer {
         child,
         input: Some(input),
-        output,
+        lines,
     };
     server.send(&envelope("initialize", serde_json::json!({})))?;
     server.receive()?;
@@ -64,13 +77,21 @@ impl McpServer {
     }
 
     fn receive(&mut self) -> std::io::Result<serde_json::Value> {
-        let mut line = String::new();
-        if self.output.read_line(&mut line)? == 0 {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::UnexpectedEof,
-                "server closed stdout before sending a response",
-            ));
-        }
+        let line = match self.lines.recv_timeout(RESPONSE_TIMEOUT) {
+            Ok(line) => line?,
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "server closed stdout before sending a response",
+                ))
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    format!("server sent no response within {RESPONSE_TIMEOUT:?}"),
+                ))
+            }
+        };
         Ok(serde_json::from_str(line.trim())?)
     }
 

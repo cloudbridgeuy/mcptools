@@ -294,6 +294,7 @@ mod tests {
         assert!(!options.ignore_certificate_errors);
         assert!(!options.headless);
         assert!(options.sandbox);
+        assert_eq!(options.port, Some(0));
         assert_eq!(options.args, [std::ffi::OsStr::new("--headless=new")]);
     }
 

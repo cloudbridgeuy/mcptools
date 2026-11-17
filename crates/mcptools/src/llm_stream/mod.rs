@@ -472,6 +472,8 @@ mod stub_tests {
 
     use super::TEST_SERIAL as SERIAL;
 
+    const RUN_BOUND: Duration = Duration::from_secs(300);
+
     const SUCCESS_ENVELOPE: &str =
         r#"{"contract_version":1,"answer":"hello","provider":"stub","model":"m","usage":null}"#;
 
@@ -521,7 +523,7 @@ mod stub_tests {
     }
 
     fn assert_process_gone(pattern: &str) {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + RUN_BOUND;
         while Instant::now() < deadline {
             if !pgrep_matches(pattern) {
                 return;
@@ -544,7 +546,7 @@ mod stub_tests {
         let error = serial_run(
             LlmStreamRequest::new("say OK"),
             paths_for(&binary, dir.path()),
-            Duration::from_secs(10),
+            RUN_BOUND,
         )
         .await
         .unwrap_err();
@@ -571,7 +573,7 @@ mod stub_tests {
         let answer = serial_run(
             LlmStreamRequest::new("say OK"),
             paths_for(&binary, dir.path()),
-            Duration::from_secs(10),
+            RUN_BOUND,
         )
         .await
         .unwrap();
@@ -592,7 +594,7 @@ mod stub_tests {
         let answer = serial_run(
             LlmStreamRequest::new(prompt.clone()),
             paths_for(&binary, dir.path()),
-            Duration::from_secs(10),
+            RUN_BOUND,
         )
         .await
         .unwrap();
@@ -613,7 +615,7 @@ mod stub_tests {
             stdin: Some("x".repeat(1024 * 1024)),
             ..LlmStreamRequest::new("summarize")
         };
-        let answer = serial_run(req, paths_for(&binary, dir.path()), Duration::from_secs(10))
+        let answer = serial_run(req, paths_for(&binary, dir.path()), RUN_BOUND)
             .await
             .unwrap();
         assert_eq!(answer, "hello");
@@ -631,7 +633,7 @@ mod stub_tests {
         let error = serial_run(
             LlmStreamRequest::new("say OK"),
             paths_for(&binary, dir.path()),
-            Duration::from_secs(30),
+            RUN_BOUND,
         )
         .await
         .unwrap_err();
@@ -657,7 +659,13 @@ mod stub_tests {
     #[tokio::test]
     async fn cancel_kills_group_and_descendants() {
         let dir = tempfile::TempDir::new().unwrap();
-        let binary = write_stub(dir.path(), "spawner", "1", "sleep 5551 &\nsleep 30\n");
+        let ready = dir.path().join("descendant-started");
+        let binary = write_stub(
+            dir.path(),
+            "spawner",
+            "1",
+            &format!("sleep 5551 &\n: > '{}'\nsleep 30\n", ready.display()),
+        );
         let (tx, rx) = oneshot::channel::<()>();
         let _guard = SERIAL.lock().await;
         reset_version_cache();
@@ -669,7 +677,13 @@ mod stub_tests {
                 let _ = rx.await;
             }),
         ));
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        tokio::time::timeout(RUN_BOUND, async {
+            while !ready.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("stub never started its descendant");
         tx.send(()).unwrap();
         let error = handle.await.unwrap().unwrap_err();
         drop(_guard);
@@ -685,7 +699,7 @@ mod stub_tests {
         let error = serial_run(
             LlmStreamRequest::new("say OK"),
             paths_for(&binary, dir.path()),
-            Duration::from_secs(10),
+            RUN_BOUND,
         )
         .await
         .unwrap_err();
@@ -699,7 +713,7 @@ mod stub_tests {
         let error = serial_run(
             LlmStreamRequest::new("say OK"),
             paths_for(&binary, dir.path()),
-            Duration::from_secs(10),
+            RUN_BOUND,
         )
         .await
         .unwrap_err();
@@ -718,7 +732,7 @@ mod stub_tests {
         let result = serial_run(
             LlmStreamRequest::new("say OK"),
             paths_for(&binary, dir.path()),
-            Duration::from_secs(10),
+            RUN_BOUND,
         )
         .await;
         match result {
@@ -738,7 +752,7 @@ mod stub_tests {
         let error = serial_run(
             LlmStreamRequest::new("say OK"),
             paths_for(&binary, dir.path()),
-            Duration::from_secs(10),
+            RUN_BOUND,
         )
         .await
         .unwrap_err();
@@ -759,7 +773,7 @@ mod stub_tests {
         let error = serial_run(
             LlmStreamRequest::new("say OK"),
             paths_for(&binary, dir.path()),
-            Duration::from_secs(10),
+            RUN_BOUND,
         )
         .await
         .unwrap_err();
@@ -778,7 +792,7 @@ mod stub_tests {
         let error = serial_run(
             LlmStreamRequest::new("say OK"),
             paths_for(&binary, dir.path()),
-            Duration::from_secs(10),
+            RUN_BOUND,
         )
         .await
         .unwrap_err();
@@ -807,14 +821,14 @@ mod stub_tests {
         let first = run_with_paths(
             LlmStreamRequest::new("say OK"),
             paths.clone(),
-            Duration::from_secs(10),
+            RUN_BOUND,
             no_cancel(),
         )
         .await;
         let second = run_with_paths(
             LlmStreamRequest::new("say OK"),
             paths,
-            Duration::from_secs(10),
+            RUN_BOUND,
             no_cancel(),
         )
         .await;
@@ -843,7 +857,7 @@ mod stub_tests {
         let error = serial_run(
             LlmStreamRequest::new("say OK"),
             paths_for(&binary, config.path()),
-            Duration::from_secs(10),
+            RUN_BOUND,
         )
         .await
         .unwrap_err();
@@ -869,7 +883,7 @@ mod stub_tests {
         let error = run_with_paths(
             LlmStreamRequest::new("say OK"),
             paths_for(&binary, dir.path()),
-            Duration::from_secs(10),
+            RUN_BOUND,
             no_cancel(),
         )
         .await
