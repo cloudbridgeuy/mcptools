@@ -179,17 +179,21 @@ pub async fn view(arguments: Option<Value>) -> Result<Value, JsonRpcError> {
         }
         let mut pull = get(owner, repo, number).await?;
         let base = github::base_branch(&pull.pr).map_err(error)?;
-        let parent = if let Some(parent) = branches.get(base) {
+        let default_branch = github::default_branch(&pull.pr).unwrap_or_default();
+        let parent = if base == default_branch {
+            None
+        } else if let Some(parent) = branches.get(base) {
             *parent
         } else {
             let candidates = list(
                 owner,
                 repo,
                 "list_pull_requests",
-                json!({"state":"all","head":format!("{owner}:{base}")}),
+                json!({"state":"open","head":format!("{owner}:{base}")}),
             )
             .await?;
-            let parent = github::stack_parent(&candidates, number, base, owner, repo);
+            let parent =
+                github::stack_parent(&candidates, number, base, default_branch, owner, repo);
             branches.insert(base.to_owned(), parent);
             parent
         };

@@ -266,29 +266,32 @@ pub fn validate_input<'a>(
     }
 }
 
+pub fn default_branch(pr: &Value) -> Option<&str> {
+    pr["base"]["repo"]["default_branch"].as_str()
+}
+
 pub fn stack_parent(
     candidates: &[Value],
     current: u64,
     branch: &str,
+    default_branch: &str,
     owner: &str,
     repo: &str,
 ) -> Option<u64> {
+    if branch == default_branch {
+        return None;
+    }
     candidates
         .iter()
         .filter(|pr| {
-            pr["head"]["ref"] == branch
+            pr["state"].as_str() == Some("open")
+                && pr["head"]["ref"] == branch
                 && pr["head"]["repo"]["full_name"]
                     .as_str()
                     .is_none_or(|full| full.eq_ignore_ascii_case(&format!("{owner}/{repo}")))
         })
-        .filter_map(|pr| {
-            pr["number"]
-                .as_u64()
-                .filter(|number| *number != current)
-                .map(|number| (pr["state"].as_str() == Some("open"), number))
-        })
+        .filter_map(|pr| pr["number"].as_u64().filter(|number| *number != current))
         .max()
-        .map(|(_, number)| number)
 }
 
 pub fn page_items<'a>(method: &str, page: &'a Value) -> Result<&'a Vec<Value>, String> {
@@ -507,13 +510,53 @@ mod tests {
     }
 
     #[test]
-    fn parent_prefers_open_and_latest_number() {
+    fn parent_prefers_latest_open_number() {
         let prs = vec![
             json!({"number":1,"state":"open","head":{"ref":"branch"}}),
-            json!({"number":9,"state":"closed","head":{"ref":"branch"}}),
+            json!({"number":9,"state":"open","head":{"ref":"branch"}}),
             json!({"number":2,"state":"open","head":{"ref":"branch"}}),
         ];
-        assert_eq!(stack_parent(&prs, 3, "branch", "fake", "repo"), Some(2));
+        assert_eq!(
+            stack_parent(&prs, 3, "branch", "main", "fake", "repo"),
+            Some(9)
+        );
+    }
+
+    #[test]
+    fn parent_ignores_closed_and_merged() {
+        let prs = vec![
+            json!({"number":9,"state":"closed","head":{"ref":"branch"}}),
+            json!({"number":8,"state":"closed","merged_at":"2026-01-01T00:00:00Z","head":{"ref":"branch"}}),
+        ];
+        assert_eq!(
+            stack_parent(&prs, 3, "branch", "main", "fake", "repo"),
+            None
+        );
+    }
+
+    #[test]
+    fn closed_pr_headed_at_default_branch_is_not_parent() {
+        let prs = vec![json!({"number":7,"state":"closed","head":{"ref":"master"}})];
+        assert_eq!(
+            stack_parent(&prs, 3, "master", "master", "fake", "repo"),
+            None
+        );
+    }
+
+    #[test]
+    fn pr_into_default_branch_has_no_parent() {
+        let prs = vec![json!({"number":7,"state":"open","head":{"ref":"master"}})];
+        assert_eq!(
+            stack_parent(&prs, 3, "master", "master", "fake", "repo"),
+            None
+        );
+    }
+
+    #[test]
+    fn default_branch_read_from_base_repo() {
+        let pr = json!({"base":{"ref":"master","repo":{"default_branch":"master"}}});
+        assert_eq!(default_branch(&pr), Some("master"));
+        assert_eq!(default_branch(&json!({"base":{"ref":"x"}})), None);
     }
 
     #[test]
