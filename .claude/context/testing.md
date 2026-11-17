@@ -2,7 +2,7 @@
 
 Environment variables support scripting, testing, and CI/CD pipelines. Persistent settings can also use the file keys below.
 
-`MCPTOOLS_LANE_REPOS` stays operator-controlled environment only so agent-writable config cannot grant lane access. `RALPH_INBOX` stays operator-controlled because it grants an external notification write target. `CHROME` selects the runtime executable; `LLM_STREAM_BIN` is test-only. These have no config keys. `PORT` sets the Linear chart `--serve` port per invocation (default 0, ephemeral) and is outside this migration; `CALENDSYNC_DEV_URL` is development-only.
+`RALPH_INBOX` stays operator-controlled because it grants an external notification write target. `CHROME` selects the runtime executable; `LLM_STREAM_BIN` is test-only. These have no config keys. `PORT` sets the Linear chart `--serve` port per invocation (default 0, ephemeral) and is outside this migration; `CALENDSYNC_DEV_URL` is development-only.
 
 ## Global Variables
 

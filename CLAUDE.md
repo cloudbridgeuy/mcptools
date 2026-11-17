@@ -91,7 +91,6 @@ For detailed usage of each feature, see the context files:
 ### Infrastructure
 - **[Plan Canvas](.claude/context/diagram.md)** - `plan_write`, `plan_url`, `plan_close`, `plan_diff` (write tools require `allowWrites`), `plan_png`; canvas content is untrusted agent input (prompt injection)
 - **[Diagram Daemon](.claude/context/diagram-serve.md)** - Flags, token access, saves, retention, on-demand lifecycle (no boot service), security, licensing, and troubleshooting
-- **[Lanes](.claude/context/lanes.md)** - Native Git read-only listing/cleanup planning and guarded Worktrunk creation; operator-only `MCPTOOLS_LANE_REPOS` authorization
 - **[MCP Server](.claude/context/mcp-server.md)** - Server configuration; available tools
 - **[Gateway Recipes](.claude/context/gateway-recipes.md)** - Context7, Browse, Slack, Sentry, and Honeycomb OAuth setup
 - **[Upgrade](.claude/context/upgrade.md)** - Self-update mechanism; platform support
@@ -258,7 +257,7 @@ Call find_tools (task, --domain, or --list-domains). A domain list is how you pr
 - [Atlassian Quick Start](docs/ATLASSIAN_QUICK_START.md) - Quick reference
 
 
-Persistent settings can also be stored in `~/.config/mcptools/config.toml`; see the [config key mapping](.claude/context/mcp-server.md#upstream-gateway). `MCPTOOLS_LANE_REPOS` remains operator-controlled environment only so agent-writable config cannot grant lane access.
+Persistent settings can also be stored in `~/.config/mcptools/config.toml`; see the [config key mapping](.claude/context/mcp-server.md#upstream-gateway).
 Set `MCPTOOLS_CONFIG` to use another file. Protect credentials with `chmod 600`.
 CLI flags and per-call arguments override environment values, then file values, then built-in defaults; service settings override shared settings within each source.
 

@@ -61,11 +61,6 @@ fn direct_permissions_gate_write_and_spend_tools_in_all_stdio_modes() {
             serde_json::json!({"id": "GUZ-498"}),
         ),
         (
-            "lane_create",
-            "allowWrites",
-            serde_json::json!({"repo": "/", "branch": "topic", "base": "main"}),
-        ),
-        (
             "images_generate",
             "allowSpend",
             serde_json::json!({"prompt": "Offline"}),
@@ -80,8 +75,7 @@ fn direct_permissions_gate_write_and_spend_tools_in_all_stdio_modes() {
         without_jev_env(&mut command);
         command
             .env_remove("MCPTOOLS_DISCOVERY")
-            .env_remove("MCPTOOLS_CODE_MODE")
-            .env_remove("MCPTOOLS_LANE_REPOS");
+            .env_remove("MCPTOOLS_CODE_MODE");
         let mut requests = Vec::new();
         let mut id = 1;
         for (name, permission, input) in &tools {
@@ -154,7 +148,7 @@ fn plain_tools_list_advertises_only_each_direct_permission() {
             .as_object()
             .unwrap()
     };
-    for name in ["linear_issue_create", "linear_issue_delete", "lane_create"] {
+    for name in ["linear_issue_create", "linear_issue_delete"] {
         assert_eq!(properties(name)["allowWrites"]["type"], "boolean");
         assert!(!properties(name).contains_key("allowSpend"));
     }
@@ -250,90 +244,37 @@ fn no_flag_no_env_lists_all_tools() {
     );
 
     let tools = responses[0]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 121);
+    assert_eq!(tools.len(), 117);
 }
 
 #[test]
-fn lanes_are_discoverable_and_deny_unconfigured_access_in_all_modes() {
-    for mode in [None, Some("--discovery"), Some("--code-mode")] {
-        let mut command = Command::new(binary());
-        command.args(["mcp", "stdio"]);
-        if let Some(mode) = mode {
-            command.arg(mode);
-        }
-        without_jev_env(&mut command);
-        command
-            .env_remove("MCPTOOLS_DISCOVERY")
-            .env_remove("MCPTOOLS_CODE_MODE")
-            .env_remove("MCPTOOLS_LANE_REPOS");
-        let responses = run(
-            &mut command,
-            &[
-                request(
-                    1,
-                    "tools/call",
-                    serde_json::json!({"name":"find_tools", "arguments":{"domain":"lane"}}),
-                ),
-                request(
-                    2,
-                    "tools/call",
-                    serde_json::json!({"name":"lane_list", "arguments":{"repo":"/"}}),
-                ),
-                request(
-                    3,
-                    "tools/call",
-                    serde_json::json!({"name":"call_tool", "arguments":{"name":"lane_create", "input":{"repo":"/", "branch":"topic", "base":"main"}}}),
-                ),
-                request(
-                    4,
-                    "tools/call",
-                    serde_json::json!({"name":"lane_cleanup_plan", "arguments":{"repo":"/"}}),
-                ),
-                request(
-                    5,
-                    "tools/call",
-                    serde_json::json!({"name":"call_tool", "arguments":{"name":"lane_cleanup_plan", "input":{"repo":"/"}}}),
-                ),
-                request(
-                    6,
-                    "tools/call",
-                    serde_json::json!({"name":"execute", "arguments":{"code":"return await lane_cleanup_plan({repo:'/'});"}}),
-                ),
-            ],
-        );
-        let found = responses[0]["result"]["structuredContent"]["tools"]
-            .as_array()
-            .unwrap();
-        assert_eq!(found.len(), 4);
-        assert_eq!(found[0]["name"], "lane_list");
-        let declaration = found[0]["declaration"].as_str().unwrap();
-        assert!(declaration.contains("string | null"));
-        assert!(declaration.contains("\"unknown\""));
-        assert!(responses[1]["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("MCPTOOLS_LANE_REPOS"));
-        assert_eq!(responses[2]["result"]["isError"], true);
-        assert!(responses[2]["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("allowWrites"));
-        let plan = found
-            .iter()
-            .find(|tool| tool["name"] == "lane_cleanup_plan")
-            .unwrap();
-        assert!(plan["declaration"].as_str().unwrap().contains("laneIds"));
-        for index in [3, 4] {
-            assert!(responses[index]["error"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("MCPTOOLS_LANE_REPOS"));
-        }
-        assert!(
-            responses[5]["result"]["structuredContent"]["error"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("MCPTOOLS_LANE_REPOS")
-        );
-    }
+fn lane_domain_and_tools_do_not_exist() {
+    let mut catalog = Command::new(binary());
+    catalog.args(["mcp", "catalog"]);
+    let output = catalog.output().unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        !text.lines().any(|line| line.contains("lane")),
+        "catalog still lists lane tools"
+    );
+
+    let mut command = Command::new(binary());
+    command.args(["mcp", "stdio"]);
+    without_jev_env(&mut command);
+    let responses = run(
+        &mut command,
+        &[request(
+            1,
+            "tools/call",
+            serde_json::json!({"name":"find_tools", "arguments":{"domain":"lane"}}),
+        )],
+    );
+    let found = responses[0]["result"]["structuredContent"]["tools"]
+        .as_array()
+        .map_or(0, Vec::len);
+    assert_eq!(found, 0, "lane domain still discoverable");
+
+    let cli = Command::new(binary()).arg("lane").output().unwrap();
+    assert!(!cli.status.success());
+    assert!(String::from_utf8_lossy(&cli.stderr).contains("unrecognized subcommand"));
 }

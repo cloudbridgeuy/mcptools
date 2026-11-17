@@ -900,30 +900,6 @@ fn md_timeout_env_and_flag_precede_file() {
 }
 
 #[test]
-fn lane_repos_is_rejected_by_config_check() {
-    let home = tempfile::tempdir().unwrap();
-    let path = home.path().join("config.toml");
-    for text in [
-        "lane_repos = ['/tmp']",
-        "lane-repos = ['/tmp']",
-        "[mcp]\nlane_repos = ['/tmp']",
-        "[mcp]\nlane-repos = ['/tmp']",
-        "[lane]\nrepos = ['/tmp']",
-        "[general]\nlane_repos = ['/tmp']",
-        "[diagram]\nlane_repos = ['/tmp']",
-        "[md]\nlane_repos = ['/tmp']",
-    ] {
-        std::fs::write(&path, text).unwrap();
-        let output = command(home.path())
-            .env("MCPTOOLS_CONFIG", &path)
-            .args(["config", "check"])
-            .output()
-            .unwrap();
-        assert!(!output.status.success(), "accepted {text}");
-    }
-}
-
-#[test]
 fn general_verbose_file_and_environment_precedence() {
     let home = tempfile::tempdir().unwrap();
     let path = home.path().join("config.toml");

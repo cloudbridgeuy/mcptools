@@ -968,22 +968,6 @@ mod runtime_config_regressions {
     }
 
     #[test]
-    fn lane_repos_is_rejected_in_every_runtime_section() {
-        for text in [
-            "lane_repos = ['/tmp']",
-            "lane-repos = ['/tmp']",
-            "[mcp]\nlane_repos = ['/tmp']",
-            "[mcp]\nlane-repos = ['/tmp']",
-            "[lane]\nrepos = ['/tmp']",
-            "[general]\nlane_repos = ['/tmp']",
-            "[diagram]\nlane_repos = ['/tmp']",
-            "[md]\nlane_repos = ['/tmp']",
-        ] {
-            assert!(parse(text).is_err(), "accepted {text}");
-        }
-    }
-
-    #[test]
     fn http_allowed_hosts_file_and_empty_defaults() {
         let config = parse("[http]\nallowed_hosts = ['EXAMPLE.com', 'files.slack.com']").unwrap();
         assert_eq!(

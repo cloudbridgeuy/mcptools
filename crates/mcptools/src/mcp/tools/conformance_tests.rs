@@ -26,10 +26,6 @@ fn roundtrip_by_tool(tool: &str, value: &serde_json::Value) -> serde_json::Value
         "plan_url" => roundtrip::<mcptools_core::plan_store::UrlOutput>(value),
         "plan_diff" => roundtrip::<mcptools_core::plan_store::DiffOutput>(value),
         "plan_png" => roundtrip::<mcptools_core::plan_store::PngOutput>(value),
-        "lane_list" => roundtrip::<mcptools_core::lane::ListOutput>(value),
-        "lane_cleanup_plan" => roundtrip::<mcptools_core::lane::CleanupPlanOutput>(value),
-        "lane_cleanup_apply" => roundtrip::<mcptools_core::lane::CleanupApplyOutput>(value),
-        "lane_create" => roundtrip::<mcptools_core::lane::CreateOutput>(value),
         "gateway_status" => roundtrip::<mcptools_core::gateway_login::StatusOutput>(value),
         "gateway_login" => roundtrip::<mcptools_core::gateway_login::LoginOutput>(value),
         "jira_status_list" => {

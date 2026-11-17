@@ -72,7 +72,7 @@ Unknown sections and keys fail validation. CLI flags and per-call arguments over
 | `[http].allowed_hosts` | `MCPTOOLS_HTTP_ALLOWED_HOSTS` (comma-separated override) |
 | `[gateway].timeout_secs`, `[[gateway.upstreams]].timeout_secs` | None (config only) |
 
-`MCPTOOLS_LANE_REPOS` remains operator-controlled environment only: an agent that can write user config must not grant itself lane access. Unknown-field validation rejects root `lane-repos` or `lane_repos`, `[mcp].lane_repos`, and `[lane]`. `CHROME` remains the executable override; `RALPH_INBOX` remains operator-controlled because it grants an external notification write target. `LLM_STREAM_BIN` is test-only. Platform selectors such as `MCPTOOLS_CONFIG`, `XDG_CONFIG_HOME`, `HOME`, `XDG_DATA_HOME`, `APPDATA`, and `PATH` remain environment only, as do terminal autodetection variables `TERM`, `TERM_PROGRAM`, `KITTY_WINDOW_ID`, and `TMUX`. `PORT` sets the Linear chart `--serve` port per invocation (default 0, ephemeral) and is outside this migration; `CALENDSYNC_DEV_URL` is development-only. `HN_ITEM`, `HN_LIMIT`, `MD_URL`, `MD_SELECTOR`, `MD_STRATEGY`, `MD_INDEX`, `MD_PAGINATED`, `MD_OFFSET`, `MD_LIMIT`, `MD_PAGE`, and `MD_OUTPUT` remain per-invocation environment arguments.
+`CHROME` remains the executable override; `RALPH_INBOX` remains operator-controlled because it grants an external notification write target. `LLM_STREAM_BIN` is test-only. Platform selectors such as `MCPTOOLS_CONFIG`, `XDG_CONFIG_HOME`, `HOME`, `XDG_DATA_HOME`, `APPDATA`, and `PATH` remain environment only, as do terminal autodetection variables `TERM`, `TERM_PROGRAM`, `KITTY_WINDOW_ID`, and `TMUX`. `PORT` sets the Linear chart `--serve` port per invocation (default 0, ephemeral) and is outside this migration; `CALENDSYNC_DEV_URL` is development-only. `HN_ITEM`, `HN_LIMIT`, `MD_URL`, `MD_SELECTOR`, `MD_STRATEGY`, `MD_INDEX`, `MD_PAGINATED`, `MD_OFFSET`, `MD_LIMIT`, `MD_PAGE`, and `MD_OUTPUT` remain per-invocation environment arguments.
 
 ```toml
 [[gateway.upstreams]]
@@ -383,17 +383,6 @@ non-meta tools. No CLI aliases or general `view` → `get` rewrite exists.
 | `linear_state_list` | List workflow states in a team |
 | `linear_label_list` | List labels in a team |
 | `linear_cycle_list` | List cycles in a team |
-
-### Lanes
-
-| Tool | Description |
-|------|-------------|
-| `lane_list` | Read native Git worktree state and registered ownership in an operator-permitted repository |
-| `lane_cleanup_plan` | Read-only advisory removal eligibility with typed blockers and bounded ignored-path evidence; no approval token |
-| `lane_cleanup_apply` | Replan, then remove only eligible worktrees, merged local branches, and matching ownership records without force; destructive write tool |
-| `lane_create` | Create one guarded Worktrunk lane from an existing local base branch; write tool |
-
-All four deny access when the operator-controlled server environment `MCPTOOLS_LANE_REPOS` is unset or empty. Set an exact canonical path list, or explicitly set the whole value to `'*'` to authorize all otherwise-supported repository roots. Mixed wildcard/path lists and whitespace wildcards are invalid; repository-root, containment, identity, and executable-filter guards remain unchanged. Requests and repository configuration cannot opt in. `lane_create` and `lane_cleanup_apply` need `allowWrites: true` in direct `tools/call`, `call_tool`, and `execute`; apply has `destructiveHint: true`. `lane_cleanup_plan` is Read and needs neither write nor spend permission. Omit `laneIds` to assess all registered worktrees, or pass 1 to 100 unique managed IDs; unknown IDs fail. Apply always replans and skips every blocked lane. It uses non-force Git worktree and merged-branch deletion, removes the matching ownership record last, and reports possible partial mutation on failure. No merge or push tools exist. CLI exposes the same apply operation as `mcptools lane cleanup --repo <absolute-root> [--lane-id <id> ...]`. See [Lanes](lanes.md).
 
 ### Gateway
 

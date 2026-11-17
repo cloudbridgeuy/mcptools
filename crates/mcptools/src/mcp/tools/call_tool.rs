@@ -129,15 +129,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cleanup_plan_dispatches_without_write_or_spend_permission() {
-        let error = call(json!({"name":"lane_cleanup_plan", "input":{}}))
-            .await
-            .unwrap_err();
-        assert_eq!(error.code, -32602);
-        assert!(error.message.starts_with("Invalid arguments"));
-    }
-
-    #[tokio::test]
     async fn http_get_requires_allow_writes() {
         let result = call(
             json!({"name":"http_request", "input":{"method":"GET", "url":"http://127.0.0.1/"}}),
@@ -172,44 +163,6 @@ mod tests {
         assert_eq!(
             result["content"][0]["text"],
             json!("linear_issue_delete is a write tool; pass allowWrites: true to call_tool")
-        );
-    }
-
-    #[tokio::test]
-    async fn lane_create_requires_write_permission_before_dispatch() {
-        let denied = call(json!({"name":"lane_create", "input":{}}))
-            .await
-            .unwrap();
-        assert_eq!(denied["isError"], true);
-        assert!(denied["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("allowWrites"));
-        assert_eq!(
-            call(json!({"name":"lane_create", "input":{}, "allowWrites":true}))
-                .await
-                .unwrap_err()
-                .code,
-            -32602
-        );
-    }
-
-    #[tokio::test]
-    async fn lane_cleanup_apply_requires_write_permission_before_dispatch() {
-        let denied = call(json!({"name":"lane_cleanup_apply", "input":{}}))
-            .await
-            .unwrap();
-        assert_eq!(denied["isError"], true);
-        assert!(denied["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("allowWrites"));
-        assert_eq!(
-            call(json!({"name":"lane_cleanup_apply", "input":{}, "allowWrites":true}))
-                .await
-                .unwrap_err()
-                .code,
-            -32602
         );
     }
 

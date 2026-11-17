@@ -66,14 +66,6 @@ licensing does not grant a tldraw production license.
 Canonical references: [tools and storage](.claude/context/diagram.md),
 [daemon flags, security, retention, licensing, and troubleshooting](.claude/context/diagram-serve.md).
 
-### Requirement: Lane authorization and ownership
-`lane_list`, `lane_cleanup_plan`, `lane_cleanup_apply`, and `lane_create` require an exact canonical repository-root allowlist in the operator-controlled server environment `MCPTOOLS_LANE_REPOS`, or the exact whole value `'*'` to authorize all otherwise-supported roots; unset or empty denies all four. Wildcard mode broadens operator trust, not supported root types or other safety guards. Mixed wildcard/path lists and whitespace wildcards are invalid. Repository files and request arguments cannot authorize access. Listing and cleanup use native Git because Worktrunk JSON listing writes and prunes repository caches. Creation uses isolated Worktrunk 0.77.0 with hooks disabled. Ownership requires registered filesystem identities and the creation commit's ancestry; unfamiliar identities remain unmanaged. Cleanup plans are read-only advisory observations, not approval tokens or atomic snapshots; dirty, ignored, locked, missing, unmanaged, unmerged, changed, and unknown lanes are blocked. Apply replans, removes only eligible worktrees and merged local branches without force, then removes matching ownership records. MCP apply is a destructive Write gated by `allowWrites`; CLI is `mcptools lane cleanup`. See [Lanes](.claude/context/lanes.md).
-
-#### Scenario: Partial creation
-- **WHEN** Worktrunk creation starts but creation verification or durable registration fails
-- **THEN** return `PARTIAL_MUTATION_POSSIBLE` with requested path and branch, plus actual identity when reported
-- **AND** do not delete, roll back, or retry creation
-
 ### Requirement: Discovery mode tool list
 The `--discovery` flag or `MCPTOOLS_DISCOVERY=true` starts the MCP server in **Discovery mode** on stdio and SSE. `MCPTOOLS_DISCOVERY` also accepts `y`, `yes`, `t`, `true`, `on`, `1`, `n`, `no`, `f`, `false`, `off`, and `0`, in upper or lower case. `tools/call` accepts every registered tool name in every mode; direct Write calls require `allowWrites: true` and direct Spend calls require `allowSpend: true` in the arguments object.
 
