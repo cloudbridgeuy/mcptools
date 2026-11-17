@@ -817,9 +817,46 @@ pub struct JiraUser {
     pub email_address: Option<String>,
 }
 
-/// User search response from Jira API - the API returns a bare array
-/// See: https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-user-search/#api-rest-api-3-users-search-get
-pub type JiraUserSearchResponse = Vec<JiraUser>;
+pub fn parse_user_search_response(body: &str) -> Result<Vec<JiraUser>, String> {
+    let value: serde_json::Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
+    let list = match value {
+        serde_json::Value::Array(_) => value,
+        serde_json::Value::Object(mut map) => {
+            match map.remove("values").or_else(|| map.remove("users")) {
+                Some(list) => list,
+                None => return Ok(Vec::new()),
+            }
+        }
+        other => return Err(format!("unexpected user search response: {other}")),
+    };
+    serde_json::from_value(list).map_err(|e| e.to_string())
+}
+
+pub fn find_user_by_email<'a>(users: &'a [JiraUser], email: &str) -> Option<&'a JiraUser> {
+    let wanted = email.to_lowercase();
+    let email_of = |u: &JiraUser| u.email_address.as_deref().map(str::to_lowercase);
+    users
+        .iter()
+        .find(|u| email_of(u).is_some_and(|e| e == wanted))
+        .or_else(|| {
+            users
+                .iter()
+                .find(|u| email_of(u).is_some_and(|e| e.contains(&wanted)))
+        })
+}
+
+pub fn find_user_by_name<'a>(users: &'a [JiraUser], name: &str) -> Option<&'a JiraUser> {
+    let wanted = name.to_lowercase();
+    let name_of = |u: &JiraUser| u.display_name.as_deref().map(str::to_lowercase);
+    users
+        .iter()
+        .find(|u| name_of(u).is_some_and(|n| n == wanted))
+        .or_else(|| {
+            users.iter().find(|u| {
+                name_of(u).is_some_and(|n| wanted.split_whitespace().all(|w| n.contains(w)))
+            })
+        })
+}
 
 #[derive(Debug, Serialize, Clone, Deserialize, PartialEq, JsonSchema)]
 pub struct FieldUpdateResult {
@@ -845,6 +882,19 @@ pub enum AssigneeIdentifier {
     CurrentUser,
 }
 
+fn is_account_id(input: &str) -> bool {
+    if input.contains(' ') {
+        return false;
+    }
+    if let Some((prefix, rest)) = input.split_once(':') {
+        return !prefix.is_empty()
+            && prefix.chars().all(|c| c.is_ascii_digit())
+            && !rest.is_empty()
+            && rest.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    }
+    input.len() > 10 && input.chars().all(|c| c.is_alphanumeric())
+}
+
 /// Parse assignee string to identify its format
 ///
 /// # Arguments
@@ -863,9 +913,7 @@ pub fn parse_assignee_identifier(input: &str) -> AssigneeIdentifier {
         return AssigneeIdentifier::Email(input.to_string());
     }
 
-    // Check if it looks like a Jira accountId (typically starts with a number or is alphanumeric)
-    // Jira accountIds often have a specific format, but we'll be lenient here
-    if input.len() > 10 && !input.contains(' ') && input.chars().all(|c| c.is_alphanumeric()) {
+    if is_account_id(input) {
         return AssigneeIdentifier::AccountId(input.to_string());
     }
 
@@ -3528,6 +3576,94 @@ mod tests {
         assert_eq!(result[1].comment_id, "2");
         assert_eq!(result[1].ticket_key, "PROJ-1");
         assert_eq!(result[1].author, None);
+    }
+
+    #[test]
+    fn parse_user_search_accepts_bare_array() {
+        let body = r#"[{"accountId":"a1","displayName":"Ann","emailAddress":"ann@x.io"}]"#;
+        let users = parse_user_search_response(body).unwrap();
+        assert_eq!(users.len(), 1);
+        assert_eq!(users[0].account_id, "a1");
+    }
+
+    #[test]
+    fn parse_user_search_accepts_values_object() {
+        let body = r#"{"startAt":0,"maxResults":50,"total":1,"isLast":true,"values":[{"accountId":"a2","displayName":"Bob"}]}"#;
+        let users = parse_user_search_response(body).unwrap();
+        assert_eq!(users[0].account_id, "a2");
+    }
+
+    #[test]
+    fn parse_user_search_accepts_users_object() {
+        let body = r#"{"users":[{"accountId":"a3"}]}"#;
+        let users = parse_user_search_response(body).unwrap();
+        assert_eq!(users[0].account_id, "a3");
+    }
+
+    #[test]
+    fn parse_user_search_empty_object_is_empty() {
+        assert!(parse_user_search_response("{}").unwrap().is_empty());
+    }
+
+    #[test]
+    fn parse_user_search_rejects_garbage() {
+        assert!(parse_user_search_response("\"nope\"").is_err());
+    }
+
+    #[test]
+    fn parse_assignee_identifier_colon_account_id() {
+        let input = "712020:1b2c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c5d";
+        assert_eq!(
+            parse_assignee_identifier(input),
+            AssigneeIdentifier::AccountId(input.to_string())
+        );
+    }
+
+    #[test]
+    fn parse_assignee_identifier_hex24_account_id() {
+        let hex = "5b10a2844c20165700ab21ac";
+        assert_eq!(hex.len(), 24);
+        assert_eq!(
+            parse_assignee_identifier(hex),
+            AssigneeIdentifier::AccountId(hex.to_string())
+        );
+    }
+
+    fn sample_users() -> Vec<JiraUser> {
+        vec![
+            JiraUser {
+                account_id: "a1".into(),
+                display_name: Some("Luis Ramirez".into()),
+                email_address: Some("luis@x.io".into()),
+            },
+            JiraUser {
+                account_id: "a2".into(),
+                display_name: Some("Ann Lee".into()),
+                email_address: None,
+            },
+        ]
+    }
+
+    #[test]
+    fn find_user_by_name_is_case_insensitive_word_match() {
+        let users = sample_users();
+        assert_eq!(
+            find_user_by_name(&users, "luis ramirez")
+                .unwrap()
+                .account_id,
+            "a1"
+        );
+        assert!(find_user_by_name(&users, "zed").is_none());
+    }
+
+    #[test]
+    fn find_user_by_email_matches_exact_then_partial() {
+        let users = sample_users();
+        assert_eq!(
+            find_user_by_email(&users, "LUIS@x.io").unwrap().account_id,
+            "a1"
+        );
+        assert!(find_user_by_email(&users, "ann@x.io").is_none());
     }
 }
 

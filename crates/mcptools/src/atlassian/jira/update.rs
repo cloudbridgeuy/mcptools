@@ -3,11 +3,13 @@ use crate::prelude::*;
 use clap::Args;
 use colored::Colorize;
 use mcptools_core::atlassian::jira::{
-    build_update_payload, find_transition_by_status, markdown_to_adf, parse_assignee_identifier,
-    update_payload_results, AssigneeIdentifier, FieldUpdateResult, IssueFieldOptions,
-    JiraUserSearchResponse, UpdateOutput,
+    build_update_payload, find_transition_by_status, find_user_by_email, find_user_by_name,
+    markdown_to_adf, parse_assignee_identifier, parse_user_search_response, update_payload_results,
+    AssigneeIdentifier, FieldUpdateResult, IssueFieldOptions, JiraUser, UpdateOutput,
 };
 use prettytable::row;
+
+const USER_SEARCH_PAGE_SIZE: usize = 50;
 
 #[derive(Args, Debug, Clone)]
 pub struct UpdateOptions {
@@ -211,7 +213,7 @@ pub async fn update_ticket_data(
 }
 
 /// Look up assignee account ID from email, display name, account ID, or special "me" keyword
-async fn lookup_assignee(
+pub(super) async fn lookup_assignee(
     client: &reqwest::Client,
     base_url: &str,
     assignee_input: &str,
@@ -226,161 +228,82 @@ async fn lookup_assignee(
     }
 }
 
-/// Search for user by email address
+async fn search_users_page(
+    client: &reqwest::Client,
+    base_url: &str,
+    query: &str,
+    start_at: usize,
+) -> Result<Vec<JiraUser>> {
+    let url = format!(
+        "{base_url}/rest/api/3/users/search?query={}&startAt={}&maxResults={}",
+        urlencoding::encode(query),
+        start_at,
+        USER_SEARCH_PAGE_SIZE
+    );
+
+    let response = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| eyre!("Failed to search for user: {}", e))?;
+
+    if !response.status().is_success() {
+        let status = response.status();
+        let body = response.text().await.unwrap_or_default();
+        return Err(eyre!("Jira user search error [{}]: {}", status, body));
+    }
+
+    let body_text = response
+        .text()
+        .await
+        .map_err(|e| eyre!("Failed to read user search response: {}", e))?;
+
+    parse_user_search_response(&body_text)
+        .map_err(|e| eyre!("Failed to parse user search response: {}", e))
+}
+
+async fn search_user(
+    client: &reqwest::Client,
+    base_url: &str,
+    query: &str,
+    pick: for<'a> fn(&'a [JiraUser], &str) -> Option<&'a JiraUser>,
+) -> Result<Option<String>> {
+    let mut start_at = 0;
+    loop {
+        let users = search_users_page(client, base_url, query, start_at).await?;
+        if users.is_empty() {
+            return Ok(None);
+        }
+        if let Some(user) = pick(&users, query) {
+            return Ok(Some(user.account_id.clone()));
+        }
+        start_at += USER_SEARCH_PAGE_SIZE;
+    }
+}
+
 async fn search_user_by_email(
     client: &reqwest::Client,
     base_url: &str,
     email: &str,
 ) -> Result<String> {
-    let mut start_at = 0;
-    const MAX_RESULTS: usize = 50;
-
-    loop {
-        let url = format!(
-            "{base_url}/rest/api/3/users/search?query={}&startAt={}&maxResults={}",
-            urlencoding::encode(email),
-            start_at,
-            MAX_RESULTS
-        );
-
-        let response = client
-            .get(&url)
-            .send()
-            .await
-            .map_err(|e| eyre!("Failed to search for user by email: {}", e))?;
-
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().await.unwrap_or_default();
-            return Err(eyre!("Jira user search error [{}]: {}", status, body));
-        }
-
-        let body_text = response
-            .text()
-            .await
-            .map_err(|e| eyre!("Failed to read user search response: {}", e))?;
-
-        let users: JiraUserSearchResponse = serde_json::from_str(&body_text)
-            .map_err(|e| eyre!("Failed to parse user search response: {}", e))?;
-
-        // If no results in this page, stop searching
-        if users.is_empty() {
-            break;
-        }
-
-        // First try to find an exact match on email (case-insensitive)
-        let exact_match = users.iter().find(|u| {
-            u.email_address
-                .as_ref()
-                .map(|ea| ea.eq_ignore_ascii_case(email))
-                .unwrap_or(false)
-        });
-
-        if let Some(user) = exact_match {
-            return Ok(user.account_id.clone());
-        }
-
-        // If no exact match, try partial match
-        let partial_match = users.iter().find(|u| {
-            u.email_address
-                .as_ref()
-                .map(|ea| ea.to_lowercase().contains(&email.to_lowercase()))
-                .unwrap_or(false)
-        });
-
-        if let Some(user) = partial_match {
-            return Ok(user.account_id.clone());
-        }
-
-        // Move to next page
-        start_at += MAX_RESULTS;
-    }
-
-    Err(eyre!("No user found with email: {}", email))
+    search_user(client, base_url, email, find_user_by_email)
+        .await?
+        .ok_or_else(|| eyre!("No user found with email: {}", email))
 }
 
-/// Search for user by display name
 async fn search_user_by_name(
     client: &reqwest::Client,
     base_url: &str,
     name: &str,
 ) -> Result<String> {
-    let mut start_at = 0;
-    const MAX_RESULTS: usize = 50;
-
-    loop {
-        let url = format!(
-            "{base_url}/rest/api/3/users/search?query={}&startAt={}&maxResults={}",
-            urlencoding::encode(name),
-            start_at,
-            MAX_RESULTS
-        );
-
-        let response = client
-            .get(&url)
-            .send()
-            .await
-            .map_err(|e| eyre!("Failed to search for user by name: {}", e))?;
-
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().await.unwrap_or_default();
-            return Err(eyre!("Jira user search error [{}]: {}", status, body));
-        }
-
-        let body_text = response
-            .text()
-            .await
-            .map_err(|e| eyre!("Failed to read user search response: {}", e))?;
-
-        let users: JiraUserSearchResponse = serde_json::from_str(&body_text)
-            .map_err(|e| eyre!("Failed to parse user search response: {}", e))?;
-
-        // If no results in this page, stop searching
-        if users.is_empty() {
-            break;
-        }
-
-        // First try to find an exact match on display name (case-insensitive)
-        let exact_match = users.iter().find(|u| {
-            u.display_name
-                .as_ref()
-                .map(|dn| dn.eq_ignore_ascii_case(name))
-                .unwrap_or(false)
-        });
-
-        if let Some(user) = exact_match {
-            return Ok(user.account_id.clone());
-        }
-
-        // If no exact match, try case-insensitive word matching (handles "luis ramirez" vs "Luis Ramirez")
-        let word_match = users.iter().find(|u| {
-            if let Some(dn) = u.display_name.as_ref() {
-                let dn_lower = dn.to_lowercase();
-                let name_lower = name.to_lowercase();
-
-                // Check if all words from search are in the display name
-                name_lower
-                    .split_whitespace()
-                    .all(|word| dn_lower.contains(word))
-            } else {
-                false
-            }
-        });
-
-        if let Some(user) = word_match {
-            return Ok(user.account_id.clone());
-        }
-
-        // Move to next page
-        start_at += MAX_RESULTS;
-    }
-
-    // User not found in any search result pages
-    Err(eyre!(
-        "No user found with name '{}'. User may be inactive, deactivated, or not in the system.",
-        name
-    ))
+    search_user(client, base_url, name, find_user_by_name)
+        .await?
+        .ok_or_else(|| {
+            eyre!(
+                "No user found with name '{}'. User may be inactive, deactivated, or not in the system.",
+                name
+            )
+        })
 }
 
 /// Get the current user's account ID from Jira
