@@ -150,8 +150,7 @@ pub async fn run(app: App, _global: crate::Global) -> Result<()> {
                 if images.is_empty() {
                     return Err(eyre!("No images found"));
                 }
-                use rand::Rng;
-                let idx = rand::thread_rng().gen_range(0..images.len());
+                let idx = rand::random_range(0..images.len());
                 let img = pdf::get_image(&bytes, &images[idx].id).map_err(|e| eyre!(e))?;
                 output_image(&img, output.as_deref())?;
             }

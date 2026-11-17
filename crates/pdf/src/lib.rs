@@ -251,8 +251,7 @@ fn compute_peek_offset(position: PeekPosition, total_chars: usize, limit: usize)
             if total_chars <= limit {
                 0
             } else {
-                use rand::Rng;
-                rand::thread_rng().gen_range(0..=total_chars.saturating_sub(limit))
+                rand::random_range(0..=total_chars.saturating_sub(limit))
             }
         }
     }
@@ -478,6 +477,15 @@ fn build_image_refs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn random_peek_offset_stays_within_bounds() {
+        for _ in 0..200 {
+            assert!(compute_peek_offset(PeekPosition::Random, 100, 30) <= 70);
+        }
+        assert_eq!(compute_peek_offset(PeekPosition::Random, 30, 30), 0);
+        assert_eq!(compute_peek_offset(PeekPosition::Random, 10, 30), 0);
+    }
 
     #[test]
     fn test_collect_section_content_empty() {

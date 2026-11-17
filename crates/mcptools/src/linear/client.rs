@@ -130,10 +130,7 @@ fn timeout_result<T>(e: reqwest::Error, readonly: bool) -> Result<T> {
 
 async fn pause(attempt: u32, hint: u64) {
     let wait = backoff_ms(attempt, hint);
-    let jitter = {
-        use rand::Rng;
-        rand::thread_rng().gen_range(0..=JITTER_MS)
-    };
+    let jitter = rand::random_range(0..=JITTER_MS);
     tokio::time::sleep(std::time::Duration::from_millis(
         wait.saturating_add(jitter),
     ))

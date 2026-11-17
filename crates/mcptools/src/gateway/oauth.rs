@@ -4,7 +4,7 @@ use mcptools_core::{
     gateway_status::Credential,
     oauth::{self, Tokens},
 };
-use rand::RngCore;
+use rand::TryRng;
 use reqwest::Client;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -202,7 +202,9 @@ async fn get_json(client: &Client, url: &str) -> Result<Value> {
 
 fn random() -> String {
     let mut bytes = [0u8; 32];
-    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    rand::rngs::SysRng
+        .try_fill_bytes(&mut bytes)
+        .expect("system randomness");
     oauth::verifier(&bytes)
 }
 

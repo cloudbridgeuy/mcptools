@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use mcptools_core::plan_inbox;
 use mcptools_core::plan_share::{self, ShareWindow};
 use mcptools_core::plan_store::{self, PlanMeta, UrlOutput, WriteArgs, WriteOutput};
-use rand::RngCore;
+use rand::TryRng;
 use serde::de::DeserializeOwned;
 
 use crate::prelude::*;
@@ -193,7 +193,7 @@ pub fn write(args: &WriteArgs) -> Result<WriteOutput> {
     let previous = read_optional(&directory.join("plan.tldr"))?;
     let (host, port) = endpoint()?;
     let mut token = [0; 16];
-    rand::rngs::OsRng
+    rand::rngs::SysRng
         .try_fill_bytes(&mut token)
         .map_err(|error| eyre!("generate plan token: {error}"))?;
     let write = plan_store::prepare_write(

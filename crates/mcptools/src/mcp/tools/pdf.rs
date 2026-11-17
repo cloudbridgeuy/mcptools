@@ -188,8 +188,7 @@ pub async fn handle_pdf_image(
             if images.is_empty() {
                 return Err("No images found".to_string());
             }
-            use rand::Rng;
-            let idx = rand::thread_rng().gen_range(0..images.len());
+            let idx = rand::random_range(0..images.len());
             images[idx].id.clone()
         };
 

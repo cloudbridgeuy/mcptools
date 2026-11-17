@@ -116,6 +116,11 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
+    fn hash_token_matches_known_md5() {
+        assert_eq!(hash_token("test_token"), "c452458f4e50cdf9c8a1338016a6289d");
+    }
+
+    #[test]
     fn test_save_and_load_token() {
         let temp_dir = TempDir::new().unwrap();
         let pagination_dir = temp_dir.path();

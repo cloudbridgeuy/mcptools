@@ -202,6 +202,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn render_filename_pins_slug_and_md5_prefix() {
+        assert_eq!(
+            render_filename("Hello World", "<p>x</p>"),
+            "hello-world-aa97d9b35cce.html"
+        );
+    }
+
+    #[test]
+    fn html_escape_pins_attribute_and_text_output() {
+        assert_eq!(
+            html_escape::encode_double_quoted_attribute("a\"b<c>&'d").as_ref(),
+            "a&quot;b&lt;c&gt;&amp;'d"
+        );
+        assert_eq!(
+            html_escape::encode_text("<a & b>").as_ref(),
+            "&lt;a &amp; b&gt;"
+        );
+    }
+
+    #[test]
     fn markdown_html_matches_golden() {
         let rendered = render_markdown_html(
             include_str!("../../tests/fixtures/render.md"),
