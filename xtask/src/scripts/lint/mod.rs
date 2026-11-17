@@ -1,3 +1,4 @@
+pub mod chrome;
 pub mod hooks;
 
 use crate::cli::LintArgs;
@@ -213,6 +214,21 @@ pub fn run(args: &LintArgs) -> Result<()> {
 
     let mut failed_check: Option<String> = None;
 
+    let chrome = if should_skip(CheckId::Test, args) {
+        None
+    } else {
+        let detection = chrome::detect();
+        if detection == chrome::Detection::Missing {
+            let ci = chrome::ci_enabled(std::env::var("CI").ok().as_deref());
+            if chrome::absence(args.require_chrome, ci) == chrome::Absence::Fail {
+                println!("{}", chrome::FAIL_NOTICE);
+                std::process::exit(1);
+            }
+            println!("{}", chrome::SKIP_NOTICE);
+        }
+        Some(detection)
+    };
+
     for check in CHECKS {
         if should_skip(check.id, args) {
             continue;
@@ -225,7 +241,12 @@ pub fn run(args: &LintArgs) -> Result<()> {
             None => check.name.to_string(),
         };
 
-        let result = run_check(check, effective_name, effective_args.as_deref())?;
+        let result = run_check(
+            check,
+            effective_name,
+            effective_args.as_deref(),
+            chrome.as_ref(),
+        )?;
 
         // Write every result to the log, regardless of outcome.
         write!(log_file, "{}", format_log_entry(&result))?;
@@ -268,7 +289,12 @@ pub fn run(args: &LintArgs) -> Result<()> {
     Ok(())
 }
 
-fn run_check(check: &Check, name: String, override_args: Option<&[&str]>) -> Result<CheckResult> {
+fn run_check(
+    check: &Check,
+    name: String,
+    override_args: Option<&[&str]>,
+    chrome: Option<&chrome::Detection>,
+) -> Result<CheckResult> {
     let args: &[&str] = override_args.unwrap_or(check.args);
 
     let mut command = cmd(check.program, args);
@@ -276,6 +302,17 @@ fn run_check(check: &Check, name: String, override_args: Option<&[&str]>) -> Res
         test_threads_override(check.id, std::env::var_os("RUST_TEST_THREADS").as_deref())
     {
         command = command.env("RUST_TEST_THREADS", value);
+    }
+    if check.id == CheckId::Test {
+        command = match chrome {
+            Some(chrome::Detection::Found(path)) => {
+                command.env("CHROME", path).env_remove(chrome::SKIP_ENV)
+            }
+            Some(chrome::Detection::Missing) => {
+                command.env_remove("CHROME").env(chrome::SKIP_ENV, "1")
+            }
+            None => command,
+        };
     }
     let output = command
         .stderr_to_stdout()
@@ -441,6 +478,7 @@ mod tests {
             no_test: false,
             no_machete: false,
             no_typos: false,
+            require_chrome: false,
             fix: false,
             staged_only: false,
             install_hooks: false,

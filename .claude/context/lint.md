@@ -28,6 +28,26 @@ cargo xtask lint --no-machete   # Skip cargo machete
 cargo xtask lint --no-typos     # Skip typos check
 ```
 
+## Chrome Detection
+
+Before the test stage, lint detects Chrome once and passes the result to `cargo test`.
+
+Order: `CHROME` env, then known paths (macOS app bundles in `/Applications` and `~/Applications`, Chrome for Testing under `~/.cache/puppeteer/chrome/*` and `./chrome/*`, Linux paths such as `/usr/bin/google-chrome`, `/snap/bin/chromium`), then `PATH`. The first candidate whose `--version` reports major >= 156 wins and is exported as `CHROME`.
+
+If none qualifies, lint prints one notice and sets `MCPTOOLS_SKIP_CHROME_TESTS=1` (and unsets `CHROME`). Browser tests (md render, `e2e_chrome_reaper`, plan offline/edit acceptance, `unwind_closes_owned_browser`) then skip:
+
+```
+notice: Chrome 156+ not found; browser tests skipped (set CHROME=<path>, or pass --require-chrome to fail)
+```
+
+```bash
+cargo xtask lint --require-chrome   # absence fails the run
+CI=true cargo xtask lint            # CI=true or CI=1 also fails on absence
+MCPTOOLS_LINT_CHROME_DETECT=off cargo xtask lint   # force "not found" (testing the skip path)
+```
+
+Detection and version parsing are pure functions in `xtask/src/scripts/lint/chrome.rs` with unit tests; filesystem and process probes live in `detect()`.
+
 ## Git Hook Management
 
 Hook management is integrated into the lint subcommand:

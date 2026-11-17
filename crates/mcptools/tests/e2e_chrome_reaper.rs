@@ -45,6 +45,10 @@ impl Drop for BrowserGuard {
 /// when `CHROME` is unset and no Chrome is installed. An explicit `CHROME`
 /// that cannot run, or a Chrome older than the supported major, still fails.
 fn chrome(test: &str) -> Option<PathBuf> {
+    if std::env::var_os("MCPTOOLS_SKIP_CHROME_TESTS").is_some() {
+        eprintln!("skipping {test}: MCPTOOLS_SKIP_CHROME_TESTS is set");
+        return None;
+    }
     let path = match std::env::var_os("CHROME") {
         Some(path) => PathBuf::from(path),
         None => match headless_chrome::browser::default_executable() {

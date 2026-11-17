@@ -502,6 +502,10 @@ async fn snapshot_revision_header_tracks_saved_snapshot() {
 
 fn chrome_path() -> Option<PathBuf> {
     use mcptools_core::md::{parse_chrome_major, validate_chrome_major};
+    if std::env::var_os("MCPTOOLS_SKIP_CHROME_TESTS").is_some() {
+        eprintln!("skipping browser save test: MCPTOOLS_SKIP_CHROME_TESTS is set");
+        return None;
+    }
     let path = match std::env::var_os("CHROME") {
         Some(path) => PathBuf::from(path),
         None => match headless_chrome::browser::default_executable() {

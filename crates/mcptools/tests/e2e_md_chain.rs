@@ -13,6 +13,9 @@ console.log(toc.title, toc.entries.length, section.content.includes("BETA MARKER
 fn unsupported_chrome() -> Option<String> {
     use mcptools_core::md::{parse_chrome_major, validate_chrome_major};
 
+    if std::env::var_os("MCPTOOLS_SKIP_CHROME_TESTS").is_some() {
+        return Some("MCPTOOLS_SKIP_CHROME_TESTS is set".to_string());
+    }
     let path = match std::env::var_os("CHROME") {
         Some(path) => std::path::PathBuf::from(path),
         None => match headless_chrome::browser::default_executable() {

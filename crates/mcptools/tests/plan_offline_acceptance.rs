@@ -195,6 +195,10 @@ fn browser_renders_shapes_with_only_watermark_external() {
     use mcptools_core::md::{parse_chrome_major, validate_chrome_major};
     use std::sync::{Arc, Mutex};
 
+    if std::env::var_os("MCPTOOLS_SKIP_CHROME_TESTS").is_some() {
+        eprintln!("skipping browser_renders_shapes_with_only_watermark_external: MCPTOOLS_SKIP_CHROME_TESTS is set");
+        return;
+    }
     let path = match std::env::var_os("CHROME") {
         Some(path) => std::path::PathBuf::from(path),
         None => match headless_chrome::browser::default_executable() {

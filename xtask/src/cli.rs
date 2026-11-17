@@ -121,6 +121,10 @@ pub struct LintArgs {
     #[arg(long)]
     pub no_typos: bool,
 
+    /// Fail instead of skipping browser tests when Chrome 156+ is not found
+    #[arg(long)]
+    pub require_chrome: bool,
+
     /// Auto-fix where possible (fmt applies formatting, clippy applies fixes)
     #[arg(long)]
     pub fix: bool,
