@@ -1,0 +1,49 @@
+    Checking virtual workspace's dependencies
+name        old req compatible latest  new req
+====        ======= ========== ======  =======
+serde       1.0.228 1.0.229    1.0.229 1.0.229
+serde_json  1.0.145 1.0.154    1.0.154 1.0.154
+clap        4.5.48  4.6.8      4.6.8   4.6.8  
+env_logger  0.11.8  0.11.11    0.11.11 0.11.11
+thiserror   2.0.17  2.0.21     2.0.21  2.0.21 
+tokio       1.47.1  1.54.1     1.54.1  1.54.1 
+anstream    0.6.20  0.6.21     1.0.0   1.0.0  
+futures     0.3.31  0.3.34     0.3.34  0.3.34 
+reqwest     0.12.23 0.12.28    0.13.5  0.13.5 
+regex       1.11.3  1.13.1     1.13.1  1.13.1 
+chrono      0.4.42  0.4.45     0.4.45  0.4.45 
+axum        0.8.6   0.8.9      0.8.9   0.8.9  
+tower-http  0.6.6   0.6.11     0.7.1   0.7.1  
+colored     3.0.0   3.1.1      3.1.1   3.1.1  
+scraper     0.27.0  0.27.0     0.29.0  0.29.0 
+base64      0.22.1  0.22.1     0.23.1  0.23.1 
+html-escape 0.2.13  0.2.15     0.3.1   0.3.1  
+md5         0.8.0   0.8.1      0.8.1   0.8.1  
+urlencoding 2.1.1   2.1.3      2.1.3   2.1.3  
+indicatif   0.17    0.17.11    0.18.6  0.18   
+lopdf       0.39    0.39.0     0.47.0  0.47   
+rand        0.8     0.8.8      0.10.4  0.10   
+fax         0.2     0.2.7      0.3.0   0.3    
+jsonschema  0.56    0.56.0     0.61.2  0.61   
+    Checking mcptools's dependencies
+name     old req compatible latest new req
+====     ======= ========== ====== =======
+tempfile 3.8     3.27.0     3.27.0 3.27   
+    Checking mcptools_core's dependencies
+name     old req compatible latest new req
+====     ======= ========== ====== =======
+sha2     0.10    0.10.9     0.11.1 0.11   
+md5      0.7     0.7.0      0.8.1  0.8    
+toml     0.9     0.9.12     1.2.1  1.2    
+tempfile 3.8     3.27.0     3.27.0 3.27   
+    Checking pdf's dependencies
+    Checking xtask's dependencies
+name old req compatible latest new req
+==== ======= ========== ====== =======
+clap 4.5.48  4.6.8      4.6.8  4.6.8  
+duct 1.1.0   1.1.2      1.1.2  1.1.2  
+note: Re-run with `--pinned` to upgrade pinned version requirements
+note: Re-run with `--verbose` to show more dependencies
+  latest: 14 packages
+  pinned: pulldown-cmark
+warning: aborting upgrade due to dry run

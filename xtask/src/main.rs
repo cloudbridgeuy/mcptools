@@ -21,6 +21,7 @@ fn main() -> Result<()> {
             cli::Commands::Release(args) => scripts::release::release(args),
             cli::Commands::InstallBinary(args) => scripts::install_binary::install_binary(args),
             cli::Commands::Lint(args) => scripts::lint::run(args),
+            cli::Commands::Deps(args) => scripts::deps::run(args),
         },
         None => {
             println!("No command specified.");

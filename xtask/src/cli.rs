@@ -18,6 +18,37 @@ pub enum Commands {
     InstallBinary(InstallBinaryArgs),
     /// Run all code quality checks (fmt, check, clippy, test, machete)
     Lint(LintArgs),
+    /// Update dependencies on a fresh deps/<date> worktree; manage the nightly schedule
+    Deps(DepsArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct DepsArgs {
+    #[command(subcommand)]
+    pub action: Option<DepsAction>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DepsAction {
+    /// Write the nightly launchd plist to ~/Library/LaunchAgents
+    InstallSchedule(ScheduleArgs),
+    /// Remove the nightly launchd plist
+    UninstallSchedule,
+}
+
+#[derive(Args, Debug)]
+pub struct ScheduleArgs {
+    /// Hour of day (0-23)
+    #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(u8).range(0..24))]
+    pub hour: u8,
+
+    /// Minute of hour (0-59)
+    #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u8).range(0..60))]
+    pub minute: u8,
+
+    /// Chrome binary for lint inside the job (defaults to $CHROME, then stable Chrome)
+    #[arg(long)]
+    pub chrome: Option<std::path::PathBuf>,
 }
 
 #[derive(Args, Debug)]

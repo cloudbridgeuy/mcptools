@@ -1,0 +1,176 @@
+{
+ "database": {
+  "advisory-count": 1527,
+  "last-commit": "233155b4025b854c68a4b199c0e32d7fd53291a2",
+  "last-updated": "2026-11-17T11:14:35+01:00"
+ },
+ "lockfile": {
+  "dependency-count": 494
+ },
+ "settings": {
+  "target_arch": [],
+  "target_os": [],
+  "severity": null,
+  "ignore": [],
+  "informational_warnings": [
+   "unmaintained",
+   "unsound",
+   "notice"
+  ]
+ },
+ "vulnerabilities": {
+  "found": true,
+  "count": 2,
+  "list": [
+   {
+    "advisory": {
+     "id": "RUSTSEC-2026-0204",
+     "package": "crossbeam-epoch",
+     "title": "Invalid pointer dereference in `fmt::Pointer` impl for `Atomic` and `Shared` when the underlying pointer is invalid",
+     "description": "Affected versions of `fmt::Display` dereference the underlying pointer. This causes a invalid pointer dereference e.g., when a pointer created with `Atomic::null` or `Shared::null`. `fmt::Debug` impls and pre-0.9 `fmt::Display` impls, which do not dereference pointers, are not affected by this issue.",
+     "date": "2026-07-06",
+     "aliases": [],
+     "related": [],
+     "collection": "crates",
+     "categories": [],
+     "keywords": [
+      "NULL-pointer-dereference"
+     ],
+     "cvss": null,
+     "informational": null,
+     "references": [],
+     "source": null,
+     "url": "https://github.com/crossbeam-rs/crossbeam/pull/1276",
+     "withdrawn": null,
+     "license": "CC0-1.0",
+     "expect-deleted": false
+    },
+    "versions": {
+     "patched": [
+      ">=0.9.20"
+     ],
+     "unaffected": [
+      "<0.9.0"
+     ]
+    },
+    "affected": null,
+    "package": {
+     "name": "crossbeam-epoch",
+     "version": "0.9.18",
+     "source": "registry+https://github.com/rust-lang/crates.io-index",
+     "checksum": "5b82ac4a3c2ca9c3460964f020e1402edd5753411d7737aa39c3714ad1b5420e",
+     "dependencies": [
+      {
+       "name": "crossbeam-utils",
+       "version": "0.8.21",
+       "source": "registry+https://github.com/rust-lang/crates.io-index"
+      }
+     ],
+     "replace": null
+    }
+   },
+   {
+    "advisory": {
+     "id": "RUSTSEC-2026-0258",
+     "package": "h2",
+     "title": "h2 unbounded empty DATA frames",
+     "description": "The h2 crate, used internally by hyper, had a flaw that would accept and queue empty DATA frames without limit.\nIf streams were not actively drained, this could lead to unbounded memory usage, or a panic if the length overflows.\n\nLow severity.\n\nPatched in v0.4.16.",
+     "date": "2026-08-17",
+     "aliases": [
+      "GHSA-q83h-524g-xf6h"
+     ],
+     "related": [],
+     "collection": "crates",
+     "categories": [
+      "denial-of-service"
+     ],
+     "keywords": [
+      "http",
+      "http2",
+      "h2"
+     ],
+     "cvss": null,
+     "informational": null,
+     "references": [],
+     "source": null,
+     "url": "https://github.com/hyperium/h2/pull/935",
+     "withdrawn": null,
+     "license": "CC0-1.0",
+     "expect-deleted": false
+    },
+    "versions": {
+     "patched": [
+      ">=0.4.16"
+     ],
+     "unaffected": []
+    },
+    "affected": null,
+    "package": {
+     "name": "h2",
+     "version": "0.4.13",
+     "source": "registry+https://github.com/rust-lang/crates.io-index",
+     "checksum": "2f44da3a8150a6703ed5d34e164b875fd14c2cdab9af1252a9a1020bde2bdc54",
+     "dependencies": [
+      {
+       "name": "atomic-waker",
+       "version": "1.1.2",
+       "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+       "name": "bytes",
+       "version": "1.11.1",
+       "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+       "name": "fnv",
+       "version": "1.0.7",
+       "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+       "name": "futures-core",
+       "version": "0.3.32",
+       "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+       "name": "futures-sink",
+       "version": "0.3.32",
+       "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+       "name": "http",
+       "version": "1.4.0",
+       "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+       "name": "indexmap",
+       "version": "2.13.0",
+       "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+       "name": "slab",
+       "version": "0.4.12",
+       "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+       "name": "tokio",
+       "version": "1.49.0",
+       "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+       "name": "tokio-util",
+       "version": "0.7.18",
+       "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+       "name": "tracing",
+       "version": "0.1.44",
+       "source": "registry+https://github.com/rust-lang/crates.io-index"
+      }
+     ],
+     "replace": null
+    }
+   }
+  ]
+ },
+ "warnings": {}
+}

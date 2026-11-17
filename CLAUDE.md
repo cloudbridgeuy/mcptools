@@ -96,8 +96,17 @@ For detailed usage of each feature, see the context files:
 - **[Upgrade](.claude/context/upgrade.md)** - Self-update mechanism; platform support
 - **[Testing & Env Vars](.claude/context/testing.md)** - All environment variables; scripting
 - **[Lint](.claude/context/lint.md)** - Unified lint pipeline; skip flags; git hook management
+- **[Deps](.claude/context/deps.md)** - `cargo xtask deps`: dated worktree dependency update, major bumps in a separate commit, nightly launchd schedule
 
 ## Common Commands
+
+### Dependency Updates
+
+```bash
+cargo xtask deps
+cargo xtask deps install-schedule --hour 3 --minute 0
+cargo xtask deps uninstall-schedule
+```
 
 ### Plan Canvas
 
