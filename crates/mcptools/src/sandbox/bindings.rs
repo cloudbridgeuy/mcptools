@@ -233,7 +233,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn read_only_set_has_expected_names_and_no_writes() {
         let read = bound_names(&registered_tools(), &[ToolKind::Read]);
-        assert_eq!(read.len(), 63);
+        assert_eq!(read.len(), 64);
         assert!(read.contains(&"linear_status_list".to_string()));
         assert!(read.contains(&"file_stat".to_string()));
         assert!(!read.contains(&"http_request".to_string()));
@@ -246,6 +246,7 @@ mod tests {
         assert!(read.contains(&"work_status".to_string()));
         assert!(!read.contains(&"work_status_snapshot_save".to_string()));
         assert!(read.contains(&"jira_search".to_string()));
+        assert!(read.contains(&"jira_field_list".to_string()));
         assert!(read.contains(&"jira_transition_list".to_string()));
         assert!(read.contains(&"jira_link_list".to_string()));
         assert!(read.contains(&"jira_link_type_list".to_string()));
@@ -283,7 +284,7 @@ mod tests {
             &registered_tools(),
             &[ToolKind::Read, ToolKind::Write, ToolKind::Spend],
         );
-        assert_eq!(all.len(), 115);
+        assert_eq!(all.len(), 116);
         assert!(all.contains(&"http_request".to_string()));
         assert!(all.contains(&"file_stat".to_string()));
         assert!(!read.contains(&"md_render".to_string()));

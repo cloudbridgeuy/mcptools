@@ -49,7 +49,7 @@ pub struct StatusPerson {
     pub account_id: Option<String>,
     pub display_name: Option<String>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct StatusSprint {
     pub id: u64,
     pub name: String,

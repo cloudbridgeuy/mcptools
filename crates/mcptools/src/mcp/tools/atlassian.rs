@@ -48,6 +48,14 @@ pub(crate) struct JiraGetArgs {
     issue_key: String,
 }
 #[derive(Deserialize, JsonSchema)]
+pub(crate) struct JiraFieldListArgs {
+    #[schemars(description = "Project key or id, such as PROJ")]
+    project: String,
+    #[serde(rename = "issueType")]
+    #[schemars(description = "Issue type name, such as Task or Bug")]
+    issue_type: String,
+}
+#[derive(Deserialize, JsonSchema)]
 pub(crate) struct JiraTransitionListArgs {
     #[serde(rename = "issueKey")]
     issue_key: String,
@@ -559,6 +567,44 @@ pub async fn handle_jira_get(
         })?;
 
     super::to_dual_result(ticket_data)
+}
+
+pub async fn handle_jira_field_list(
+    arguments: Option<serde_json::Value>,
+    global: &crate::Global,
+) -> Result<serde_json::Value, JsonRpcError> {
+    let args: JiraFieldListArgs =
+        serde_json::from_value(arguments.unwrap_or(serde_json::Value::Null)).map_err(|e| {
+            JsonRpcError {
+                code: -32602,
+                message: format!("Invalid arguments: {e}"),
+                data: None,
+            }
+        })?;
+
+    if global.verbose {
+        eprintln!(
+            "Calling jira_field_list: project={}, issueType={}",
+            args.project, args.issue_type
+        );
+    }
+
+    let config = crate::atlassian::JiraConfig::from_env().map_err(|e| JsonRpcError {
+        code: -32603,
+        message: format!("Configuration error: {e}"),
+        data: None,
+    })?;
+
+    let output =
+        crate::atlassian::jira::field::list_fields_data(args.project, args.issue_type, &config)
+            .await
+            .map_err(|e| JsonRpcError {
+                code: -32603,
+                message: format!("Tool execution error: {e}"),
+                data: None,
+            })?;
+
+    super::to_dual_result(output)
 }
 
 pub async fn handle_jira_transition_list(

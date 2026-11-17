@@ -1,3 +1,4 @@
+use mcptools_core::atlassian::jira::fields::ticket_extras;
 use mcptools_core::atlassian::jira::{
     transform_ticket_response, JiraExtendedIssueResponse, TicketOutput,
 };
@@ -48,6 +49,11 @@ pub async fn get_ticket_data(
         .await
         .map_err(|e| eyre!("Failed to parse Jira ticket response: {}", e))?;
 
+    let raw_fields = raw_ticket_response
+        .get("fields")
+        .cloned()
+        .unwrap_or_default();
+
     let issue: JiraExtendedIssueResponse = serde_json::from_value(raw_ticket_response)
         .map_err(|e| eyre!("Failed to parse Jira response: {}", e))?;
 
@@ -82,7 +88,13 @@ pub async fn get_ticket_data(
         .await
         .unwrap_or_default();
 
-    Ok(transform_ticket_response(issue, comments, attachments))
+    let metadata = super::field::fetch_field_metadata(&client, &config.base_url).await?;
+    let (sprint, custom_fields) = ticket_extras(&raw_fields, &metadata);
+
+    let mut ticket = transform_ticket_response(issue, comments, attachments);
+    ticket.sprint = sprint;
+    ticket.custom_fields = custom_fields;
+    Ok(ticket)
 }
 
 /// Handle the get command

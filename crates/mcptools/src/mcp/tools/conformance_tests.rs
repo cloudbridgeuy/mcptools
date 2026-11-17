@@ -48,6 +48,9 @@ fn roundtrip_by_tool(tool: &str, value: &serde_json::Value) -> serde_json::Value
         "md_toc" => roundtrip::<crate::md::toc::TocOutput>(value),
         "jira_create" => roundtrip::<mcptools_core::atlassian::jira::TicketOutput>(value),
         "jira_get" => roundtrip::<mcptools_core::atlassian::jira::TicketOutput>(value),
+        "jira_field_list" => {
+            roundtrip::<mcptools_core::atlassian::jira::fields::FieldListOutput>(value)
+        }
         "jira_update" => roundtrip::<mcptools_core::atlassian::jira::UpdateOutput>(value),
         "jira_transition_list" => {
             roundtrip::<mcptools_core::atlassian::jira::TransitionListOutput>(value)

@@ -121,7 +121,8 @@ mcptools mcp declarations plan_write plan_url plan_close plan_diff plan_png
 ```bash
 mcptools atlassian jira status list --assignee me --project PROJ --json
 mcptools atlassian jira search "assignee = currentUser() AND status NOT IN (Done, Closed)"
-mcptools atlassian jira get PROJ-123                # alias: `jira read`
+mcptools atlassian jira get PROJ-123                # alias: `jira read`; includes sprint and customFields
+mcptools atlassian jira field list --project PROJ --issue-type Task --json
 mcptools atlassian jira create "Fix bug" --issue-type Bug
 mcptools atlassian jira create "Fix bug" --label bug --component Backend --due-date 2026-10-31 --parent PROJ-100
 mcptools atlassian jira update PROJ-123 --status "In Progress"

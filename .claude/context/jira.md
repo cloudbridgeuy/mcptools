@@ -48,7 +48,24 @@ mcptools atlassian jira get PROJ-123 --json
 ```
 
 Ticket output includes labels, component names, due date, and the parent issue key
-when present. The same output is returned after creation.
+when present. It also returns `sprint` (the active sprint, else the highest-id sprint, as
+`{id, name, state}`; omitted when none) and `customFields`, a list of `{id, name, value}` for every
+non-empty custom field. Names come from `GET /rest/api/3/field`. The sprint field is found by its
+schema (`com.pyxis.greenhopper.jira:gh-sprint`), not by id, and is not repeated in `customFields`.
+Values: scalars as-is; option objects as their `value` or `name`; users as `{displayName, accountId}`;
+arrays of rendered items; rich text (ADF) as the same text the description uses; other objects as JSON
+text. Empty values are omitted. The same output is returned after creation, without sprint and custom fields.
+
+### List Create Fields
+
+```bash
+mcptools atlassian jira field list --project PROJ --issue-type Task
+mcptools atlassian jira field list --project PROJ --issue-type Task --json
+```
+
+Lists the fields Jira accepts when creating that issue type, from create metadata
+(`/rest/api/3/issue/createmeta/{project}/issuetypes/{id}`). The issue type name is resolved to its id
+case-insensitively. Each field has `id`, `name`, schema `type`, `required`, and `allowedValues`.
 
 ### Create Tickets
 
@@ -231,6 +248,20 @@ The `--description` flag on `create` and `update` accepts markdown and converts 
   "params": {
     "name": "jira_get",
     "arguments": { "issueKey": "PROJ-123" }
+  }
+}
+```
+
+### jira_field_list
+
+Read-only.
+
+```json
+{
+  "method": "tools/call",
+  "params": {
+    "name": "jira_field_list",
+    "arguments": { "project": "PROJ", "issueType": "Task" }
   }
 }
 ```

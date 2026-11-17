@@ -65,7 +65,7 @@ fn mcp_contract_atlassian() {
             })
         })
         .collect();
-    assert_eq!(atlassian.len(), 45, "unexpected atlassian tools");
+    assert_eq!(atlassian.len(), 46, "unexpected atlassian tools");
     for tool in &atlassian {
         let name = tool.get("name").and_then(|v| v.as_str()).unwrap();
         let schema = tool
@@ -84,6 +84,15 @@ fn mcp_contract_atlassian() {
         .unwrap();
     assert_eq!(status["annotations"]["readOnlyHint"], true);
     assert!(status["inputSchema"]["properties"]
+        .get("allowWrites")
+        .is_none());
+
+    let field_list = atlassian
+        .iter()
+        .find(|tool| tool["name"] == "jira_field_list")
+        .unwrap();
+    assert_eq!(field_list["annotations"]["readOnlyHint"], true);
+    assert!(field_list["inputSchema"]["properties"]
         .get("allowWrites")
         .is_none());
 

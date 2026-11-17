@@ -1,0 +1,21 @@
+{
+  "project": "PROJ",
+  "issueType": {
+    "id": "10001",
+    "name": "Task"
+  },
+  "fields": [
+    {
+      "id": "priority",
+      "name": "Priority",
+      "type": "priority",
+      "required": false,
+      "allowedValues": [
+        {
+          "id": "1",
+          "name": "High"
+        }
+      ]
+    }
+  ]
+}

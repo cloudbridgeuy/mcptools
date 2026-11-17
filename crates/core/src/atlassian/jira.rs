@@ -154,6 +154,10 @@ pub struct TicketOutput {
     pub components: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprint: Option<status::StatusSprint>,
+    #[serde(default, rename = "customFields")]
+    pub custom_fields: Vec<fields::CustomField>,
     pub comments: Vec<CommentOutput>,
     pub attachments: Vec<AttachmentOutput>,
 }
@@ -429,6 +433,8 @@ pub fn transform_ticket_response(
             .into_iter()
             .map(|c| c.name)
             .collect(),
+        sprint: None,
+        custom_fields: Vec::new(),
         comments: mapped_comments,
         attachments,
     }
@@ -3668,3 +3674,5 @@ mod tests {
 }
 
 pub mod status;
+
+pub mod fields;

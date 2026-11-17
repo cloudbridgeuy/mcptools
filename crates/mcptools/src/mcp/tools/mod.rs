@@ -376,7 +376,7 @@ pub fn builtin_tools() -> Vec<Tool> {
         Tool {
             output_schema: schema::output_schema_for::<mcptools_core::atlassian::jira::TicketOutput>(),
             name: "jira_get".to_string(),
-            description: "Get detailed information about a Jira ticket. Returns comprehensive information about a specific issue using its issue key. Requires JIRA_BASE_URL, JIRA_EMAIL, and JIRA_API_TOKEN environment variables (or ATLASSIAN_* as fallback).".to_string(),
+            description: "Get detailed information about a Jira ticket. Returns comprehensive information about a specific issue using its issue key, including its sprint and every non-empty custom field as id, name, and value. Requires JIRA_BASE_URL, JIRA_EMAIL, and JIRA_API_TOKEN environment variables (or ATLASSIAN_* as fallback).".to_string(),
             input_schema: schema::input_schema_for::<atlassian::JiraGetArgs>(),
             summary: "Get one Jira ticket by key and who is assigned",
             kind: ToolKind::Read,
@@ -1232,6 +1232,15 @@ pub fn builtin_tools() -> Vec<Tool> {
             destructive: false,
         },
         Tool {
+            output_schema: schema::output_schema_for::<mcptools_core::atlassian::jira::fields::FieldListOutput>(),
+            name: "jira_field_list".to_string(),
+            description: "List the fields Jira accepts when creating an issue of one type in one project, from create metadata. Returns each field's id, name, schema type, whether it is required, and its allowed values. Use it to learn custom field ids and options before jira_create, or to match the customFields that jira_get returns. Requires JIRA_BASE_URL, JIRA_EMAIL, and JIRA_API_TOKEN environment variables (or ATLASSIAN_* as fallback).".to_string(),
+            input_schema: schema::input_schema_for::<atlassian::JiraFieldListArgs>(),
+            summary: "List fields accepted when creating a Jira issue type",
+            kind: ToolKind::Read,
+            destructive: false,
+        },
+        Tool {
             output_schema: schema::output_schema_for::<mcptools_core::sandbox::ExecuteOutput>(),
             name: "execute".to_string(),
             description: execute::DESCRIPTION.to_string(),
@@ -1476,6 +1485,7 @@ pub fn dispatch_tool_call(
             "jira_search" => atlassian::handle_jira_search(params.arguments, global).await,
             "jira_create" => atlassian::handle_jira_create(params.arguments, global).await,
             "jira_get" => atlassian::handle_jira_get(params.arguments, global).await,
+            "jira_field_list" => atlassian::handle_jira_field_list(params.arguments, global).await,
             "jira_update" => atlassian::handle_jira_update(params.arguments, global).await,
             "jira_transition_list" => {
                 atlassian::handle_jira_transition_list(params.arguments, global).await
@@ -1767,7 +1777,7 @@ mod catalog_tests {
         let catalog = super::tool_catalog();
         let registered = super::registered_tools();
         assert_eq!(catalog.len() + 3, registered.len());
-        assert_eq!(catalog.len(), 114);
+        assert_eq!(catalog.len(), 115);
         let catalog_names: BTreeSet<String> = catalog.into_iter().map(|entry| entry.name).collect();
         let registry_names: BTreeSet<String> = registered
             .into_iter()
@@ -1837,7 +1847,7 @@ mod catalog_tests {
     }
     #[test]
     fn registry_tool_count_matches_expected() {
-        assert_eq!(super::registered_tools().len(), 117);
+        assert_eq!(super::registered_tools().len(), 118);
     }
 
     const FIND_TOOLS_BUDGET_CHARS: usize = 2400;
@@ -1912,7 +1922,7 @@ mod catalog_tests {
                 .map(|tool| tool["name"].as_str().unwrap().to_string())
                 .collect()
         };
-        assert_eq!(names(serve_flags(false)).len(), 117);
+        assert_eq!(names(serve_flags(false)).len(), 118);
         assert_eq!(names(serve_flags(true)), ["find_tools", "call_tool"]);
         assert_eq!(
             names(ServeFlags {
@@ -2039,7 +2049,7 @@ mod catalog_tests {
         let registry = super::registered_tools();
         let list = super::handle_tools_list(serve_flags(false)).unwrap();
         let tools = list["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 117);
+        assert_eq!(tools.len(), 118);
         for tool in registry {
             let entry = tools
                 .iter()
@@ -2144,6 +2154,7 @@ mod catalog_tests {
             "hn_list_items",
             "md_fetch",
             "md_toc",
+            "jira_field_list",
             "jira_get",
             "jira_transition_list",
             "jira_link_list",
@@ -2201,7 +2212,7 @@ mod catalog_tests {
         .collect();
         let union: std::collections::BTreeSet<&str> =
             write.union(&spend).chain(read.iter()).copied().collect();
-        assert_eq!(union.len(), 117);
+        assert_eq!(union.len(), 118);
         let mut actual_write = BTreeSet::new();
         let mut actual_spend = BTreeSet::new();
         let mut actual_read = BTreeSet::new();

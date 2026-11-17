@@ -2,6 +2,7 @@ pub mod attachment;
 pub mod board;
 pub mod comment;
 pub mod create;
+pub mod field;
 pub mod get;
 pub mod link;
 pub mod search;
@@ -107,6 +108,9 @@ pub enum Commands {
 
     #[command(subcommand)]
     Status(status::StatusCommands),
+
+    #[command(subcommand)]
+    Field(field::FieldCommands),
 }
 
 pub async fn run(
@@ -149,6 +153,7 @@ pub async fn run(
         Commands::Transitions(cmd) => transition::handler(cmd, &config).await,
         Commands::Link(cmd) => link::handler(cmd, &config).await,
         Commands::Status(cmd) => status::handler(cmd, &config).await,
+        Commands::Field(cmd) => field::handler(cmd, &config).await,
     }
 }
 

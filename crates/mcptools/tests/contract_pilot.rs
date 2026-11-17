@@ -108,6 +108,7 @@ fn mcp_contract_pilot() {
             "jira_comment_list",
             "jira_comment_update",
             "jira_create",
+            "jira_field_list",
             "jira_get",
             "jira_link_create",
             "jira_link_delete",
