@@ -40,7 +40,7 @@ anstream = "1.0.0"
 prettytable = "0.10.0"
 futures = "0.3.34"
 reqwest = { version = "0.13.5", features = ["json", "multipart", "stream", "query", "form"] }
-regex = "1.13.1"
+regex = "1.13.2"
 chrono = "0.4.45"
 axum = "0.8.9"
 tower-http = { version = "0.7.1", features = ["cors"] }
