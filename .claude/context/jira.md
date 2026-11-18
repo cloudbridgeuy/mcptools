@@ -227,15 +227,18 @@ The `--board` flag can be omitted if `JIRA_BOARD_ID` is set.
 
 ### Markdown Description Support
 
-The `--description` flag on `create` and `update` accepts markdown and converts it to Atlassian Document Format (ADF). Supported elements:
+The `--description` flag on `create` and `update`, and the body of `comment add`/`comment update` (and MCP `jira_comment_add`, `jira_comment_update`, `jira_update`), accept markdown and converts it to Atlassian Document Format (ADF). Supported elements:
 
 - Paragraphs (blank-line separated)
 - Headings (`# H1` through `###### H6`)
 - **Bold** (`**text**`), *italic* (`*text*`), `inline code`
 - Links (`[text](url)`)
 - Bullet lists (`- item`, `* item`)
-- Ordered lists (`1. item`)
+- Ordered lists (`1. item`; a start number other than 1 is kept as `attrs.order`)
+- Tables (GFM pipe tables; first row becomes `tableHeader`, cells hold inline-formatted paragraphs; `:---`/`---:` alignment markers are accepted but alignment is dropped because ADF table cells have no alignment attribute)
 - Code blocks (triple backticks with optional language)
+
+Not supported: nested lists, blockquotes, images/attachments, strikethrough. Reading comments back renders ordered lists as `N.` and tables as pipe rows.
 
 ## MCP Tools
 

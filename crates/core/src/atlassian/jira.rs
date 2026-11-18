@@ -246,6 +246,31 @@ pub fn render_adf(value: &serde_json::Value) -> Option<String> {
     }
 }
 
+fn render_list_item(node: &serde_json::Value, depth: usize, marker: &str) -> Option<String> {
+    let indent = "  ".repeat(depth);
+    let mut text = String::new();
+    if let Some(content) = node.get("content").and_then(|c| c.as_array()) {
+        for child in content {
+            if let Some(rendered) = render_adf_node(child, depth) {
+                text.push_str(&rendered);
+            }
+        }
+    }
+    Some(format!("{}{} {}\n", indent, marker, text.trim()))
+}
+
+fn render_table_cell(cell: &serde_json::Value, depth: usize) -> String {
+    let mut text = String::new();
+    if let Some(content) = cell.get("content").and_then(|c| c.as_array()) {
+        for child in content {
+            if let Some(rendered) = render_adf_node(child, depth) {
+                text.push_str(&rendered);
+            }
+        }
+    }
+    text.trim().replace('\n', " ")
+}
+
 fn render_adf_node(node: &serde_json::Value, depth: usize) -> Option<String> {
     let node_type = node.get("type")?.as_str()?;
     let indent = "  ".repeat(depth);
@@ -294,16 +319,46 @@ fn render_adf_node(node: &serde_json::Value, depth: usize) -> Option<String> {
             }
             Some(text)
         }
-        "listItem" => {
+        "listItem" => render_list_item(node, depth, "•"),
+        "orderedList" => {
+            let first = node
+                .get("attrs")
+                .and_then(|a| a.get("order"))
+                .and_then(|o| o.as_u64())
+                .unwrap_or(1);
             let mut text = String::new();
-            if let Some(content) = node.get("content").and_then(|c| c.as_array()) {
-                for child in content {
-                    if let Some(rendered) = render_adf_node(child, depth) {
+            if let Some(items) = node.get("content").and_then(|c| c.as_array()) {
+                for (offset, item) in items.iter().enumerate() {
+                    let marker = format!("{}.", first + offset as u64);
+                    if let Some(rendered) = render_list_item(item, depth, &marker) {
                         text.push_str(&rendered);
                     }
                 }
             }
-            Some(format!("{}• {}\n", indent, text.trim()))
+            Some(text)
+        }
+        "table" => {
+            let mut text = String::new();
+            if let Some(rows) = node.get("content").and_then(|c| c.as_array()) {
+                for (index, row) in rows.iter().enumerate() {
+                    let cells: Vec<String> = row
+                        .get("content")
+                        .and_then(|c| c.as_array())
+                        .map(|cells| {
+                            cells
+                                .iter()
+                                .map(|cell| render_table_cell(cell, depth))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    text.push_str(&format!("{}| {} |\n", indent, cells.join(" | ")));
+                    if index == 0 {
+                        let divider = vec!["---"; cells.len()].join(" | ");
+                        text.push_str(&format!("{}| {} |\n", indent, divider));
+                    }
+                }
+            }
+            Some(text)
         }
         "codeBlock" => {
             let mut text = String::new();
@@ -1263,8 +1318,20 @@ pub fn markdown_to_adf(input: &str) -> serde_json::Value {
             continue;
         }
 
+        if is_table_start(&lines, i) {
+            let mut rows: Vec<serde_json::Value> = vec![table_row(line, "tableHeader")];
+            i += 2;
+            while i < lines.len() && lines[i].contains('|') && !lines[i].trim().is_empty() {
+                rows.push(table_row(lines[i], "tableCell"));
+                i += 1;
+            }
+            blocks.push(serde_json::json!({ "type": "table", "content": rows }));
+            continue;
+        }
+
         // Ordered list
         if is_ordered_list_item(line) {
+            let first_number = ordered_list_number(line);
             let mut items: Vec<serde_json::Value> = Vec::new();
             while i < lines.len() && is_ordered_list_item(lines[i]) {
                 let item_text = strip_ordered_prefix(lines[i]);
@@ -1277,10 +1344,14 @@ pub fn markdown_to_adf(input: &str) -> serde_json::Value {
                 }));
                 i += 1;
             }
-            blocks.push(serde_json::json!({
+            let mut list = serde_json::json!({
                 "type": "orderedList",
                 "content": items
-            }));
+            });
+            if first_number != 1 {
+                list["attrs"] = serde_json::json!({ "order": first_number });
+            }
+            blocks.push(list);
             continue;
         }
 
@@ -1298,6 +1369,7 @@ pub fn markdown_to_adf(input: &str) -> serde_json::Value {
             && !lines[i].starts_with("```")
             && !is_unordered_list_item(lines[i])
             && !is_ordered_list_item(lines[i])
+            && !is_table_start(&lines, i)
         {
             if !para_text.is_empty() {
                 para_text.push(' ');
@@ -1318,6 +1390,57 @@ pub fn markdown_to_adf(input: &str) -> serde_json::Value {
         "type": "doc",
         "content": blocks
     })
+}
+
+fn ordered_list_number(line: &str) -> u64 {
+    line.trim_start()
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect::<String>()
+        .parse()
+        .unwrap_or(1)
+}
+
+fn split_table_cells(line: &str) -> Vec<&str> {
+    let trimmed = line.trim();
+    let inner = trimmed.strip_prefix('|').unwrap_or(trimmed);
+    let inner = inner.strip_suffix('|').unwrap_or(inner);
+    inner.split('|').map(str::trim).collect()
+}
+
+fn is_table_delimiter_row(line: &str) -> bool {
+    line.contains('-')
+        && split_table_cells(line).iter().all(|cell| {
+            let dashes = cell.strip_prefix(':').unwrap_or(cell);
+            let dashes = dashes.strip_suffix(':').unwrap_or(dashes);
+            !dashes.is_empty() && dashes.chars().all(|c| c == '-')
+        })
+}
+
+fn is_table_start(lines: &[&str], index: usize) -> bool {
+    lines[index].contains('|')
+        && lines
+            .get(index + 1)
+            .is_some_and(|next| is_table_delimiter_row(next))
+        && split_table_cells(lines[index]).len() == split_table_cells(lines[index + 1]).len()
+}
+
+fn table_row(line: &str, cell_type: &str) -> serde_json::Value {
+    let cells: Vec<serde_json::Value> = split_table_cells(line)
+        .into_iter()
+        .map(|cell| {
+            let content = if cell.is_empty() {
+                Vec::new()
+            } else {
+                parse_inline_marks(cell)
+            };
+            serde_json::json!({
+                "type": cell_type,
+                "content": [{ "type": "paragraph", "content": content }]
+            })
+        })
+        .collect();
+    serde_json::json!({ "type": "tableRow", "content": cells })
 }
 
 /// Check if a line is a CommonMark heading (starts with 1-6 `#` followed by a space or end of string).
@@ -3315,6 +3438,112 @@ mod tests {
         assert_eq!(content.len(), 1);
         assert_eq!(content[0]["type"], "paragraph");
         assert_eq!(content[0]["content"][0]["text"], "#hashtag");
+    }
+
+    const MRR_TABLE_THEN_LIST: &str = "| Account | Start MRR (Sep 1) | End MRR |\n| --- | ---: | ---: |\n| A | $100 | $104 |\n| **B** | $200 | $210 |\n\n1. first\n2. second\n3. third";
+
+    #[test]
+    fn test_markdown_to_adf_table_structure() {
+        let result = markdown_to_adf(MRR_TABLE_THEN_LIST);
+        let content = result["content"].as_array().unwrap();
+        assert_eq!(content[0]["type"], "table");
+        let rows = content[0]["content"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        assert!(rows.iter().all(|r| r["type"] == "tableRow"));
+        let header = rows[0]["content"].as_array().unwrap();
+        assert_eq!(header.len(), 3);
+        assert!(header.iter().all(|c| c["type"] == "tableHeader"));
+        assert_eq!(header[1]["content"][0]["type"], "paragraph");
+        assert_eq!(
+            header[1]["content"][0]["content"][0]["text"],
+            "Start MRR (Sep 1)"
+        );
+        let body = rows[1]["content"].as_array().unwrap();
+        assert!(body.iter().all(|c| c["type"] == "tableCell"));
+        assert_eq!(body[2]["content"][0]["content"][0]["text"], "$104");
+    }
+
+    #[test]
+    fn test_markdown_to_adf_table_cell_inline_marks() {
+        let result = markdown_to_adf(MRR_TABLE_THEN_LIST);
+        let cell = &result["content"][0]["content"][2]["content"][0];
+        assert_eq!(cell["content"][0]["content"][0]["text"], "B");
+        assert_eq!(
+            cell["content"][0]["content"][0]["marks"][0]["type"],
+            "strong"
+        );
+    }
+
+    #[test]
+    fn test_markdown_to_adf_table_alignment_markers_accepted() {
+        let result = markdown_to_adf("| L | C | R |\n| :--- | :---: | ---: |\n| a | b | c |");
+        let content = result["content"].as_array().unwrap();
+        assert_eq!(content.len(), 1);
+        assert_eq!(content[0]["type"], "table");
+        assert_eq!(
+            content[0]["content"][1]["content"][1]["content"][0]["content"][0]["text"],
+            "b"
+        );
+    }
+
+    #[test]
+    fn test_markdown_to_adf_table_then_ordered_list() {
+        let result = markdown_to_adf(MRR_TABLE_THEN_LIST);
+        let content = result["content"].as_array().unwrap();
+        assert_eq!(content.len(), 2);
+        assert_eq!(content[1]["type"], "orderedList");
+        assert_eq!(content[1]["content"].as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn test_markdown_to_adf_pipe_line_without_delimiter_is_paragraph() {
+        let result = markdown_to_adf("a | b | c");
+        assert_eq!(result["content"][0]["type"], "paragraph");
+    }
+
+    #[test]
+    fn test_markdown_to_adf_ordered_list_default_start_has_no_order_attr() {
+        let result = markdown_to_adf("1. a\n2. b");
+        assert_eq!(result["content"][0]["type"], "orderedList");
+        assert!(result["content"][0].get("attrs").is_none());
+    }
+
+    #[test]
+    fn test_markdown_to_adf_ordered_list_keeps_start_number() {
+        let result = markdown_to_adf("3. a\n4. b");
+        assert_eq!(result["content"][0]["type"], "orderedList");
+        assert_eq!(result["content"][0]["attrs"]["order"], 3);
+    }
+
+    #[test]
+    fn test_markdown_to_adf_ordered_list_after_paragraph_without_blank_line() {
+        let result = markdown_to_adf("Steps:\n1. a\n2. b");
+        let content = result["content"].as_array().unwrap();
+        assert_eq!(content[0]["type"], "paragraph");
+        assert_eq!(content[1]["type"], "orderedList");
+    }
+
+    #[test]
+    fn test_render_adf_ordered_list_is_numbered_not_bulleted() {
+        let adf = markdown_to_adf("1. first\n2. second\n3. third");
+        let rendered = render_adf(&adf).unwrap();
+        assert_eq!(rendered, "1. first\n2. second\n3. third");
+    }
+
+    #[test]
+    fn test_render_adf_ordered_list_honors_start_number() {
+        let adf = markdown_to_adf("3. a\n4. b");
+        assert_eq!(render_adf(&adf).unwrap(), "3. a\n4. b");
+    }
+
+    #[test]
+    fn test_render_adf_table_then_ordered_list_round_trip() {
+        let rendered = render_adf(&markdown_to_adf(MRR_TABLE_THEN_LIST)).unwrap();
+        assert!(rendered.starts_with(
+            "| Account | Start MRR (Sep 1) | End MRR |\n| --- | --- | --- |\n| A | $100 | $104 |\n"
+        ));
+        assert!(rendered.contains("1. first\n2. second\n3. third"));
+        assert!(!rendered.contains('•'));
     }
 
     #[test]

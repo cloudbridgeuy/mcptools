@@ -385,7 +385,7 @@ pub fn builtin_tools() -> Vec<Tool> {
         Tool {
             output_schema: schema::output_schema_for::<mcptools_core::atlassian::jira::UpdateOutput>(),
             name: "jira_update".to_string(),
-            description: "Update Jira ticket fields: status, priority, issueType, assignee, description (markdown), sprint, labels, component names, dueDate (YYYY-MM-DD), and parent issue key. Labels and components replace full sets; empty arrays clear them. clearLabels, clearComponents, clearDueDate, and clearParent remove values; setting and clearing the same field is rejected. Jira edit metadata and project configuration determine editable fields. Handles status transitions and assignee lookup. Requires JIRA_BASE_URL, JIRA_EMAIL, and JIRA_API_TOKEN environment variables (or ATLASSIAN_* as fallback).".to_string(),
+            description: "Update Jira ticket fields: status, priority, issueType, assignee, description (Markdown: paragraphs, headings (# to ######), bold, italic, inline code, links, bullet lists (- or *), ordered lists (start number kept), fenced code blocks, and GFM tables (header row; column alignment markers accepted but alignment dropped). Not supported: nested lists, blockquotes, images, strikethrough), sprint, labels, component names, dueDate (YYYY-MM-DD), and parent issue key. Labels and components replace full sets; empty arrays clear them. clearLabels, clearComponents, clearDueDate, and clearParent remove values; setting and clearing the same field is rejected. Jira edit metadata and project configuration determine editable fields. Handles status transitions and assignee lookup. Requires JIRA_BASE_URL, JIRA_EMAIL, and JIRA_API_TOKEN environment variables (or ATLASSIAN_* as fallback).".to_string(),
             input_schema: schema::input_schema_for::<atlassian::JiraUpdateArgs>(),
             summary: "Change ticket status done; update/close/reopen/assignee/sprint/fields",
             kind: ToolKind::Write,
@@ -439,7 +439,7 @@ pub fn builtin_tools() -> Vec<Tool> {
         Tool {
             output_schema: schema::output_schema_for::<mcptools_core::atlassian::jira::CommentOutput>(),
             name: "jira_comment_add".to_string(),
-            description: "Post a comment on a Jira ticket. Supports markdown in the comment body (bold, italic, headings, lists, code blocks, links) which is automatically converted to Atlassian Document Format. Requires JIRA_BASE_URL, JIRA_EMAIL, and JIRA_API_TOKEN environment variables (or ATLASSIAN_* as fallback).".to_string(),
+            description: "Post a comment on a Jira ticket. Supports Markdown in the comment body, converted to Atlassian Document Format: paragraphs, headings (# to ######), bold, italic, inline code, links, bullet lists (- or *), ordered lists (start number kept), fenced code blocks, and GFM tables (header row; column alignment markers accepted but alignment dropped). Not supported: nested lists, blockquotes, images, strikethrough. Requires JIRA_BASE_URL, JIRA_EMAIL, and JIRA_API_TOKEN environment variables (or ATLASSIAN_* as fallback).".to_string(),
             input_schema: schema::input_schema_for::<atlassian::JiraCommentAddArgs>(),
             summary: "Add a comment to a Jira ticket",
             kind: ToolKind::Write,
@@ -457,7 +457,7 @@ pub fn builtin_tools() -> Vec<Tool> {
         Tool {
             output_schema: schema::output_schema_for::<mcptools_core::atlassian::jira::CommentOutput>(),
             name: "jira_comment_update".to_string(),
-            description: "Update an existing comment on a Jira ticket. Supports markdown in the comment body. Use jira_comment_list first to get comment IDs. Requires JIRA_BASE_URL, JIRA_EMAIL, and JIRA_API_TOKEN environment variables (or ATLASSIAN_* as fallback).".to_string(),
+            description: "Update an existing comment on a Jira ticket. Supports the same Markdown as jira_comment_add: paragraphs, headings (# to ######), bold, italic, inline code, links, bullet lists (- or *), ordered lists (start number kept), fenced code blocks, and GFM tables (header row; column alignment markers accepted but alignment dropped). Not supported: nested lists, blockquotes, images, strikethrough. Use jira_comment_list first to get comment IDs. Requires JIRA_BASE_URL, JIRA_EMAIL, and JIRA_API_TOKEN environment variables (or ATLASSIAN_* as fallback).".to_string(),
             input_schema: schema::input_schema_for::<atlassian::JiraCommentUpdateArgs>(),
             summary: "Edit a comment on a Jira ticket",
             kind: ToolKind::Write,
