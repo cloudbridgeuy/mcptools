@@ -580,16 +580,20 @@ pub fn reap(args: ReaperArgs) -> Result<()> {
 }
 
 fn github_tool(name: &str) -> Result<(&'static Gateway, GatewayTool)> {
-    let gateway = GATEWAY
-        .get()
-        .ok_or_else(|| eyre!("Gateway not initialized"))?;
+    let gateway = GATEWAY.get().ok_or_else(|| {
+        eyre!(mcptools_core::github::missing_upstream_tool(
+            "pull_request_read"
+        ))
+    })?;
     let tools = gateway.tools();
     let mut roots = tools
         .iter()
         .filter(|tool| tool.original_name == "pull_request_read" && !tool.requires_writes);
-    let root = roots
-        .next()
-        .ok_or_else(|| eyre!("Missing read-only GitHub upstream tool pull_request_read"))?;
+    let root = roots.next().ok_or_else(|| {
+        eyre!(mcptools_core::github::missing_upstream_tool(
+            "pull_request_read"
+        ))
+    })?;
     if roots.next().is_some() {
         return Err(eyre!("Multiple read-only GitHub upstreams"));
     }
@@ -612,7 +616,7 @@ fn github_tool(name: &str) -> Result<(&'static Gateway, GatewayTool)> {
         .find(|tool| {
             tool.upstream == root.upstream && tool.original_name == name && !tool.requires_writes
         })
-        .ok_or_else(|| eyre!("Missing read-only GitHub upstream tool {name}"))?;
+        .ok_or_else(|| eyre!(mcptools_core::github::missing_upstream_tool(name)))?;
     Ok((gateway, tool.clone()))
 }
 

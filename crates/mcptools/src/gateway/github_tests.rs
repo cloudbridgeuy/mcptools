@@ -197,3 +197,54 @@ async fn github_status_rejects_non_github_upstream_without_sending_token() {
             && String::from_utf8_lossy(&r.body).contains("tools/call")));
     shutdown().await;
 }
+
+#[tokio::test]
+async fn github_call_without_github_upstream_explains_setup() {
+    if std::env::var_os("MCPTOOLS_GITHUB_TEST_CHILD").is_none() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "gateway::github_tests::github_call_without_github_upstream_explains_setup",
+                "--nocapture",
+            ])
+            .env("MCPTOOLS_GITHUB_TEST_CHILD", "1")
+            .output()
+            .await
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    let uninitialized = github_call("pull_request_read", json!({"method":"get"}))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        uninitialized.contains(".claude/context/github.md"),
+        "{uninitialized}"
+    );
+    assert!(
+        uninitialized.contains("pull_request_read"),
+        "{uninitialized}"
+    );
+    let server = MockServer::start().await;
+    Mock::given(any())
+        .respond_with(response)
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(&path, format!("[[gateway.upstreams]]\nprefix = 'other'\nurl = '{}/mcp'\nreadOnly = ['list_pull_requests']\n[gateway.upstreams.headers]\nAuthorization = 'Bearer fake-token'\n", server.uri())).unwrap();
+    initialize_from(&path).await.unwrap();
+    let missing = github_call("pull_request_read", json!({"method":"get"}))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(missing.contains(".claude/context/github.md"), "{missing}");
+    assert!(missing.contains("api.githubcopilot.com"), "{missing}");
+    shutdown().await;
+}

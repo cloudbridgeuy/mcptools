@@ -15,6 +15,13 @@ pub struct Pull {
 /// Origin of GitHub's hosted MCP server; only its token may be sent to GitHub's REST API.
 pub const GITHUB_UPSTREAM_ORIGIN: &str = "https://api.githubcopilot.com";
 
+pub fn missing_upstream_tool(tool: &str) -> String {
+    format!(
+        "Missing read-only GitHub upstream tool {tool}. Setup: add an HTTPS gateway upstream on host {host} exposing read-only pull_request_read, list_pull_requests, and search_pull_requests, with an `Authorization: Bearer ...` header. See .claude/context/github.md",
+        host = GITHUB_UPSTREAM_ORIGIN.trim_start_matches("https://")
+    )
+}
+
 /// Whether an upstream `url` has the same scheme, host, and port as `origin`.
 pub fn is_github_upstream(url: Option<&str>, origin: &str) -> bool {
     let (Some(url), Ok(origin)) = (
@@ -396,6 +403,23 @@ pub fn unwrap_response(raw: Value) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_upstream_message_names_tool_setup_and_docs() {
+        let message = missing_upstream_tool("list_pull_requests");
+        for needle in [
+            "list_pull_requests",
+            "HTTPS",
+            "api.githubcopilot.com",
+            "pull_request_read",
+            "search_pull_requests",
+            "Authorization: Bearer",
+            ".claude/context/github.md",
+        ] {
+            assert!(message.contains(needle), "{needle} missing: {message}");
+        }
+        assert!(!message.contains('\n'), "{message}");
+    }
 
     #[test]
     fn github_upstream_requires_https_copilot_host() {

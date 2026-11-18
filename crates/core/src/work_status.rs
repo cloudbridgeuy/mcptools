@@ -1004,6 +1004,29 @@ mod author_search_tests {
     use serde_json::json;
 
     #[test]
+    fn missing_upstream_hint_reaches_status_message_and_markdown() {
+        let report = build_report(ReportInput {
+            tickets: Vec::new(),
+            prs: Vec::new(),
+            source_errors: vec![SourceError {
+                source: "github".into(),
+                scope: Some("acme/a".into()),
+                message: crate::github::missing_upstream_tool("pull_request_read"),
+            }],
+            as_of: NaiveDate::from_ymd_opt(2026, 11, 10).unwrap(),
+            stale_days: 7,
+            snapshot: None,
+        });
+        let message = report.github.message.unwrap();
+        assert!(message.contains(".claude/context/github.md"), "{message}");
+        assert!(
+            report.markdown.contains("api.githubcopilot.com"),
+            "{}",
+            report.markdown
+        );
+    }
+
+    #[test]
     fn search_args_query_every_repo_for_the_authors_open_prs() {
         let args = author_search_args("guzmonne", 2).unwrap();
         assert_eq!(args["query"], "is:pr is:open author:guzmonne");
