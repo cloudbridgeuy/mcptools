@@ -1,4 +1,8 @@
 {
+  "github": {
+    "status": "error",
+    "message": "github: search_pull_requests not found"
+  },
   "items": [
     {
       "source": "linear",

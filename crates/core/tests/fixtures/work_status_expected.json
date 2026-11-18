@@ -1,4 +1,7 @@
 {
+  "github": {
+    "status": "ok"
+  },
   "items": [
     {
       "source": "jira",

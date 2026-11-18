@@ -16,7 +16,7 @@
 
 ## Output
 
-`items[]` (one per ticket, sorted by source then key), `orphanPrs[]` (open PRs with no ticket), `flags[]`, `sourceErrors[]`, `markdown`, and `changes[]` when `snapshot` is given.
+`github` (`{status:"ok"}` or `{status:"error",message}`), `items[]` (one per ticket, sorted by source then key), `orphanPrs[]` (open PRs with no ticket), `flags[]`, `sourceErrors[]`, `markdown`, and `changes[]` when `snapshot` is given.
 
 A ticket matches a PR when the PR's `ticketKeys` (title and branch) hold the ticket key, or the ticket's PR references name the PR. Matching is many to many.
 
@@ -24,7 +24,7 @@ A PR is merged only when it has `mergedAt`. A PR closed without `mergedAt` is `c
 
 ## Stage precedence
 
-Per open PR: `draft`, `ci_failing`, `changes_requested`, `ci_pending`, `unresolved_threads`, `approved`, then `awaiting_review`. `ci_pending` means pending CI checks; `unresolved_threads` means unresolved review threads. A ticket takes the stage of its most blocked open PR. With no open PR it is `merged` when any PR is merged, else `no_pr`.
+Per open PR: `draft`, `ci_failing`, `changes_requested`, `ci_pending`, `unresolved_threads`, `approved`, then `awaiting_review`. `ci_pending` means pending CI checks; `unresolved_threads` means unresolved review threads. A ticket takes the stage of its most blocked open PR. With no open PR it is `merged` when any PR is merged, else `no_pr`. When the GitHub lookup failed the stage is `unknown` (see GitHub failure).
 
 ## Flags
 
@@ -33,6 +33,10 @@ Per open PR: `draft`, `ci_failing`, `changes_requested`, `ci_pending`, `unresolv
 ## Partial failure
 
 A failing source (auth, scope, network) adds `{source, scope, message}` to `sourceErrors[]` and the report still renders. A failed author search or author PR fetch uses scope `author:<login>`, so the author is never dropped silently.
+
+## GitHub failure
+
+Any `sourceErrors[]` entry with source `github` (missing upstream, invalid author, fetch error) means PR state is unknown, not absent. The report sets `github: {status:"error", message}` (messages joined with `; `), drops all PR data, gives every ticket stage `unknown`, and emits no `TICKET_NO_PR`, `PR_NO_TICKET`, `MERGED_TICKET_OPEN`, `TICKET_DONE_PR_OPEN`, `TICKET_REVIEW_PR_DRAFT`, `CI_FAIL`, `CI_FAIL_INHERITED_FROM_STACK_BASE` or `UNRESOLVED_THREADS`. Ticket-only data (title, status, `STALE`) still shows. The Markdown starts with a `> **Warning: GitHub lookup failed: ...**` line. Ticket source failures leave `github` at `ok`. A degraded `work_status_snapshot_save` still saves the `unknown` stages.
 
 ## Snapshots
 

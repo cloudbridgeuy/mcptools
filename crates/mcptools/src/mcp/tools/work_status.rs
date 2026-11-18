@@ -217,9 +217,32 @@ async fn collect(query: &Query, global: &crate::Global) -> Collected {
             Err(error) => collected.errors.push(source_error("jira", project, &error)),
         }
     }
-    for repo in &query.sources.github.repos {
-        let linked: BTreeSet<u64> = collected
-            .tickets
+    let (prs, errors) = collect_github(
+        &query.sources.github,
+        &collected.tickets,
+        search_prs,
+        fetch_prs,
+    )
+    .await;
+    collected.prs = prs;
+    collected.errors.extend(errors);
+    collected
+}
+
+async fn collect_github<S, V>(
+    github: &GithubSource,
+    tickets: &[TicketInput],
+    search: S,
+    view: V,
+) -> (Vec<PrInput>, Vec<SourceError>)
+where
+    S: AsyncFn(Value) -> Result<Value, JsonRpcError>,
+    V: AsyncFn(Value) -> Result<Vec<GithubPr>, JsonRpcError>,
+{
+    let mut prs: Vec<PrInput> = Vec::new();
+    let mut errors = Vec::new();
+    for repo in &github.repos {
+        let linked: BTreeSet<u64> = tickets
             .iter()
             .flat_map(|t| t.pr_refs.iter())
             .filter(|r| &r.repo == repo)
@@ -228,30 +251,27 @@ async fn collect(query: &Query, global: &crate::Global) -> Collected {
         if linked.is_empty() {
             continue;
         }
-        match fetch_prs(json!({"repo":repo,"numbers":linked})).await {
-            Ok(records) => collected
-                .prs
-                .extend(records.into_iter().map(|record| PrInput {
-                    repo: repo.clone(),
-                    record,
-                })),
-            Err(error) => collected.errors.push(source_error("github", repo, &error)),
+        match view(json!({"repo":repo,"numbers":linked})).await {
+            Ok(records) => prs.extend(records.into_iter().map(|record| PrInput {
+                repo: repo.clone(),
+                record,
+            })),
+            Err(error) => errors.push(source_error("github", repo, &error)),
         }
     }
-    if let Some(author) = &query.sources.github.author {
-        let (prs, errors) = collect_author_prs(author, search_prs, fetch_prs).await;
-        for pr in prs {
-            let known = collected
-                .prs
+    if let Some(author) = &github.author {
+        let (found, author_errors) = collect_author_prs(author, search, view).await;
+        for pr in found {
+            let known = prs
                 .iter()
                 .any(|p| p.repo == pr.repo && p.record.number == pr.record.number);
             if !known {
-                collected.prs.push(pr);
+                prs.push(pr);
             }
         }
-        collected.errors.extend(errors);
+        errors.extend(author_errors);
     }
-    collected
+    (prs, errors)
 }
 
 async fn search_author_keys<S>(author: &str, search: &S) -> Result<Vec<PrKey>, JsonRpcError>
@@ -320,14 +340,23 @@ async fn report(
 ) -> Result<Report, JsonRpcError> {
     let as_of = as_of(query)?;
     let collected = collect(query, global).await;
-    Ok(build_report(ReportInput {
+    Ok(assemble(query, as_of, collected, snapshot))
+}
+
+fn assemble(
+    query: &Query,
+    as_of: NaiveDate,
+    collected: Collected,
+    snapshot: Option<Snapshot>,
+) -> Report {
+    build_report(ReportInput {
         tickets: collected.tickets,
         prs: collected.prs,
         source_errors: collected.errors,
         as_of,
         stale_days: query.stale_days.map_or(DEFAULT_STALE_DAYS, i64::from),
         snapshot,
-    }))
+    })
 }
 
 pub async fn handle_work_status(
@@ -368,7 +397,7 @@ pub async fn handle_work_status_snapshot_save(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mcptools_core::work_status::{SnapshotItem, Source, Stage};
+    use mcptools_core::work_status::{FlagCode, SnapshotItem, Source, Stage};
 
     fn snapshot() -> Snapshot {
         Snapshot {
@@ -451,6 +480,65 @@ mod tests {
         assert_eq!(errors[0].source, "github");
         assert_eq!(errors[0].scope.as_deref(), Some("author:ada"));
         assert!(errors[0].message.contains("search_pull_requests"));
+    }
+
+    fn linked_ticket() -> TicketInput {
+        TicketInput {
+            source: Source::Linear,
+            key: "GUZ-1".into(),
+            url: "https://linear.app/x/issue/GUZ-1".into(),
+            title: "Add thing".into(),
+            status: "In Progress".into(),
+            closed: false,
+            updated: "2026-11-09T10:00:00Z".into(),
+            pr_refs: vec![PrKey {
+                repo: "acme/a".into(),
+                number: 1,
+            }],
+        }
+    }
+
+    #[tokio::test]
+    async fn failing_github_yields_unknown_stage_and_error_status() {
+        let github = GithubSource {
+            repos: vec!["acme/a".into()],
+            author: Some("ada".into()),
+        };
+        let tickets = vec![linked_ticket()];
+        let search = async |_: Value| -> Result<Value, JsonRpcError> {
+            Err(internal("tool search_pull_requests not found"))
+        };
+        let view = async |_: Value| -> Result<Vec<GithubPr>, JsonRpcError> {
+            Err(internal("upstream github not configured"))
+        };
+        let (prs, errors) = collect_github(&github, &tickets, search, view).await;
+        let query = Query {
+            person: None,
+            sources: Sources::default(),
+            stale_days: None,
+            as_of: Some("2026-11-10".into()),
+            include_closed: None,
+        };
+        let report = assemble(
+            &query,
+            parse_as_of("2026-11-10").unwrap(),
+            Collected {
+                tickets,
+                prs,
+                errors,
+            },
+            None,
+        );
+        let value = serde_json::to_value(&report).unwrap();
+        assert_eq!(value["github"]["status"], "error");
+        assert!(value["github"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("upstream github not configured"));
+        assert_eq!(report.items[0].stage, Stage::Unknown);
+        assert_eq!(report.items[0].title, "Add thing");
+        assert!(report.flags.iter().all(|f| f.code != FlagCode::TicketNoPr));
+        assert!(report.markdown.starts_with("> **Warning"));
     }
 
     #[test]

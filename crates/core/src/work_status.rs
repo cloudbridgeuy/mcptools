@@ -26,6 +26,7 @@ pub enum Stage {
     UnresolvedThreads,
     Approved,
     Merged,
+    Unknown,
 }
 
 #[derive(
@@ -202,6 +203,37 @@ pub struct SourceError {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+pub enum GithubState {
+    Ok,
+    Error,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GithubStatus {
+    pub status: GithubState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub message: Option<String>,
+}
+
+impl GithubStatus {
+    pub fn ok() -> Self {
+        Self {
+            status: GithubState::Ok,
+            message: None,
+        }
+    }
+
+    pub fn error(message: String) -> Self {
+        Self {
+            status: GithubState::Error,
+            message: Some(message),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum ChangeKind {
     Added,
     Removed,
@@ -237,6 +269,7 @@ pub struct Snapshot {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
+    pub github: GithubStatus,
     pub items: Vec<Item>,
     pub orphan_prs: Vec<PrSummary>,
     pub flags: Vec<Flag>,
@@ -654,7 +687,14 @@ fn code_name(code: FlagCode) -> String {
 }
 
 fn render(report: &Report) -> String {
-    let mut out = String::from(
+    let mut out = match (&report.github.status, &report.github.message) {
+        (GithubState::Error, Some(message)) => format!(
+            "> **Warning: GitHub lookup failed: {}.** PR state is unknown; stages show unknown and PR flags are omitted.\n\n",
+            cell(message)
+        ),
+        _ => String::new(),
+    };
+    out.push_str(
         "| Ticket | Status | PR(s) | Stage | CI | Reviews | Threads |\n|---|---|---|---|---|---|---|\n",
     );
     for item in &report.items {
@@ -755,7 +795,25 @@ fn render(report: &Report) -> String {
     out
 }
 
-pub fn build_report(input: ReportInput) -> Report {
+fn github_status(errors: &[SourceError]) -> GithubStatus {
+    let messages: BTreeSet<&str> = errors
+        .iter()
+        .filter(|e| e.source == "github")
+        .map(|e| e.message.as_str())
+        .collect();
+    if messages.is_empty() {
+        GithubStatus::ok()
+    } else {
+        GithubStatus::error(messages.into_iter().collect::<Vec<_>>().join("; "))
+    }
+}
+
+pub fn build_report(mut input: ReportInput) -> Report {
+    let github = github_status(&input.source_errors);
+    let github_failed = github.status == GithubState::Error;
+    if github_failed {
+        input.prs.clear();
+    }
     let mut tickets: BTreeMap<(Source, String), TicketInput> = BTreeMap::new();
     for ticket in input.tickets {
         tickets
@@ -778,7 +836,11 @@ pub fn build_report(input: ReportInput) -> Report {
             .collect();
         matched.extend(linked.iter().map(|pr| (pr.repo.clone(), pr.record.number)));
         let summaries: Vec<PrSummary> = linked.iter().map(|pr| summarize(pr)).collect();
-        let stage = item_stage(&summaries);
+        let stage = if github_failed {
+            Stage::Unknown
+        } else {
+            item_stage(&summaries)
+        };
         let ticket_level = ticket_flags(
             ticket,
             stage,
@@ -856,6 +918,7 @@ pub fn build_report(input: ReportInput) -> Report {
     source_errors
         .sort_by(|a, b| (&a.source, &a.scope, &a.message).cmp(&(&b.source, &b.scope, &b.message)));
     let mut report = Report {
+        github,
         items,
         orphan_prs,
         flags,

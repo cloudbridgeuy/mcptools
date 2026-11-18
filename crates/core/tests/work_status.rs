@@ -277,3 +277,83 @@ fn report_matches_golden_files() {
         include_str!("fixtures/work_status_expected.md")
     );
 }
+
+fn github_failure_input(scope: &str, message: &str) -> ReportInput {
+    let mut input = input(&fixture());
+    input.source_errors.push(SourceError {
+        source: "github".into(),
+        scope: Some(scope.into()),
+        message: message.into(),
+    });
+    input
+}
+
+#[test]
+fn github_failure_never_flags_missing_prs_or_pr_state() {
+    let report = build_report(github_failure_input("author:ada", "invalid GitHub author"));
+    let forbidden = [
+        FlagCode::TicketNoPr,
+        FlagCode::PrNoTicket,
+        FlagCode::CiFail,
+        FlagCode::CiFailInheritedFromStackBase,
+        FlagCode::UnresolvedThreads,
+        FlagCode::MergedTicketOpen,
+        FlagCode::TicketDonePrOpen,
+        FlagCode::TicketReviewPrDraft,
+    ];
+    assert!(report.flags.iter().all(|f| !forbidden.contains(&f.code)));
+    assert!(report
+        .items
+        .iter()
+        .all(|i| i.flags.iter().all(|f| !forbidden.contains(f))));
+    assert!(report.orphan_prs.is_empty());
+}
+
+#[test]
+fn github_failure_sets_unknown_stage_and_keeps_ticket_data() {
+    let report = build_report(github_failure_input("acme/vitals", "upstream missing"));
+    assert_eq!(report.items.len(), 7);
+    assert!(report.items.iter().all(|i| i.stage == Stage::Unknown));
+    assert!(report.items.iter().all(|i| i.prs.is_empty()));
+    let ticket = report.items.iter().find(|i| i.key == "VIT-27910").unwrap();
+    assert_eq!(ticket.status, "In Progress");
+    assert!(!ticket.title.is_empty());
+}
+
+#[test]
+fn github_failure_is_reported_at_top_level_and_first_in_markdown() {
+    let report = build_report(github_failure_input("acme/vitals", "upstream missing"));
+    assert_eq!(
+        serde_json::to_value(&report).unwrap()["github"],
+        json!({"status":"error","message":"upstream missing"})
+    );
+    assert!(report
+        .markdown
+        .starts_with("> **Warning: GitHub lookup failed: upstream missing.**"));
+}
+
+#[test]
+fn github_success_reports_ok() {
+    let report = report();
+    assert_eq!(
+        serde_json::to_value(&report).unwrap()["github"],
+        json!({"status":"ok"})
+    );
+    assert!(!report.markdown.contains("Warning"));
+}
+
+#[test]
+fn ticket_source_failure_alone_keeps_github_ok() {
+    let mut input = input(&fixture());
+    input.source_errors.push(SourceError {
+        source: "linear".into(),
+        scope: Some("GUZ".into()),
+        message: "boom".into(),
+    });
+    let report = build_report(input);
+    assert_eq!(
+        serde_json::to_value(&report).unwrap()["github"],
+        json!({"status":"ok"})
+    );
+    assert!(report.items.iter().any(|i| i.stage == Stage::NoPr));
+}
