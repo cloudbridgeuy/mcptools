@@ -1,8 +1,10 @@
 use clap::Args;
 use colored::Colorize;
 use mcptools_core::atlassian::jira::{
-    build_create_payload, markdown_to_adf, parse_assignee_identifier, AssigneeIdentifier,
-    CreatePayloadInput, IssueFieldOptions, TicketOutput,
+    build_create_payload,
+    fields::{parse_custom_field_arg, ScreenKind},
+    markdown_to_adf, parse_assignee_identifier, AssigneeIdentifier, CreatePayloadInput,
+    IssueFieldOptions, TicketOutput,
 };
 use serde::Deserialize;
 
@@ -51,6 +53,14 @@ pub struct CreateOptions {
     #[arg(long, env = "JIRA_BOARD_ID", help = "Board ID for sprint operations")]
     pub board: Option<u64>,
 
+    #[arg(
+        long = "custom-field",
+        value_name = "NAME=VALUE",
+        value_parser = parse_custom_field_arg,
+        help = "Custom field by name or customfield_ id; repeat for multiple"
+    )]
+    pub custom_fields: Vec<(String, serde_json::Value)>,
+
     #[arg(long, global = true, help = "Output as JSON")]
     pub json: bool,
 }
@@ -61,7 +71,8 @@ pub async fn create_ticket_data(
     options: CreateOptions,
     config: &super::super::JiraConfig,
 ) -> Result<CreateOutput> {
-    let field_options = IssueFieldOptions {
+    let custom_inputs = &options.custom_fields;
+    let mut field_options = IssueFieldOptions {
         labels: options.labels.as_deref(),
         components: options.components.as_deref(),
         due_date: options.due_date.as_deref(),
@@ -77,6 +88,27 @@ pub async fn create_ticket_data(
 
     let client = create_jira_client(config)?;
     let base_url = config.base_url.trim_end_matches('/');
+
+    let custom_values = if custom_inputs.is_empty() {
+        Vec::new()
+    } else {
+        let screen = super::field::fetch_create_screen(
+            &client,
+            base_url,
+            &options.project,
+            &options.issue_type,
+        )
+        .await?;
+        super::field::resolve_custom_values(
+            &client,
+            base_url,
+            custom_inputs,
+            &screen,
+            ScreenKind::Create,
+        )
+        .await?
+    };
+    field_options.custom_fields = &custom_values;
 
     let assignee_account_id = if let Some(assignee_input) = &options.assignee {
         match lookup_assignee(&client, base_url, assignee_input).await {

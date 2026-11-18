@@ -230,6 +230,336 @@ pub fn parse_create_fields(items: &[Value]) -> Vec<CreateField> {
         .collect()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScreenKind {
+    Create,
+    Edit,
+}
+
+impl ScreenKind {
+    fn label(self) -> &'static str {
+        match self {
+            ScreenKind::Create => "create",
+            ScreenKind::Edit => "edit",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScreenField {
+    pub id: String,
+    pub name: String,
+    pub schema_type: Option<String>,
+    pub items_type: Option<String>,
+    pub custom: Option<String>,
+    pub allowed_values: Vec<AllowedValue>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Coerced {
+    Value(Value),
+    Users { queries: Vec<String>, many: bool },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedField {
+    pub id: String,
+    pub name: String,
+    pub coerced: Coerced,
+}
+
+const CUSTOM_PREFIX: &str = "customfield_";
+const TEXTAREA_SUFFIX: &str = ":textarea";
+
+fn screen_field(id: &str, item: &Value) -> ScreenField {
+    let schema_text = |key: &str| {
+        item.pointer(&format!("/schema/{key}"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    ScreenField {
+        id: id.to_string(),
+        name: text(item, "name").unwrap_or(id).to_string(),
+        schema_type: schema_text("type"),
+        items_type: schema_text("items"),
+        custom: schema_text("custom"),
+        allowed_values: item
+            .get("allowedValues")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(allowed_value)
+            .collect(),
+    }
+}
+
+pub fn parse_screen_fields(items: &[Value]) -> Vec<ScreenField> {
+    items
+        .iter()
+        .filter_map(|item| {
+            let id = text(item, "fieldId").or_else(|| text(item, "key"))?;
+            Some(screen_field(id, item))
+        })
+        .collect()
+}
+
+pub fn parse_edit_fields(response: &Value) -> Vec<ScreenField> {
+    response
+        .get("fields")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .map(|(id, item)| screen_field(id, item))
+        .collect()
+}
+
+fn same_name(a: &str, b: &str) -> bool {
+    a.trim().eq_ignore_ascii_case(b.trim())
+}
+
+fn off_screen(key: &str, kind: ScreenKind) -> String {
+    format!("Custom field '{key}' is not on the {} screen", kind.label())
+}
+
+fn find_screen_field<'a>(
+    key: &str,
+    screen: &'a [ScreenField],
+    meta: &[FieldMeta],
+    kind: ScreenKind,
+) -> Result<&'a ScreenField, String> {
+    let customs = || screen.iter().filter(|f| f.id.starts_with(CUSTOM_PREFIX));
+    if key.starts_with(CUSTOM_PREFIX) {
+        return customs()
+            .find(|f| f.id == key)
+            .ok_or_else(|| off_screen(key, kind));
+    }
+    let matches: Vec<&ScreenField> = customs().filter(|f| same_name(&f.name, key)).collect();
+    match matches.as_slice() {
+        [one] => Ok(one),
+        [] => {
+            let known = meta
+                .iter()
+                .any(|f| f.id.starts_with(CUSTOM_PREFIX) && same_name(&f.name, key));
+            Err(if known {
+                off_screen(key, kind)
+            } else {
+                format!("Custom field '{key}' not found; use a field name or customfield_NNNNN id")
+            })
+        }
+        many => {
+            let ids: Vec<&str> = many.iter().map(|f| f.id.as_str()).collect();
+            Err(format!(
+                "Custom field name '{key}' is ambiguous; use one of the ids: {}",
+                ids.join(", ")
+            ))
+        }
+    }
+}
+
+fn scalar_text(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) => Some(text.trim().to_string()),
+        Value::Number(number) => Some(number.to_string()),
+        Value::Bool(flag) => Some(flag.to_string()),
+        _ => None,
+    }
+}
+
+fn parts(value: &Value) -> Option<Vec<String>> {
+    match value {
+        Value::String(raw) => Some(
+            raw.split(',')
+                .map(str::trim)
+                .filter(|part| !part.is_empty())
+                .map(str::to_string)
+                .collect(),
+        ),
+        Value::Array(items) => items.iter().map(scalar_text).collect(),
+        other => scalar_text(other).map(|one| vec![one]),
+    }
+}
+
+fn pick_option(field: &ScreenField, raw: &str) -> Result<Value, String> {
+    field
+        .allowed_values
+        .iter()
+        .find(|allowed| same_name(&allowed.name, raw) || allowed.id.as_deref() == Some(raw.trim()))
+        .map(|allowed| serde_json::json!({ "value": allowed.name }))
+        .ok_or_else(|| {
+            let names: Vec<&str> = field
+                .allowed_values
+                .iter()
+                .map(|allowed| allowed.name.as_str())
+                .collect();
+            format!(
+                "Field '{}': '{raw}' is not an allowed value; allowed: {}",
+                field.name,
+                names.join(", ")
+            )
+        })
+}
+
+fn single_text(field: &ScreenField, value: &Value) -> Result<String, String> {
+    scalar_text(value)
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| {
+            format!(
+                "Field '{}': expected a single text value, got {value}",
+                field.name
+            )
+        })
+}
+
+fn many_text(field: &ScreenField, value: &Value) -> Result<Vec<String>, String> {
+    parts(value)
+        .filter(|items| !items.is_empty())
+        .ok_or_else(|| {
+            format!(
+                "Field '{}': expected a list of values, got {value}",
+                field.name
+            )
+        })
+}
+
+fn coerce_number(field: &ScreenField, value: &Value) -> Result<Value, String> {
+    let raw = single_text(field, value)?;
+    let number = raw
+        .parse::<f64>()
+        .ok()
+        .filter(|number| number.is_finite())
+        .ok_or_else(|| format!("Field '{}': '{raw}' is not a number", field.name))?;
+    Ok(match value {
+        Value::Number(_) => value.clone(),
+        _ => serde_json::json!(number),
+    })
+}
+
+fn coerce_date(field: &ScreenField, value: &Value) -> Result<Value, String> {
+    let raw = single_text(field, value)?;
+    let valid = raw.len() == 10 && chrono::NaiveDate::parse_from_str(&raw, "%Y-%m-%d").is_ok();
+    if valid {
+        Ok(Value::String(raw))
+    } else {
+        Err(format!(
+            "Field '{}': '{raw}' is not a date in YYYY-MM-DD format",
+            field.name
+        ))
+    }
+}
+
+fn coerce_string(field: &ScreenField, value: &Value) -> Result<Value, String> {
+    let raw = single_text(field, value)?;
+    let rich = field
+        .custom
+        .as_deref()
+        .is_some_and(|custom| custom.ends_with(TEXTAREA_SUFFIX));
+    Ok(if rich {
+        super::markdown_to_adf(&raw)
+    } else {
+        Value::String(raw)
+    })
+}
+
+fn coerce_array(field: &ScreenField, value: &Value) -> Result<Coerced, String> {
+    match field.items_type.as_deref() {
+        Some("option") => {
+            let picked: Result<Vec<Value>, String> = many_text(field, value)?
+                .iter()
+                .map(|raw| pick_option(field, raw))
+                .collect();
+            Ok(Coerced::Value(Value::Array(picked?)))
+        }
+        Some("user") => Ok(Coerced::Users {
+            queries: many_text(field, value)?,
+            many: true,
+        }),
+        Some("string") => Ok(Coerced::Value(serde_json::json!(many_text(field, value)?))),
+        other => Err(format!(
+            "Field '{}': unsupported field type array of {}",
+            field.name,
+            other.unwrap_or("unknown")
+        )),
+    }
+}
+
+fn coerce(field: &ScreenField, value: &Value) -> Result<Coerced, String> {
+    match field.schema_type.as_deref().unwrap_or("unknown") {
+        "option" => Ok(Coerced::Value(pick_option(
+            field,
+            &single_text(field, value)?,
+        )?)),
+        "user" => Ok(Coerced::Users {
+            queries: vec![single_text(field, value)?],
+            many: false,
+        }),
+        "number" => coerce_number(field, value).map(Coerced::Value),
+        "date" => coerce_date(field, value).map(Coerced::Value),
+        "string" => coerce_string(field, value).map(Coerced::Value),
+        "array" => coerce_array(field, value),
+        other => Err(format!(
+            "Field '{}': unsupported field type '{other}'",
+            field.name
+        )),
+    }
+}
+
+pub fn resolve_custom_fields(
+    inputs: &[(String, Value)],
+    screen: &[ScreenField],
+    meta: &[FieldMeta],
+    kind: ScreenKind,
+) -> Result<Vec<ResolvedField>, String> {
+    let mut resolved: Vec<ResolvedField> = Vec::new();
+    for (key, value) in inputs {
+        let field = find_screen_field(key, screen, meta, kind)?;
+        if resolved.iter().any(|done| done.id == field.id) {
+            return Err(format!(
+                "Custom field '{}' ({}) was given twice",
+                field.name, field.id
+            ));
+        }
+        resolved.push(ResolvedField {
+            id: field.id.clone(),
+            name: field.name.clone(),
+            coerced: coerce(field, value)?,
+        });
+    }
+    Ok(resolved)
+}
+
+impl ResolvedField {
+    pub fn user_queries(&self) -> &[String] {
+        match &self.coerced {
+            Coerced::Users { queries, .. } => queries,
+            Coerced::Value(_) => &[],
+        }
+    }
+
+    pub fn finish(&self, account_ids: &[String]) -> Value {
+        match &self.coerced {
+            Coerced::Value(value) => value.clone(),
+            Coerced::Users { many: false, .. } => {
+                serde_json::json!({ "accountId": account_ids.first() })
+            }
+            Coerced::Users { many: true, .. } => account_ids
+                .iter()
+                .map(|id| serde_json::json!({ "accountId": id }))
+                .collect(),
+        }
+    }
+}
+
+pub fn parse_custom_field_arg(arg: &str) -> Result<(String, Value), String> {
+    match arg.split_once('=') {
+        Some((name, value)) if !name.trim().is_empty() => {
+            Ok((name.trim().to_string(), Value::String(value.to_string())))
+        }
+        _ => Err(format!(
+            "Invalid --custom-field '{arg}'; expected Name=value"
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -454,5 +784,262 @@ mod tests {
         );
         assert_eq!(fields[2].allowed_values[0].name, "Sweet");
         assert_eq!(fields[3].field_type, None);
+    }
+
+    fn screen() -> Vec<ScreenField> {
+        parse_screen_fields(&[
+            json!({"fieldId":"summary","name":"Summary","schema":{"type":"string","system":"summary"}}),
+            json!({"fieldId":"customfield_10040","name":"Flavor","schema":{"type":"option","custom":"x:select"},"allowedValues":[{"id":"11","value":"Sweet"},{"id":"12","value":"Sour"}]}),
+            json!({"fieldId":"customfield_10041","name":"Toppings","schema":{"type":"array","items":"option","custom":"x:multiselect"},"allowedValues":[{"id":"21","value":"Nuts"},{"id":"22","value":"Fruit"}]}),
+            json!({"fieldId":"customfield_10042","name":"Owner","schema":{"type":"user","custom":"x:userpicker"}}),
+            json!({"fieldId":"customfield_10043","name":"Reviewers","schema":{"type":"array","items":"user","custom":"x:multiuserpicker"}}),
+            json!({"fieldId":"customfield_10016","name":"Story point estimate","schema":{"type":"number","custom":"x:float"}}),
+            json!({"fieldId":"customfield_10044","name":"Go live","schema":{"type":"date","custom":"x:datepicker"}}),
+            json!({"fieldId":"customfield_10045","name":"Short note","schema":{"type":"string","custom":"com.atlassian.jira.plugin.system.customfieldtypes:textfield"}}),
+            json!({"fieldId":"customfield_10046","name":"Long note","schema":{"type":"string","custom":"com.atlassian.jira.plugin.system.customfieldtypes:textarea"}}),
+            json!({"fieldId":"customfield_10047","name":"Tags","schema":{"type":"array","items":"string","custom":"x:labels"}}),
+            json!({"fieldId":"customfield_10050","name":"Twin","schema":{"type":"string"}}),
+            json!({"fieldId":"customfield_10051","name":"twin","schema":{"type":"string"}}),
+            json!({"fieldId":"customfield_10052","name":"Blob","schema":{"type":"any","custom":"x:weird"}}),
+        ])
+    }
+
+    fn input(name: &str, value: Value) -> Vec<(String, Value)> {
+        vec![(name.to_string(), value)]
+    }
+
+    fn resolve_one(name: &str, value: Value) -> Result<ResolvedField, String> {
+        resolve_custom_fields(&input(name, value), &screen(), &meta(), ScreenKind::Create)
+            .map(|mut fields| fields.remove(0))
+    }
+
+    fn value_of(name: &str, value: Value) -> Value {
+        let field = resolve_one(name, value).unwrap();
+        match &field.coerced {
+            Coerced::Value(value) => value.clone(),
+            Coerced::Users { .. } => field.finish(&["acc-1".into(), "acc-2".into()]),
+        }
+    }
+
+    fn err_of(name: &str, value: Value) -> String {
+        resolve_one(name, value).unwrap_err()
+    }
+
+    #[test]
+    fn resolves_name_case_insensitively_to_id_with_option_value() {
+        let field = resolve_one("flavor", json!("sweet")).unwrap();
+        assert_eq!(field.id, "customfield_10040");
+        assert_eq!(field.coerced, Coerced::Value(json!({"value":"Sweet"})));
+    }
+
+    #[test]
+    fn option_accepts_allowed_id() {
+        assert_eq!(value_of("Flavor", json!("12")), json!({"value":"Sour"}));
+    }
+
+    #[test]
+    fn option_outside_allowed_values_names_field_and_choices() {
+        let error = err_of("Flavor", json!("Bitter"));
+        assert!(error.contains("Flavor") && error.contains("Bitter"));
+        assert!(error.contains("Sweet") && error.contains("Sour"));
+    }
+
+    #[test]
+    fn multi_select_from_array_and_comma_string() {
+        let expected = json!([{"value":"Nuts"},{"value":"Fruit"}]);
+        assert_eq!(value_of("Toppings", json!(["Nuts", "fruit"])), expected);
+        assert_eq!(value_of("Toppings", json!("Nuts, Fruit")), expected);
+    }
+
+    #[test]
+    fn multi_select_rejects_unknown_member() {
+        let error = err_of("Toppings", json!(["Nuts", "Gravel"]));
+        assert!(error.contains("Toppings") && error.contains("Gravel"));
+    }
+
+    #[test]
+    fn user_defers_lookup_then_finishes_with_account_id() {
+        let field = resolve_one("Owner", json!("ann@x.io")).unwrap();
+        assert_eq!(
+            field.coerced,
+            Coerced::Users {
+                queries: vec!["ann@x.io".into()],
+                many: false
+            }
+        );
+        assert_eq!(
+            field.finish(&["acc-1".into()]),
+            json!({"accountId":"acc-1"})
+        );
+    }
+
+    #[test]
+    fn multi_user_finishes_with_account_id_array() {
+        let field = resolve_one("Reviewers", json!(["Ann", "Bob"])).unwrap();
+        assert_eq!(
+            field.coerced,
+            Coerced::Users {
+                queries: vec!["Ann".into(), "Bob".into()],
+                many: true
+            }
+        );
+        assert_eq!(
+            field.finish(&["a1".into(), "b2".into()]),
+            json!([{"accountId":"a1"},{"accountId":"b2"}])
+        );
+    }
+
+    #[test]
+    fn number_from_json_and_string() {
+        assert_eq!(value_of("Story point estimate", json!(5)), json!(5));
+        assert_eq!(value_of("Story point estimate", json!("3.5")), json!(3.5));
+        let error = err_of("Story point estimate", json!("lots"));
+        assert!(error.contains("Story point estimate") && error.contains("lots"));
+    }
+
+    #[test]
+    fn date_requires_iso_day() {
+        assert_eq!(
+            value_of("Go live", json!("2026-12-31")),
+            json!("2026-12-31")
+        );
+        for bad in ["2026-13-01", "12/31/2026", "tomorrow"] {
+            let error = err_of("Go live", json!(bad));
+            assert!(
+                error.contains("Go live") && error.contains("YYYY-MM-DD"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn plain_string_as_is_and_textarea_becomes_adf() {
+        assert_eq!(value_of("Short note", json!("hello")), json!("hello"));
+        let adf = value_of("Long note", json!("hello"));
+        assert_eq!(adf["type"], "doc");
+        assert_eq!(adf["content"][0]["content"][0]["text"], "hello");
+    }
+
+    #[test]
+    fn string_array_splits_on_commas() {
+        assert_eq!(value_of("Tags", json!("a, b")), json!(["a", "b"]));
+        assert_eq!(value_of("Tags", json!(["a"])), json!(["a"]));
+    }
+
+    #[test]
+    fn unsupported_type_names_field() {
+        let error = err_of("Blob", json!("x"));
+        assert!(error.contains("Blob") && error.contains("any"));
+    }
+
+    #[test]
+    fn unknown_name_fails_naming_field() {
+        let error = err_of("Nonexistent", json!("x"));
+        assert!(error.contains("Nonexistent"));
+        assert!(
+            error.to_lowercase().contains("not found") || error.to_lowercase().contains("unknown")
+        );
+    }
+
+    #[test]
+    fn ambiguous_name_fails_listing_ids() {
+        let error = err_of("Twin", json!("x"));
+        assert!(error.contains("Twin") && error.to_lowercase().contains("ambiguous"));
+        assert!(error.contains("customfield_10050") && error.contains("customfield_10051"));
+    }
+
+    #[test]
+    fn field_known_but_not_on_screen_names_screen() {
+        let error = err_of("Team", json!("x"));
+        assert!(
+            error.contains("Team") && error.contains("create screen"),
+            "{error}"
+        );
+        let inputs = input("Team", json!("x"));
+        let edit =
+            resolve_custom_fields(&inputs, &screen(), &meta(), ScreenKind::Edit).unwrap_err();
+        assert!(edit.contains("edit screen"), "{edit}");
+    }
+
+    #[test]
+    fn id_off_screen_fails() {
+        let error = err_of("customfield_10030", json!("x"));
+        assert!(error.contains("customfield_10030") && error.contains("create screen"));
+    }
+
+    #[test]
+    fn id_skips_name_lookup_but_keeps_type_check() {
+        let inputs = input("customfield_10016", json!(7));
+        let fields = resolve_custom_fields(&inputs, &screen(), &[], ScreenKind::Create).unwrap();
+        assert_eq!(fields[0].coerced, Coerced::Value(json!(7)));
+        let bad = input("customfield_10016", json!("x"));
+        let error = resolve_custom_fields(&bad, &screen(), &[], ScreenKind::Create).unwrap_err();
+        assert!(error.contains("Story point estimate"));
+    }
+
+    #[test]
+    fn system_fields_are_not_custom_fields() {
+        let error = err_of("Summary", json!("x"));
+        assert!(error.contains("Summary"));
+    }
+
+    #[test]
+    fn duplicate_target_field_fails() {
+        let inputs = vec![
+            ("Flavor".to_string(), json!("Sweet")),
+            ("customfield_10040".to_string(), json!("Sour")),
+        ];
+        let error =
+            resolve_custom_fields(&inputs, &screen(), &meta(), ScreenKind::Create).unwrap_err();
+        assert!(
+            error.contains("Flavor") && error.contains("twice"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn one_bad_field_fails_the_whole_batch() {
+        let inputs = vec![
+            ("Flavor".to_string(), json!("Sweet")),
+            ("Go live".to_string(), json!("nope")),
+        ];
+        let error =
+            resolve_custom_fields(&inputs, &screen(), &meta(), ScreenKind::Create).unwrap_err();
+        assert!(error.contains("Go live"));
+    }
+
+    #[test]
+    fn editmeta_map_parses_to_screen_fields() {
+        let response = json!({"fields":{
+            "customfield_10040":{"name":"Flavor","schema":{"type":"option","custom":"x:select"},
+                "allowedValues":[{"id":"11","value":"Sweet"}]},
+            "summary":{"name":"Summary","schema":{"type":"string"}}
+        }});
+        let mut fields = parse_edit_fields(&response);
+        fields.sort_by(|a, b| a.id.cmp(&b.id));
+        assert_eq!(fields.len(), 2);
+        assert_eq!(fields[0].id, "customfield_10040");
+        assert_eq!(fields[0].schema_type.as_deref(), Some("option"));
+        assert_eq!(fields[0].custom.as_deref(), Some("x:select"));
+        assert_eq!(fields[0].allowed_values[0].name, "Sweet");
+    }
+
+    #[test]
+    fn createmeta_items_parse_items_type() {
+        let fields = screen();
+        let toppings = fields.iter().find(|f| f.id == "customfield_10041").unwrap();
+        assert_eq!(toppings.schema_type.as_deref(), Some("array"));
+        assert_eq!(toppings.items_type.as_deref(), Some("option"));
+        assert_eq!(toppings.allowed_values.len(), 2);
+    }
+
+    #[test]
+    fn cli_arg_splits_on_first_equals() {
+        assert_eq!(
+            parse_custom_field_arg("Flavor=a=b").unwrap(),
+            ("Flavor".to_string(), json!("a=b"))
+        );
+        assert!(parse_custom_field_arg("novalue").is_err());
+        assert!(parse_custom_field_arg("=x").is_err());
     }
 }

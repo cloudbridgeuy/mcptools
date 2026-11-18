@@ -97,6 +97,20 @@ pub(crate) struct JiraBoardListArgs {
     #[serde(rename = "type")]
     board_type: Option<mcptools_core::atlassian::jira::JiraBoardType>,
 }
+fn custom_fields_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    let scalar = serde_json::json!([
+        {"type": "string"},
+        {"type": "number"},
+        {"type": "boolean"}
+    ]);
+    let mut any_of = scalar.as_array().cloned().unwrap_or_default();
+    any_of.push(serde_json::json!({"type": "array", "items": {"anyOf": scalar}}));
+    schemars::json_schema!({
+        "type": ["object", "null"],
+        "additionalProperties": {"anyOf": any_of}
+    })
+}
+
 #[derive(Deserialize, JsonSchema)]
 pub(crate) struct JiraUpdateArgs {
     #[serde(rename = "ticketKey")]
@@ -133,6 +147,12 @@ pub(crate) struct JiraUpdateArgs {
     sprint: Option<String>,
     #[serde(rename = "boardId")]
     board_id: Option<u64>,
+    #[serde(rename = "customFields", default)]
+    #[schemars(
+        schema_with = "custom_fields_schema",
+        description = "Custom fields as { nameOrId: value }. Names resolve through Jira field metadata; ids look like customfield_10016. Option fields take the option text, multi-select and user lists take arrays, user fields take an email, name, account id or me, numbers take JSON numbers, dates take YYYY-MM-DD"
+    )]
+    custom_fields: Option<std::collections::BTreeMap<String, serde_json::Value>>,
 }
 #[derive(Deserialize, JsonSchema)]
 pub(crate) struct JiraCreateArgs {
@@ -154,6 +174,12 @@ pub(crate) struct JiraCreateArgs {
     sprint: Option<String>,
     #[serde(rename = "boardId")]
     board_id: Option<u64>,
+    #[serde(rename = "customFields", default)]
+    #[schemars(
+        schema_with = "custom_fields_schema",
+        description = "Custom fields as { nameOrId: value }. Names resolve through Jira field metadata; ids look like customfield_10016. Option fields take the option text, multi-select and user lists take arrays, user fields take an email, name, account id or me, numbers take JSON numbers, dates take YYYY-MM-DD"
+    )]
+    custom_fields: Option<std::collections::BTreeMap<String, serde_json::Value>>,
 }
 #[derive(Deserialize, JsonSchema)]
 pub(crate) struct JiraQuerySaveArgs {
@@ -888,6 +914,7 @@ pub async fn handle_jira_update(
         clear_parent: args.clear_parent,
         sprint: args.sprint,
         board: args.board_id,
+        custom_fields: args.custom_fields.unwrap_or_default().into_iter().collect(),
         json: true,
     };
 
@@ -950,6 +977,7 @@ pub async fn handle_jira_create(
         parent: args.parent,
         sprint: args.sprint,
         board: args.board_id,
+        custom_fields: args.custom_fields.unwrap_or_default().into_iter().collect(),
         json: true,
     };
 

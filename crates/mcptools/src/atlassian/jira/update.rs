@@ -3,8 +3,10 @@ use crate::prelude::*;
 use clap::Args;
 use colored::Colorize;
 use mcptools_core::atlassian::jira::{
-    build_update_payload, find_transition_by_status, find_user_by_email, find_user_by_name,
-    markdown_to_adf, parse_assignee_identifier, parse_user_search_response, update_payload_results,
+    build_update_payload,
+    fields::{parse_custom_field_arg, ScreenKind},
+    find_transition_by_status, find_user_by_email, find_user_by_name, markdown_to_adf,
+    parse_assignee_identifier, parse_user_search_response, update_payload_results,
     AssigneeIdentifier, FieldUpdateResult, IssueFieldOptions, JiraUser, UpdateOutput,
 };
 use prettytable::row;
@@ -73,6 +75,14 @@ pub struct UpdateOptions {
     #[arg(long, env = "JIRA_BOARD_ID", help = "Board ID for sprint operations")]
     pub board: Option<u64>,
 
+    #[arg(
+        long = "custom-field",
+        value_name = "NAME=VALUE",
+        value_parser = parse_custom_field_arg,
+        help = "Custom field by name or customfield_ id; repeat for multiple"
+    )]
+    pub custom_fields: Vec<(String, serde_json::Value)>,
+
     #[arg(long, global = true, help = "Output as JSON")]
     pub json: bool,
 }
@@ -81,7 +91,8 @@ pub async fn update_ticket_data(
     options: UpdateOptions,
     config: &super::super::JiraConfig,
 ) -> Result<UpdateOutput> {
-    let field_options = IssueFieldOptions {
+    let custom_inputs = &options.custom_fields;
+    let mut field_options = IssueFieldOptions {
         labels: options.labels.as_deref(),
         components: options.components.as_deref(),
         due_date: options.due_date.as_deref(),
@@ -90,6 +101,7 @@ pub async fn update_ticket_data(
         clear_components: options.clear_components,
         clear_due_date: options.clear_due_date,
         clear_parent: options.clear_parent,
+        custom_fields: &[],
     };
     field_options.validate()?;
     let client = create_jira_client(config)?;
@@ -109,11 +121,28 @@ pub async fn update_ticket_data(
         && !options.clear_components
         && !options.clear_due_date
         && !options.clear_parent
+        && custom_inputs.is_empty()
     {
         return Err(eyre!(
             "At least one field or clear flag must be provided for update"
         ));
     }
+
+    let custom_values = if custom_inputs.is_empty() {
+        Vec::new()
+    } else {
+        let screen =
+            super::field::fetch_edit_screen(&client, base_url, &options.ticket_key).await?;
+        super::field::resolve_custom_values(
+            &client,
+            base_url,
+            custom_inputs,
+            &screen,
+            ScreenKind::Edit,
+        )
+        .await?
+    };
+    field_options.custom_fields = &custom_values;
 
     let mut results = Vec::new();
 

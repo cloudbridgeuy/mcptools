@@ -955,6 +955,7 @@ pub struct IssueFieldOptions<'a> {
     pub clear_components: bool,
     pub clear_due_date: bool,
     pub clear_parent: bool,
+    pub custom_fields: &'a [(String, serde_json::Value)],
 }
 
 impl IssueFieldOptions<'_> {
@@ -1074,6 +1075,9 @@ pub fn build_update_payload(
     if let Some(parent) = options.parent {
         fields["parent"] = serde_json::json!({ "key": parent });
     }
+    for (id, value) in options.custom_fields {
+        fields[id] = value.clone();
+    }
     let mut payload = serde_json::json!({ "fields": fields });
     if options.clear_parent {
         payload["update"] = serde_json::json!({ "parent": [{ "set": { "none": true } }] });
@@ -1097,7 +1101,7 @@ pub fn update_payload_results(payload: &serde_json::Value) -> Vec<FieldUpdateRes
                     .or_else(|| field_value["name"].as_str())
                     .or_else(|| field_value["value"].as_str())
                     .map(str::to_string)
-                    .or_else(|| field_value.is_array().then(|| field_value.to_string()))
+                    .or_else(|| Some(field_value.to_string()))
             };
             results.push(FieldUpdateResult {
                 field: if key == "issuetype" {
@@ -2748,6 +2752,27 @@ mod tests {
         assert_eq!(payload["fields"]["priority"]["name"], "Low");
         assert!(payload["fields"].get("issuetype").is_none());
         assert!(payload["fields"].get("assignee").is_none());
+    }
+
+    #[test]
+    fn custom_fields_are_written_into_payloads_and_results() {
+        let custom = vec![
+            ("customfield_10016".to_string(), serde_json::json!(5)),
+            (
+                "customfield_10040".to_string(),
+                serde_json::json!({"value": "Sweet"}),
+            ),
+        ];
+        let options = IssueFieldOptions {
+            custom_fields: &custom,
+            ..Default::default()
+        };
+        let payload = build_update_payload(None, None, None, None, &options).unwrap();
+        assert_eq!(payload["fields"]["customfield_10016"], 5);
+        assert_eq!(payload["fields"]["customfield_10040"]["value"], "Sweet");
+        let results = update_payload_results(&payload);
+        assert_eq!(results.len(), 2);
+        assert!(results.iter().all(|r| r.success && r.value.is_some()));
     }
 
     #[test]

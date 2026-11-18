@@ -103,7 +103,22 @@ mcptools atlassian jira update PROJ-123 --status Done --priority Low --issue-typ
 
 mcptools atlassian jira update PROJ-123 --label backend --label api --component Backend --due-date 2026-10-31 --parent PROJ-100
 mcptools atlassian jira update PROJ-123 --clear-labels --clear-components --clear-due-date --clear-parent
+
+mcptools atlassian jira create "Plan" --project PROJ --issue-type Task --custom-field "Story point estimate=5" --custom-field "Flavor=Sweet"
+mcptools atlassian jira update PROJ-123 --custom-field "Toppings=Nuts,Fruit" --custom-field customfield_10042=me
 ```
+
+`--custom-field "Name=value"` is repeatable and also on MCP as
+`customFields: { "<name or id>": value }`. Names resolve through Jira field
+metadata (case-insensitive); `customfield_NNNNN` ids skip the name lookup.
+Create checks the project and issue type create screen; update checks the
+issue's edit screen. Coercion by field type: option -> `{value}` (text or
+allowed id), multi-select -> `[{value}]` (array or comma list), user ->
+`{accountId}` (email, name, account id or `me`, same lookup as `--assignee`),
+number -> JSON number, date -> `YYYY-MM-DD`, text -> as-is, rich-text (textarea)
+-> ADF from markdown, string list -> array. Unknown, ambiguous, off-screen,
+disallowed-option, unsupported-type and uncoercible entries fail before any
+write, naming the field. Only `customfield_` fields are accepted.
 
 `--label` and `--component` are repeatable. On update, they replace the complete
 sets, not append. Clear flags remove the corresponding values. Setting and
@@ -282,7 +297,8 @@ Read-only.
       "labels": ["backend", "api"],
       "components": ["Backend"],
       "dueDate": "2026-10-31",
-      "parent": "PROJ-100"
+      "parent": "PROJ-100",
+      "customFields": { "Story point estimate": 5, "Flavor": "Sweet" }
     }
   }
 }
@@ -303,7 +319,8 @@ Read-only.
       "labels": ["backend", "api"],
       "components": ["Backend"],
       "dueDate": "2026-10-31",
-      "parent": "PROJ-100"
+      "parent": "PROJ-100",
+      "customFields": { "Story point estimate": 5, "Flavor": "Sweet" }
     }
   }
 }
