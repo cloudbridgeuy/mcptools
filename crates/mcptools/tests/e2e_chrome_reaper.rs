@@ -187,6 +187,8 @@ fn startup_sweep_kills_orphan_but_keeps_unrelated_pid_record() {
             .args([
                 "--headless=new",
                 "--remote-debugging-port=0",
+                "--use-mock-keychain",
+                "--password-store=basic",
                 "--no-first-run",
             ])
             .arg(format!("--user-data-dir={}", profile.display()))
