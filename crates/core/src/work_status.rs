@@ -935,10 +935,11 @@ pub fn build_report(mut input: ReportInput) -> Report {
 }
 
 pub fn author_search_args(author: &str, page: u32) -> Result<serde_json::Value, String> {
-    let valid = !author.is_empty()
-        && author
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    let valid = author == "@me"
+        || (!author.is_empty()
+            && author
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-'));
     if !valid {
         return Err(format!("invalid GitHub author: {author:?}"));
     }
@@ -1041,6 +1042,21 @@ mod author_search_tests {
         assert!(author_search_args("a b", 1).is_err());
         assert!(author_search_args("a repo:x/y", 1).is_err());
         assert!(author_search_args("", 1).is_err());
+    }
+
+    #[test]
+    fn search_args_accept_the_me_alias() {
+        let args = author_search_args("@me", 1).unwrap();
+        assert_eq!(args["query"], "is:pr is:open author:@me");
+    }
+
+    #[test]
+    fn search_args_reject_every_other_at_form() {
+        for bad in [
+            "@you", "@me2", "me@", "@@me", "@ME", "@Me", "@me ", " @me", "@me:x", "@",
+        ] {
+            assert!(author_search_args(bad, 1).is_err(), "{bad:?}");
+        }
     }
 
     #[test]
