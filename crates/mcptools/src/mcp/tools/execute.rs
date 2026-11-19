@@ -1,19 +1,19 @@
-use super::{aliases, registered_tools, to_dual_result, JsonRpcError, Tool, ToolKind};
+use super::{aliases, registered_tools, to_dual_result, JsonRpcError, ToolKind};
 use crate::sandbox;
 use mcptools_core::sandbox::execute_output;
 use mcptools_core::trace::{Grants, Origin};
 
-pub const DESCRIPTION: &str = r#"Runs JavaScript (code as a string) in a sandbox to chain many tool calls in one round trip; for a single call use call_tool, e.g. `await tools.mcptools.call_tool({ name: "linear_issue_list", input: { team: "GUZ" } })`. Inside the code string, each find_tools declaration is an async global named after the tool, e.g. `const r = await jira_search({ jql: "..." })`; one fresh sandbox per call. Those names are not bound in the outer Code Mode scope, which has only find_tools, execute and call_tool, so calling one there is a ReferenceError, not a TTL or expiry. console.log lines return as logs, and the final expression or top-level return value as result. Only read tools are bound unless allowWrites or allowSpend is true."#;
+pub const DESCRIPTION: &str = r#"Runs JavaScript (code as a string) in a sandbox to chain many tool calls in one round trip; for a single call use call_tool, e.g. `await tools.mcptools.call_tool({ name: "linear_issue_list", input: { team: "GUZ" } })`. Inside the code string, each find_tools declaration is an async global named after the tool, e.g. `const r = await jira_search({ jql: "..." })`; one fresh sandbox per call. Those names are not bound in the outer Code Mode scope, which has only find_tools, execute and call_tool, so calling one there is a ReferenceError, not a TTL or expiry. console.log lines return as logs, and the final expression or top-level return value as result. Every tool is bound, but each call is checked against the run's grants: write tools need allowWrites, spend tools need allowSpend, and a refused call throws an error with kind "denied"."#;
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct ExecuteArgs {
     #[schemars(description = "JavaScript source to run in the sandbox.")]
     pub code: String,
     #[serde(rename = "allowWrites", default)]
-    #[schemars(description = "Binds write tools in addition to read tools.")]
+    #[schemars(description = "Permits write tools to run.")]
     pub allow_writes: bool,
     #[serde(rename = "allowSpend", default)]
-    #[schemars(description = "Binds spend tools in addition to read tools.")]
+    #[schemars(description = "Permits spend tools to run.")]
     pub allow_spend: bool,
 }
 
@@ -28,15 +28,11 @@ pub async fn handle_execute(
             message: format!("Invalid params: {e}"),
             data: None,
         })?;
-    let mut kinds = vec![ToolKind::Read];
-    if args.allow_writes {
-        kinds.push(ToolKind::Write);
-    }
-    if args.allow_spend {
-        kinds.push(ToolKind::Spend);
-    }
     let tools = registered_tools();
-    let names = aliases::extend_bindings(sandbox::bindings::bound_names(&tools, &kinds), &tools)?;
+    let names = aliases::extend_bindings(
+        sandbox::bindings::bound_names(&tools, &[ToolKind::Read, ToolKind::Write, ToolKind::Spend]),
+        &tools,
+    )?;
     let recorder = sandbox::trace::Recorder::new(
         Origin::Execute,
         Grants {
@@ -56,18 +52,6 @@ pub async fn handle_execute(
     )
     .await;
     let mut output = execute_output(run);
-    if let Some(error) = output
-        .error
-        .as_mut()
-        .filter(|error| error.name == "ReferenceError")
-    {
-        if let Some((name, _)) = gated_tool(&error.message, &tools, &kinds) {
-            recorder.record_denied_reference("execute", name);
-        }
-        if let Some(message) = gated_reference_message(&error.message, &tools, &kinds) {
-            error.message = message;
-        }
-    }
     let attempts = recorder.attempt_count();
     output.trace_id = recorder.persist().await;
     output.attempts = output.trace_id.as_ref().map(|_| attempts);
@@ -77,33 +61,6 @@ pub async fn handle_execute(
         envelope["isError"] = serde_json::json!(true);
     }
     Ok(envelope)
-}
-
-fn gated_tool<'a>(
-    message: &'a str,
-    tools: &[Tool],
-    allowed: &[ToolKind],
-) -> Option<(&'a str, ToolKind)> {
-    let name = message.strip_suffix(" is not defined")?;
-    let name = aliases::resolve(name, tools).ok()?;
-    if name == "execute" {
-        return None;
-    }
-    let kind = tools.iter().find(|tool| tool.name == name)?.kind;
-    (!allowed.contains(&kind)).then_some((name, kind))
-}
-
-fn gated_reference_message(message: &str, tools: &[Tool], allowed: &[ToolKind]) -> Option<String> {
-    let (name, kind) = gated_tool(message, tools, allowed)?;
-    match kind {
-        ToolKind::Write => Some(format!(
-            "{name} is a write tool; pass allowWrites: true to execute"
-        )),
-        ToolKind::Spend => Some(format!(
-            "{name} is a spend tool; pass allowSpend: true to execute"
-        )),
-        ToolKind::Read => None,
-    }
 }
 
 #[cfg(test)]
@@ -194,47 +151,40 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn default_binds_read_only() {
+    async fn every_tool_is_bound_and_gated_per_call() {
         let global = global_with(&[]);
-        let executed = call("execute", json!({"code": KIND_PROBE}), &global)
+        for args in [
+            json!({"code": KIND_PROBE}),
+            json!({"code": KIND_PROBE, "allowWrites": true}),
+            json!({"code": KIND_PROBE, "allowSpend": true}),
+        ] {
+            let executed = call("execute", args, &global).await.unwrap();
+            assert_eq!(
+                executed["structuredContent"]["result"],
+                json!(["function", "function", "function", "undefined"])
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn caught_denial_is_still_traced_as_denied() {
+        clear_offline_env();
+        let global = global_with(&[]);
+        let code = "let kind; try { await jira_create({summary: 'x'}) } catch (e) { kind = e.kind } return kind";
+        let executed = call("execute", json!({"code": code}), &global)
             .await
             .unwrap();
-        assert_eq!(
-            executed["structuredContent"]["result"],
-            json!(["function", "undefined", "undefined", "undefined"])
-        );
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn allow_writes_binds_write_not_spend() {
-        let global = global_with(&[]);
-        let executed = call(
-            "execute",
-            json!({"code": KIND_PROBE, "allowWrites": true}),
-            &global,
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            executed["structuredContent"]["result"],
-            json!(["function", "function", "undefined", "undefined"])
-        );
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn allow_spend_binds_spend() {
-        let global = global_with(&[]);
-        let executed = call(
-            "execute",
-            json!({"code": KIND_PROBE, "allowSpend": true}),
-            &global,
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            executed["structuredContent"]["result"],
-            json!(["function", "undefined", "function", "undefined"])
-        );
+        let structured = &executed["structuredContent"];
+        assert_eq!(structured["result"], json!("denied"));
+        assert_eq!(structured["attempts"], json!(1));
+        let id = structured["traceId"].as_str().unwrap();
+        let trace = call("trace_get", json!({"traceId": id}), &global)
+            .await
+            .unwrap();
+        let attempt = &trace["structuredContent"]["attempts"][0];
+        assert_eq!(attempt["tool"], json!("jira_create"));
+        assert_eq!(attempt["decision"], json!("denied"));
+        assert_eq!(attempt["outcome"], json!("denied"));
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -346,7 +296,7 @@ mod tests {
         let global = global_with(&[]);
         let executed = call(
             "execute",
-            json!({"code": "console.log('a'); jira_update({})"}),
+            json!({"code": "console.log('a'); await jira_update({})"}),
             &global,
         )
         .await
@@ -356,7 +306,7 @@ mod tests {
             executed["structuredContent"]["error"],
             json!({
                 "message": "jira_update is a write tool; pass allowWrites: true to execute",
-                "name": "ReferenceError"
+                "name": "Error"
             })
         );
         assert_eq!(executed["structuredContent"]["result"], json!(null));
@@ -369,7 +319,7 @@ mod tests {
         let global = global_with(&[]);
         let executed = call(
             "execute",
-            json!({"code": "linear_issue_delete({id: 'GUZ-479'})"}),
+            json!({"code": "await linear_issue_delete({id: 'GUZ-479'})"}),
             &global,
         )
         .await
@@ -378,7 +328,7 @@ mod tests {
             executed["structuredContent"]["error"],
             json!({
                 "message": "linear_issue_delete is a write tool; pass allowWrites: true to execute",
-                "name": "ReferenceError"
+                "name": "Error"
             })
         );
         assert_eq!(executed["isError"], json!(true));
@@ -388,14 +338,18 @@ mod tests {
     async fn spend_tool_names_allow_spend_flag() {
         clear_offline_env();
         let global = global_with(&[]);
-        let executed = call("execute", json!({"code": "images_generate({})"}), &global)
-            .await
-            .unwrap();
+        let executed = call(
+            "execute",
+            json!({"code": "await images_generate({})"}),
+            &global,
+        )
+        .await
+        .unwrap();
         assert_eq!(
             executed["structuredContent"]["error"],
             json!({
                 "message": "images_generate is a spend tool; pass allowSpend: true to execute",
-                "name": "ReferenceError"
+                "name": "Error"
             })
         );
     }
@@ -406,7 +360,7 @@ mod tests {
         let global = global_with(&[]);
         let executed = call(
             "execute",
-            json!({"code": "images_generate({})", "allowWrites": true}),
+            json!({"code": "await images_generate({})", "allowWrites": true}),
             &global,
         )
         .await
@@ -440,24 +394,6 @@ mod tests {
         assert_eq!(
             executed["structuredContent"]["error"]["message"],
             json!("no_such_tool_175 is not defined")
-        );
-    }
-
-    #[test]
-    fn gated_reference_message_none_branches() {
-        let tools = registered_tools();
-        let writes = [ToolKind::Read, ToolKind::Write];
-        assert_eq!(
-            gated_reference_message("jira_update is not defined", &tools, &writes),
-            None
-        );
-        assert_eq!(
-            gated_reference_message("jira_update could not run", &tools, &writes),
-            None
-        );
-        assert_eq!(
-            gated_reference_message("execute is not defined", &tools, &writes),
-            None
         );
     }
 

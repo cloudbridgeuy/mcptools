@@ -6,7 +6,9 @@ use serde_json::Value;
 const REDACTED: &str = "[redacted]";
 const SECRET_KEY_PARTS: [&str; 5] = ["token", "apikey", "password", "authorization", "secret"];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionKind {
     Read,
@@ -269,6 +271,10 @@ pub fn denial_message(tool: &str, kind: PermissionKind, surface: &str) -> String
     )
 }
 
+pub fn operator_denial_message(tool: &str, surface: &str) -> String {
+    format!("{tool} is denied by operator configuration; it cannot be used from {surface}")
+}
+
 pub fn child_id(trace_id: &str, sequence: usize) -> String {
     format!("{trace_id}-{sequence}")
 }
@@ -332,6 +338,58 @@ pub fn settle_outcome(result: Result<&Value, (i32, &str)>) -> Settled {
 
 #[cfg(test)]
 mod tests {
+    use crate::config::Mcp;
+
+    #[test]
+    fn operator_restrictions_only_tighten() {
+        let mcp = crate::config::parse(
+            "[mcp]\ndeny_tools = ['jira_delete']\n[mcp.tool_classes]\njira_search = 'write'\nimages_generate = 'write'\nhn_list = 'spend'\n",
+        )
+        .unwrap()
+        .mcp;
+        let restricted = |tool, base| mcp.effective_permission(tool, base);
+        assert_eq!(restricted("jira_delete", PermissionKind::Write), None);
+        assert_eq!(restricted("jira_delete", PermissionKind::Read), None);
+        assert_eq!(
+            restricted("jira_search", PermissionKind::Read),
+            Some(PermissionKind::Write)
+        );
+        assert_eq!(
+            restricted("images_generate", PermissionKind::Spend),
+            Some(PermissionKind::Spend)
+        );
+        assert_eq!(
+            restricted("hn_list", PermissionKind::Read),
+            Some(PermissionKind::Spend)
+        );
+        assert_eq!(
+            restricted("other", PermissionKind::Write),
+            Some(PermissionKind::Write)
+        );
+        assert_eq!(
+            Mcp::default().effective_permission("x", PermissionKind::Read),
+            Some(PermissionKind::Read)
+        );
+    }
+
+    #[test]
+    fn operator_restrictions_fall_back_to_file_and_reject_bad_classes() {
+        let file = crate::config::parse("[mcp]\ndeny_tools = ['a']\n")
+            .unwrap()
+            .mcp;
+        let merged = Mcp::default().with_fallback(file);
+        assert_eq!(merged.deny_tools, ["a"]);
+        assert!(crate::config::parse("[mcp.tool_classes]\nx = 'free'\n").is_err());
+    }
+
+    #[test]
+    fn operator_denial_message_names_the_config() {
+        assert_eq!(
+            operator_denial_message("jira_delete", "execute"),
+            "jira_delete is denied by operator configuration; it cannot be used from execute"
+        );
+    }
+
     use super::*;
     use serde_json::json;
 

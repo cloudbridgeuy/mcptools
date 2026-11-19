@@ -54,6 +54,8 @@ pub struct Upstream {
     pub env: BTreeMap<String, String>,
     #[serde(default, rename = "readOnly")]
     pub read_only: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub spend: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_secs: Option<u64>,
 }
@@ -75,6 +77,7 @@ pub struct GatewayTool {
     pub description: String,
     pub input_schema: Value,
     pub requires_writes: bool,
+    pub requires_spend: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -509,13 +512,15 @@ pub fn merge_tools(
             if !names.insert(name.clone()) {
                 return Err(Error(format!("duplicate tool name: {name}")));
             }
+            let requires_spend = upstream.spend.contains(&tool.name);
             tools.push(GatewayTool {
                 name,
                 upstream: index,
                 original_name: tool.name.clone(),
                 description: tool.description.clone(),
                 input_schema: tool.input_schema.clone(),
-                requires_writes: !upstream.read_only.contains(&tool.name),
+                requires_writes: requires_spend || !upstream.read_only.contains(&tool.name),
+                requires_spend,
             });
         }
     }
@@ -918,6 +923,32 @@ mod tests {
         let config = serde_json::from_value(value).map_err(|error| Error(error.to_string()))?;
         validate_config(&config)?;
         Ok(config)
+    }
+
+    #[test]
+    fn spend_list_marks_paid_tools_and_keeps_old_configs_unchanged() {
+        let tools: Vec<UpstreamTool> = serde_json::from_value(json!([
+            {"name":"search","inputSchema":{"type":"object"}},
+            {"name":"render","inputSchema":{"type":"object"}},
+            {"name":"paid_read","inputSchema":{"type":"object"}}
+        ]))
+        .unwrap();
+        let with_spend = config(json!({"upstreams":[{"prefix":"fake","command":"x","readOnly":["search","paid_read"],"spend":["render","paid_read"]}]})).unwrap();
+        let merged = merge_tools(&with_spend, std::slice::from_ref(&tools), []).unwrap();
+        let flags: Vec<(bool, bool)> = merged
+            .iter()
+            .map(|tool| (tool.requires_writes, tool.requires_spend))
+            .collect();
+        assert_eq!(flags, [(false, false), (true, true), (true, true)]);
+        let without =
+            config(json!({"upstreams":[{"prefix":"fake","command":"x","readOnly":["search"]}]}))
+                .unwrap();
+        let merged = merge_tools(&without, &[tools], []).unwrap();
+        assert!(merged.iter().all(|tool| !tool.requires_spend));
+        assert_eq!(
+            serde_json::to_value(&without).unwrap()["upstreams"][0].get("spend"),
+            None
+        );
     }
 
     #[test]

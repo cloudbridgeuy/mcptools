@@ -669,6 +669,44 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn operator_restrictions_deny_and_tighten_per_call() {
+        let mcp = mcptools_core::config::parse(
+            "[mcp]\ndeny_tools = ['pdf_info']\n[mcp.tool_classes]\nfind_tools = 'write'\n",
+        )
+        .unwrap()
+        .mcp;
+        let recorder = Recorder::with_restrictions(Origin::Execute, Grants::default(), mcp);
+        let bindings = Bindings {
+            names: vec!["find_tools".into(), "pdf_info".into()],
+            global: test_global(),
+            flags: test_flags(),
+            trace: recorder.clone(),
+        };
+        let code = "const out = []; for (const f of [find_tools, pdf_info]) { try { await f({task: 'a', path: 'x'}) } catch (e) { out.push([e.kind, e.message]) } } return out";
+        let result = run(code, Limits::default(), bindings)
+            .await
+            .outcome
+            .unwrap();
+        assert_eq!(
+            result,
+            json!([
+                [
+                    "denied",
+                    "find_tools is a write tool; pass allowWrites: true to execute"
+                ],
+                [
+                    "denied",
+                    "pdf_info is denied by operator configuration; it cannot be used from execute"
+                ]
+            ])
+        );
+        let trace = recorder.snapshot();
+        let decisions: Vec<Decision> = trace.attempts.iter().map(|a| a.decision).collect();
+        assert_eq!(decisions, [Decision::Denied, Decision::Denied]);
+        assert_eq!(trace.attempts[0].required, PermissionKind::Write);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn secret_arguments_are_redacted_but_counted_in_full() {
         let (bindings, recorder) = traced(&["pdf_info"], Grants::default());
         let original = json!({

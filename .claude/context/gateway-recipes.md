@@ -317,6 +317,10 @@ mcptools mcp catalog | grep sentry
 mcptools mcp declarations sentry_search_issues sentry_get_issue_details
 ```
 
+Add `spend = ["tool_name"]` to an upstream to mark paid operations; they need
+`allowSpend: true` (see mcp-server.md). Operators can also deny or tighten single
+tools with `[mcp].deny_tools` and `[mcp.tool_classes]`.
+
 `readOnly` entries use upstream names without the gateway prefix. Every other
 tool needs `allowWrites: true` through `call_tool` or `execute`: create, update
 and delete for monitors, alerts, teams, projects and DSNs; `update_issue`,

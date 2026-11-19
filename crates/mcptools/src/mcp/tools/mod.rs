@@ -174,7 +174,9 @@ pub fn registered_tools() -> Vec<Tool> {
         input_schema: tool.input_schema.clone(),
         output_schema: serde_json::json!({"type": "object", "additionalProperties": true}),
         summary: "Local upstream MCP tool",
-        kind: if tool.requires_writes {
+        kind: if tool.requires_spend {
+            ToolKind::Spend
+        } else if tool.requires_writes {
             ToolKind::Write
         } else {
             ToolKind::Read

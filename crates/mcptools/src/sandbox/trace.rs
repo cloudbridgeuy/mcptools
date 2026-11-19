@@ -1,11 +1,12 @@
 use crate::mcp::tools::{aliases, dispatch_tool_call, registered_tools, CallToolParams};
 use crate::mcp::{JsonRpcError, ServeFlags, ToolKind};
 use crate::prelude::{eprintln, *};
-use mcptools_core::config::TraceSettings;
+use mcptools_core::config::{Mcp, TraceSettings};
 use mcptools_core::otlp::{export_request, traces_url};
 use mcptools_core::trace::{
-    child_id, decide, denial_message, redact_arguments, settle_outcome, shape_trace,
-    trace_file_name, Attempt, Decision, Grants, Origin, Outcome, PermissionKind, Trace,
+    child_id, decide, denial_message, operator_denial_message, redact_arguments, settle_outcome,
+    shape_trace, trace_file_name, Attempt, Decision, Grants, Origin, Outcome, PermissionKind,
+    Trace,
 };
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -40,10 +41,11 @@ struct Target {
     tool: String,
     upstream: String,
     required: PermissionKind,
+    operator_denied: bool,
 }
 
 impl Target {
-    fn resolve(name: &str) -> Self {
+    fn resolve(name: &str, restrictions: &Mcp) -> Self {
         let tools = registered_tools();
         let canonical = aliases::resolve(name, &tools).unwrap_or(name).to_string();
         let required = tools
@@ -55,10 +57,12 @@ impl Target {
             .find(|tool| tool.name == canonical)
             .and_then(|tool| crate::gateway::upstream_name(tool.upstream))
             .unwrap_or_else(|| BUILTIN_UPSTREAM.to_string());
+        let effective = restrictions.effective_permission(&canonical, required);
         Self {
             tool: canonical,
             upstream,
-            required,
+            required: effective.unwrap_or(required),
+            operator_denied: effective.is_none(),
         }
     }
 }
@@ -80,16 +84,27 @@ struct Finished {
 
 #[derive(Clone)]
 pub struct Recorder {
+    restrictions: Arc<Mcp>,
     trace: Arc<Mutex<Trace>>,
     next_sequence: Arc<AtomicUsize>,
 }
 
 impl Recorder {
     pub fn new(origin: Origin, grants: Grants) -> Self {
+        let restrictions = crate::config::optional()
+            .ok()
+            .flatten()
+            .map(|config| config.mcp)
+            .unwrap_or_default();
+        Self::with_restrictions(origin, grants, restrictions)
+    }
+
+    pub fn with_restrictions(origin: Origin, grants: Grants, restrictions: Mcp) -> Self {
         let started_unix_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_millis() as u64);
         Self {
+            restrictions: Arc::new(restrictions),
             trace: Arc::new(Mutex::new(Trace {
                 trace_id: format!("{:032x}", rand::random::<u128>()),
                 origin,
@@ -141,12 +156,20 @@ impl Recorder {
     ) -> Dispatched {
         let started = Instant::now();
         let sequence = self.next_sequence.fetch_add(1, Ordering::SeqCst);
-        let target = Target::resolve(name);
+        let target = Target::resolve(name, &self.restrictions);
         let grants = self.locked().grants;
-        let decision = decide(target.required, grants);
+        let decision = if target.operator_denied {
+            Decision::Denied
+        } else {
+            decide(target.required, grants)
+        };
         let (finished, result) = match decision {
             Decision::Denied => {
-                let message = denial_message(&target.tool, target.required, surface);
+                let message = if target.operator_denied {
+                    operator_denial_message(&target.tool, surface)
+                } else {
+                    denial_message(&target.tool, target.required, surface)
+                };
                 let finished = Finished {
                     decision,
                     outcome: Outcome::Denied,
@@ -185,20 +208,6 @@ impl Recorder {
             outcome,
             result,
         }
-    }
-
-    pub fn record_denied_reference(&self, surface: &str, name: &str) {
-        let started = Instant::now();
-        let sequence = self.next_sequence.fetch_add(1, Ordering::SeqCst);
-        let target = Target::resolve(name);
-        let message = denial_message(&target.tool, target.required, surface);
-        let finished = Finished {
-            decision: Decision::Denied,
-            outcome: Outcome::Denied,
-            result_bytes: 0,
-            error: Some(message),
-        };
-        self.record(sequence, target, &None, started, finished);
     }
 
     fn record(

@@ -1,4 +1,5 @@
 use crate::gateway;
+use crate::trace::PermissionKind;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -43,6 +44,8 @@ pub struct Mcp {
     pub trace_max_files: Option<u64>,
     pub trace_payloads: Option<bool>,
     pub otlp_endpoint: Option<String>,
+    pub deny_tools: Vec<String>,
+    pub tool_classes: std::collections::BTreeMap<String, PermissionKind>,
 }
 
 pub const DEFAULT_TRACE_RETENTION_DAYS: u64 = 7;
@@ -115,7 +118,28 @@ impl Mcp {
             trace_max_files: self.trace_max_files.or(file.trace_max_files),
             trace_payloads: self.trace_payloads.or(file.trace_payloads),
             otlp_endpoint: self.otlp_endpoint.or(file.otlp_endpoint),
+            deny_tools: if self.deny_tools.is_empty() {
+                file.deny_tools
+            } else {
+                self.deny_tools
+            },
+            tool_classes: if self.tool_classes.is_empty() {
+                file.tool_classes
+            } else {
+                self.tool_classes
+            },
         }
+    }
+
+    pub fn effective_permission(&self, tool: &str, base: PermissionKind) -> Option<PermissionKind> {
+        if self.deny_tools.iter().any(|denied| denied == tool) {
+            return None;
+        }
+        Some(
+            self.tool_classes
+                .get(tool)
+                .map_or(base, |forced| base.max(*forced)),
+        )
     }
 
     pub fn needs_file(&self) -> bool {

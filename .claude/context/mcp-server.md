@@ -67,6 +67,7 @@ Unknown sections and keys fail validation. CLI flags and per-call arguments over
 | `[mcp].discovery`, `code_mode` | `MCPTOOLS_DISCOVERY`, `MCPTOOLS_CODE_MODE` |
 | `[mcp].tool_timeout_secs` | `MCPTOOLS_TOOL_TIMEOUT_SECS` |
 | `[mcp].execute_timeout_secs`, `execute_memory_mb`, `execute_output_kb` | `MCPTOOLS_EXECUTE_TIMEOUT_SECS`, `MCPTOOLS_EXECUTE_MEMORY_MB`, `MCPTOOLS_EXECUTE_OUTPUT_KB` |
+| `[mcp].deny_tools`, `tool_classes` | None (file only) |
 | `[diagram].host`, `port`, `share_seconds`, `ttl_seconds`, `idle_check_seconds`, `idle_grace_seconds` | Corresponding `MCPTOOLS_DIAGRAM_*` variables |
 | `[md].timeout` | `MD_TIMEOUT` |
 | `[http].allowed_hosts` | `MCPTOOLS_HTTP_ALLOWED_HOSTS` (comma-separated override) |
@@ -189,6 +190,9 @@ unprefixed name is explicitly in that upstream's `readOnly` list. Normalized
 aliases and prefixed names do not grant read-only access; an unchanged name
 still matches its original spelling. Upstream
 safety annotations are ignored. `allowSpend` does not authorize upstream writes.
+Paid upstream operations go in the upstream's `spend` list (original names, like
+`readOnly`): they need `allowSpend: true` (`allowWrites` does not cover them),
+and `spend` wins over `readOnly`. Without a `spend` list nothing changes.
 This permission gate does not sandbox the executable: discovery itself runs
 trusted operator-configured code with the user's permissions and inherited
 environment. Keep the config and its directory private. Do not accept config
@@ -770,3 +774,30 @@ Supply `method`, `url`, optional `headers`, and either inline UTF-8 `body` or `b
 `file_stat({path})` returns `{size, isFile}`: byte size and regular-file status, following symbolic links. Missing or inaccessible paths fail. Check `isFile` before using `size` for an upload; directory size is not file content length.
 
 **Exfiltration risk:** `bodyPath` has no root restriction and follows symlinks. An agent with write permission can send any readable local regular file, including secrets, to an allowed host. Use only narrow, operator-approved exact hosts, never broad shared destinations. This is not a filesystem sandbox. Root restrictions are deferred because image outputs can be anywhere; a robust policy needs operator-owned roots and symlink/race handling.
+
+## Per-call permissions and operator restrictions
+
+`execute` binds every tool as a global. The dispatcher checks each child call
+against the run's grants (`allowWrites`, `allowSpend`), so a write or spend tool
+reached any way is refused without the grant. A refusal throws an error with
+`kind: "denied"` and is recorded in the run trace as `decision: "denied"`, even
+when the script catches the error. A missing grant no longer shows as a
+`ReferenceError`.
+
+The operator can tighten permissions in `~/.config/mcptools/config.toml`
+(file only, no env vars):
+
+```toml
+[mcp]
+deny_tools = ["jira_link_delete", "fake_drop_table"]
+
+[mcp.tool_classes]
+jira_search = "write"
+fake_render = "spend"
+```
+
+`deny_tools` refuses the named tools whatever the grants; the error says the tool
+is denied by operator configuration. `tool_classes` forces a class (`write` or
+`spend`) for a tool; a class can only tighten, never lower, the built-in class.
+Names are the canonical bound names (gateway tools use the prefixed name). The
+file is read on each `execute` and `call_tool` run.
