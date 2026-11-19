@@ -1,10 +1,10 @@
 use mcptools_core::sandbox::{check_size, Limits, LogBuffer, Run, SandboxError};
 use rquickjs::context::EvalOptions;
-use rquickjs::function::Func;
+use rquickjs::function::{Async, Func};
 use rquickjs::{AsyncContext, AsyncRuntime, Coerced, Ctx, Exception, FromJs, Promise, Value};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub mod bindings;
 
@@ -29,6 +29,47 @@ function __fmt(args) {
         return JSON.stringify(a);
     }).join(' ');
 }
+(() => {
+    const sleep = globalThis.__sleep;
+    delete globalThis.__sleep;
+    const active = new Set();
+    let nextId = 1;
+    let failure;
+    let idle = [];
+    const delayOf = (ms) => { const n = Number(ms); return n > 0 ? n : 0; };
+    const settle = () => { if (active.size === 0 || failure) idle.splice(0).forEach((w) => w()); };
+    const run = (id, fn, args) => {
+        try { fn(...args); } catch (e) { failure ??= { e }; }
+        settle();
+    };
+    globalThis.setTimeout = (fn, ms, ...args) => {
+        const id = nextId++;
+        active.add(id);
+        sleep(delayOf(ms)).then(() => {
+            if (!active.delete(id)) return;
+            run(id, fn, args);
+        });
+        return id;
+    };
+    globalThis.setInterval = (fn, ms, ...args) => {
+        const id = nextId++;
+        const delay = Math.max(1, delayOf(ms));
+        active.add(id);
+        const tick = () => sleep(delay).then(() => {
+            if (!active.has(id)) return;
+            run(id, fn, args);
+            if (active.has(id)) tick();
+        });
+        tick();
+        return id;
+    };
+    globalThis.clearTimeout = globalThis.clearInterval = (id) => { active.delete(id); settle(); };
+    globalThis.__drainTimers = () => new Promise((resolve, reject) => {
+        const check = () => failure ? reject(failure.e) : resolve();
+        if (active.size === 0 || failure) return check();
+        idle.push(check);
+    });
+})();
 "#;
 
 pub async fn run(code: &str, limits: Limits, bindings: Bindings) -> Run {
@@ -142,6 +183,12 @@ async fn eval(
             ctx.globals()
                 .set("__log", log)
                 .map_err(|err| eval_error(&ctx, err))?;
+            let sleep = Func::from(Async(|ms: f64| async move {
+                tokio::time::sleep(Duration::from_millis(ms as u64)).await;
+            }));
+            ctx.globals()
+                .set("__sleep", sleep)
+                .map_err(|err| eval_error(&ctx, err))?;
             ctx.eval::<(), _>(PRELUDE)
                 .map_err(|err| eval_error(&ctx, err))?;
             bindings::install(&ctx, &bindings).map_err(|err| eval_error(&ctx, err))?;
@@ -174,6 +221,16 @@ async fn eval(
                     .map_err(|err| eval_error(&ctx, err))?,
                 None => value,
             };
+            let drain: rquickjs::Function = ctx
+                .globals()
+                .get("__drainTimers")
+                .map_err(|err| eval_error(&ctx, err))?;
+            drain
+                .call::<_, Promise>(())
+                .map_err(|err| eval_error(&ctx, err))?
+                .into_future::<()>()
+                .await
+                .map_err(|err| eval_error(&ctx, err))?;
             let json = ctx
                 .json_stringify(value)
                 .map_err(|err| eval_error(&ctx, err))?;
@@ -511,5 +568,59 @@ mod tests {
         let count = ticks.load(Ordering::SeqCst);
         assert!(count >= 15, "ticks = {count}");
         ticker.await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn timers_fire_in_delay_order() {
+        let code = "const out = []; setTimeout(() => out.push('b'), 40); setTimeout(() => out.push('a'), 10); await new Promise(r => setTimeout(r, 80)); out.join('')";
+        let run = run(code, Limits::default(), empty_bindings()).await;
+        assert_eq!(run.outcome.unwrap(), serde_json::json!("ab"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn clear_timeout_cancels() {
+        let code = "const out = []; const id = setTimeout(() => out.push('x'), 10); clearTimeout(id); await new Promise(r => setTimeout(r, 50)); out.length";
+        let run = run(code, Limits::default(), empty_bindings()).await;
+        assert_eq!(run.outcome.unwrap(), serde_json::json!(0));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn set_interval_repeats_until_cleared() {
+        let code = "let n = 0; await new Promise(r => { const id = setInterval(() => { n++; if (n === 3) { clearInterval(id); r(); } }, 10); }); await new Promise(r => setTimeout(r, 50)); n";
+        let run = run(code, Limits::default(), empty_bindings()).await;
+        assert_eq!(run.outcome.unwrap(), serde_json::json!(3));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn awaited_timer_promise_works() {
+        let run = run(
+            "await new Promise(r => setTimeout(r, 20)); 'done'",
+            Limits::default(),
+            empty_bindings(),
+        )
+        .await;
+        assert_eq!(run.outcome.unwrap(), serde_json::json!("done"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn pending_timers_finish_before_the_run_ends() {
+        let run = run(
+            "setTimeout(() => console.log('late'), 30); 1",
+            Limits::default(),
+            empty_bindings(),
+        )
+        .await;
+        assert_eq!(run.logs, vec!["late".to_string()]);
+        assert_eq!(run.outcome.unwrap(), serde_json::json!(1));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn uncleared_interval_hits_the_timeout() {
+        let limits = small_limits(Duration::from_millis(150));
+        let error = run("setInterval(() => {}, 10); 1", limits, empty_bindings())
+            .await
+            .outcome
+            .unwrap_err();
+        assert_eq!(error, SandboxError::Timeout(Duration::from_millis(150)));
     }
 }

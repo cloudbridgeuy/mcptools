@@ -519,6 +519,14 @@ other missing global keeps QuickJS's plain `<name> is not defined` message. A Re
 Limits come from the server flags `--execute-timeout-secs` (default 30),
 `--execute-memory-mb` (default 64), and `--execute-output-kb` (default 256).
 
+Timers: `setTimeout`, `setInterval`, `clearTimeout` and `clearInterval` are
+available (extra arguments pass to the callback; ids are numbers).
+`await new Promise(r => setTimeout(r, ms))` works. A run with pending timers
+finishes when they are done or cleared, and the result is read after they fire.
+Timers count against the execute timeout: a never-cleared `setInterval` ends
+with `TimeoutError`. A callback that throws fails the run. Intervals have a 1 ms
+minimum period.
+
 ## Agent loop
 
 Direct `tools/call` extracts and removes `allowWrites` and `allowSpend` before tool input validation. A Write tool runs only with `allowWrites: true`; a Spend tool runs only with `allowSpend: true`. Omitted or false permission denies the call before tool validation or I/O. Read tools need neither field. Plain `tools/list` schemas advertise the applicable optional field. Hidden aliases use the canonical tool kind. The `call_tool` and `execute` permission contracts are unchanged.
