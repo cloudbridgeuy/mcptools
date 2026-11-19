@@ -140,7 +140,7 @@ pub fn files_to_prune(
     max_files: usize,
 ) -> Vec<String> {
     let mut sorted: Vec<&(String, u64)> = files.iter().collect();
-    sorted.sort_by(|a, b| b.1.cmp(&a.1));
+    sorted.sort_by_key(|a| std::cmp::Reverse(a.1));
     let mut kept = 0;
     let mut doomed = Vec::new();
     for (name, modified) in sorted {
@@ -171,7 +171,7 @@ pub struct TraceListOutput {
 
 pub fn newest_first(traces: &[Trace], limit: usize) -> TraceListOutput {
     let mut sorted: Vec<&Trace> = traces.iter().collect();
-    sorted.sort_by(|a, b| b.started_unix_ms.cmp(&a.started_unix_ms));
+    sorted.sort_by_key(|a| std::cmp::Reverse(a.started_unix_ms));
     TraceListOutput {
         traces: sorted
             .into_iter()
