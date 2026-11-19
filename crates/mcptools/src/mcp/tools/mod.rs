@@ -14,6 +14,7 @@ mod md;
 mod pdf;
 mod plan;
 pub mod schema;
+mod trace;
 mod work_status;
 
 #[cfg(test)]
@@ -334,6 +335,24 @@ pub fn builtin_tools() -> Vec<Tool> {
             description: "List HackerNews stories with pagination. Supports different story types: top, new, best, ask, show, job. Returns a paginated list of stories with their details.".to_string(),
             input_schema: schema::input_schema_for::<hn::HnListItemsArgs>(),
             summary: "List HackerNews stories: top, new, best, ask, show, job",
+            kind: ToolKind::Read,
+            destructive: false,
+        },
+        Tool {
+            output_schema: schema::output_schema_for::<mcptools_core::trace::Trace>(),
+            name: "trace_get".to_string(),
+            description: "Read one stored execute or call_tool run trace by its 32 lowercase hex character traceId. Returns the run origin, grants, and one entry per nested tool attempt with tool, upstream, permission, decision, duration, byte sizes, and outcome. Arguments and error text appear only when trace payload capture is enabled (MCPTOOLS_TRACE_PAYLOADS or [mcp] trace_payloads); export_error is set when OTLP export failed.".to_string(),
+            input_schema: schema::input_schema_for::<trace::TraceGetArgs>(),
+            summary: "Read one stored execute run trace by traceId",
+            kind: ToolKind::Read,
+            destructive: false,
+        },
+        Tool {
+            output_schema: schema::output_schema_for::<mcptools_core::trace::TraceListOutput>(),
+            name: "trace_list".to_string(),
+            description: "List stored execute and call_tool run traces, newest first, with trace ID, origin, start time, attempt count, and any export error. Use limit to cap the count (default 20); read one with trace_get.".to_string(),
+            input_schema: schema::input_schema_for::<trace::TraceListArgs>(),
+            summary: "List recent stored execute run traces, newest first",
             kind: ToolKind::Read,
             destructive: false,
         },
@@ -1599,6 +1618,8 @@ pub fn dispatch_tool_call(
             }
             "hn_read_item" => hn::handle_hn_read_item(params.arguments, global).await,
             "hn_list_items" => hn::handle_hn_list_items(params.arguments, global).await,
+            "trace_get" => trace::handle_trace_get(params.arguments).await,
+            "trace_list" => trace::handle_trace_list(params.arguments).await,
             "md_fetch" => md::handle_md_fetch(params.arguments, global).await,
             "md_render" => md::handle_md_render(params.arguments).await,
             "md_toc" => md::handle_md_toc(params.arguments, global).await,
@@ -1777,7 +1798,7 @@ mod catalog_tests {
         let catalog = super::tool_catalog();
         let registered = super::registered_tools();
         assert_eq!(catalog.len() + 3, registered.len());
-        assert_eq!(catalog.len(), 115);
+        assert_eq!(catalog.len(), 117);
         let catalog_names: BTreeSet<String> = catalog.into_iter().map(|entry| entry.name).collect();
         let registry_names: BTreeSet<String> = registered
             .into_iter()
@@ -1819,6 +1840,7 @@ mod catalog_tests {
                 "md",
                 "pdf",
                 "plan",
+                "trace",
                 "ui",
                 "work"
             ])
@@ -1847,7 +1869,7 @@ mod catalog_tests {
     }
     #[test]
     fn registry_tool_count_matches_expected() {
-        assert_eq!(super::registered_tools().len(), 118);
+        assert_eq!(super::registered_tools().len(), 120);
     }
 
     const FIND_TOOLS_BUDGET_CHARS: usize = 2400;
@@ -1922,7 +1944,7 @@ mod catalog_tests {
                 .map(|tool| tool["name"].as_str().unwrap().to_string())
                 .collect()
         };
-        assert_eq!(names(serve_flags(false)).len(), 118);
+        assert_eq!(names(serve_flags(false)).len(), 120);
         assert_eq!(names(serve_flags(true)), ["find_tools", "call_tool"]);
         assert_eq!(
             names(ServeFlags {
@@ -2049,7 +2071,7 @@ mod catalog_tests {
         let registry = super::registered_tools();
         let list = super::handle_tools_list(serve_flags(false)).unwrap();
         let tools = list["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 118);
+        assert_eq!(tools.len(), 120);
         for tool in registry {
             let entry = tools
                 .iter()
@@ -2152,6 +2174,8 @@ mod catalog_tests {
             "confluence_search",
             "hn_read_item",
             "hn_list_items",
+            "trace_get",
+            "trace_list",
             "md_fetch",
             "md_toc",
             "jira_field_list",
@@ -2212,7 +2236,7 @@ mod catalog_tests {
         .collect();
         let union: std::collections::BTreeSet<&str> =
             write.union(&spend).chain(read.iter()).copied().collect();
-        assert_eq!(union.len(), 118);
+        assert_eq!(union.len(), 120);
         let mut actual_write = BTreeSet::new();
         let mut actual_spend = BTreeSet::new();
         let mut actual_read = BTreeSet::new();
@@ -2508,6 +2532,7 @@ mod declaration_tests {
                 .any(|pattern| text.contains(pattern))
                 && tool.name != "execute"
                 && tool.name != "call_tool"
+                && tool.name != "trace_get"
             {
                 unknown_tools.insert(tool.name.clone());
             }

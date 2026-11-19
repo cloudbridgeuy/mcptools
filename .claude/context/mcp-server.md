@@ -404,6 +404,13 @@ After a successful callback the server reconnects that upstream in process: it s
 | `hn_read_item` | Read post and comments |
 | `hn_list_items` | List stories |
 
+### Run Trace Lookup
+
+| Tool | Description |
+|------|-------------|
+| `trace_get` | Read one stored run trace by `traceId` (32 lowercase hex characters) |
+| `trace_list` | List stored run traces, newest first; optional `limit` (default 20) |
+
 ### Web Scraping
 
 | Tool | Description |
@@ -485,7 +492,7 @@ Result shape, the `structuredContent` object:
 | `logs` | string[] | Lines captured from `console.log` up to the failure point |
 | `result` | any | Final expression or top-level return value; `null` when `error` is set |
 | `error` | object \| null | `null` on success; otherwise `{message, name}` |
-| `traceId` | string | ID of the stored run trace (32 hex characters); omitted only when the trace file could not be written |
+| `traceId` | string | ID of the stored run trace (32 hex characters); omitted when the run made no tool call or the trace file could not be written |
 | `attempts` | number | Count of nested tool attempts in that trace, including denials |
 
 The envelope carries `isError: true` exactly when `error` is non-null. On
@@ -517,8 +524,13 @@ never enters the model context.
 One pretty-printed JSON file per run is written atomically to
 `<data dir>/execute-traces/<traceId>.json`, next to the `work-status/`
 snapshots (`$XDG_DATA_HOME/mcptools`, else `~/Library/Application Support/mcptools`
-on macOS, `~/.local/share/mcptools` elsewhere). Files are not pruned. GUZ-1700
-exports them; there is no read tool yet.
+on macOS, `~/.local/share/mcptools` elsewhere). Runs with zero attempts write no
+file. After each save, files older than the retention window, then the oldest
+files beyond the count cap, are deleted.
+
+Traces are metadata-only by default: tool, upstream, permission, decision,
+duration, byte sizes, outcome kind and IDs. `arguments` and `error` are not
+stored. Set `trace_payloads` to store redacted arguments and error text.
 
 ```json
 {
@@ -532,15 +544,13 @@ exports them; there is no read tool yet.
       "sequence": 0,
       "tool": "jira_search",
       "upstream": "builtin",
-      "arguments": {"jql": "project = GUZ", "api_key": "[redacted]"},
       "argument_bytes": 58,
       "required_permission": "read",
       "grants": {"writes": true, "spend": false},
       "decision": "allowed",
       "duration_micros": 183422,
       "result_bytes": 2140,
-      "outcome": "ok",
-      "error": null
+      "outcome": "ok"
     }
   ]
 }
@@ -550,20 +560,51 @@ exports them; there is no read tool yet.
 |---------------|-------------|
 | `tool` | Canonical tool name (hidden aliases resolved) |
 | `upstream` | `builtin`, or the gateway upstream prefix |
-| `arguments` | Arguments after redaction: `Bearer` tokens masked, and any value under a key containing `token`, `apikey`/`api_key`, `password`, `authorization` or `secret` (case-insensitive, `-` and `_` ignored) replaced by `[redacted]`; `null` when none |
+| `arguments` | Only with `trace_payloads`; omitted otherwise. Arguments after redaction: `Bearer` tokens masked, and any value under a key containing `token`, `apikey`/`api_key`, `password`, `authorization` or `secret` (case-insensitive, `-` and `_` ignored) replaced by `[redacted]` |
 | `argument_bytes` | Compact JSON byte count of the arguments before redaction |
 | `required_permission`, `grants`, `decision` | Kind the tool needs (`read`, `write`, `spend`), the run's grants, and `allowed` or `denied` |
 | `duration_micros` | Monotonic wall time of the attempt |
 | `result_bytes` | Bytes of the unwrapped result, or of the error message on failure; `0` when denied |
 | `outcome` | `ok`, `tool_error`, `timeout_unknown`, `transport`, `invalid_input` or `denied` |
-| `error` | Failure message (`Bearer` redacted), else `null` |
+| `error` | Only with `trace_payloads`, on failure: message (`Bearer` redacted); omitted otherwise |
 
 Attempts appear in call order. Calls to unbound gated tools never reach the host
-(a `ReferenceError`); when that error ends the run, one `denied` attempt with
-`null` arguments is recorded for the named tool. A call that fails argument
+(a `ReferenceError`); when that error ends the run, one `denied` attempt
+is recorded for the named tool. A call that fails argument
 serialization in the script (for example a non-finite number) throws before the
 host boundary and is not recorded. A `call_tool` that fails with a JSON-RPC
 error returns that error without `_meta`; its trace file still exists.
+
+A trace file also carries `export_error` (string) when the OTLP export failed.
+
+Lookup:
+
+```bash
+mcptools trace list --limit 20 --json
+mcptools trace get 9f2c0a41d7b84e53a1c6f0e28b3d5a77 --json
+```
+
+The `trace_get` and `trace_list` MCP tools are read-only. Trace IDs are checked
+as exactly 32 lowercase hex characters before any file access; a malformed or
+unknown ID returns JSON-RPC `-32602`.
+
+| Config key (`[mcp]`) | Env var | Default |
+|----------------------|---------|---------|
+| `trace_retention_days` | `MCPTOOLS_TRACE_RETENTION_DAYS` | `7` |
+| `trace_max_files` | `MCPTOOLS_TRACE_MAX_FILES` | `500` |
+| `trace_payloads` | `MCPTOOLS_TRACE_PAYLOADS` | `false` |
+| `otlp_endpoint` | `MCPTOOLS_OTLP_ENDPOINT` | unset (export off) |
+
+Env values override the file. Invalid, zero or empty env values are ignored.
+
+OTLP export: when `otlp_endpoint` is set, after the run the host POSTs OTLP/HTTP
+JSON to `<endpoint>/v1/traces` (used as-is if it already ends with
+`/v1/traces`; 5 second timeout; no custom headers). One parent span per run
+(`traceId` is the run ID) with one child span per attempt. Attributes are
+metadata-only unless `trace_payloads` is on. Child spans start at the run start;
+per-attempt start times are not recorded. The operator sets the endpoint, so
+`[http].allowed_hosts` does not apply. A failed export never fails the run: a
+warning goes to stderr and the saved file records `export_error`.
 
 Error names:
 

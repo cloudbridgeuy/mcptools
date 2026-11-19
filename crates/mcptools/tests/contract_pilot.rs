@@ -176,6 +176,8 @@ fn mcp_contract_pilot() {
             "plan_png",
             "plan_url",
             "plan_write",
+            "trace_get",
+            "trace_list",
             "ui_annotations_clear",
             "ui_annotations_get",
             "ui_annotations_list",

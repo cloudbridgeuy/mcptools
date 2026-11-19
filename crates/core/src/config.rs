@@ -39,6 +39,55 @@ pub struct Mcp {
     pub tool_timeout_secs: Option<u64>,
     pub execute_memory_mb: Option<u64>,
     pub execute_output_kb: Option<u64>,
+    pub trace_retention_days: Option<u64>,
+    pub trace_max_files: Option<u64>,
+    pub trace_payloads: Option<bool>,
+    pub otlp_endpoint: Option<String>,
+}
+
+pub const DEFAULT_TRACE_RETENTION_DAYS: u64 = 7;
+pub const DEFAULT_TRACE_MAX_FILES: u64 = 500;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TraceSettings {
+    pub retention_days: u64,
+    pub max_files: usize,
+    pub payloads: bool,
+    pub otlp_endpoint: Option<String>,
+}
+
+impl TraceSettings {
+    pub fn resolve(env: impl Fn(&str) -> Option<String>, file: &Mcp) -> Self {
+        let number = |name: &str| {
+            env(name)
+                .and_then(|v| v.trim().parse::<u64>().ok())
+                .filter(|v| *v > 0)
+        };
+        let payloads = env("MCPTOOLS_TRACE_PAYLOADS").and_then(|v| {
+            match v.trim().to_ascii_lowercase().as_str() {
+                "true" | "1" | "yes" | "on" => Some(true),
+                "false" | "0" | "no" | "off" => Some(false),
+                _ => None,
+            }
+        });
+        let endpoint = env("MCPTOOLS_OTLP_ENDPOINT")
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
+        Self {
+            retention_days: number("MCPTOOLS_TRACE_RETENTION_DAYS")
+                .or(file.trace_retention_days)
+                .unwrap_or(DEFAULT_TRACE_RETENTION_DAYS),
+            max_files: number("MCPTOOLS_TRACE_MAX_FILES")
+                .or(file.trace_max_files)
+                .unwrap_or(DEFAULT_TRACE_MAX_FILES) as usize,
+            payloads: payloads.or(file.trace_payloads).unwrap_or(false),
+            otlp_endpoint: endpoint.or_else(|| file.otlp_endpoint.clone()),
+        }
+    }
+
+    pub fn max_age_ms(&self) -> u64 {
+        self.retention_days.saturating_mul(86_400_000)
+    }
 }
 
 pub const DEFAULT_EXECUTE_TIMEOUT_SECS: u64 = 600;
@@ -62,6 +111,10 @@ impl Mcp {
             tool_timeout_secs: self.tool_timeout_secs.or(file.tool_timeout_secs),
             execute_memory_mb: self.execute_memory_mb.or(file.execute_memory_mb),
             execute_output_kb: self.execute_output_kb.or(file.execute_output_kb),
+            trace_retention_days: self.trace_retention_days.or(file.trace_retention_days),
+            trace_max_files: self.trace_max_files.or(file.trace_max_files),
+            trace_payloads: self.trace_payloads.or(file.trace_payloads),
+            otlp_endpoint: self.otlp_endpoint.or(file.otlp_endpoint),
         }
     }
 
@@ -400,6 +453,16 @@ pub fn parse(text: &str) -> Result<AppConfig, Error> {
             (usize::MAX / (1024 * 1024)) as u64,
         ),
         (
+            "mcp.trace_retention_days",
+            config.mcp.trace_retention_days,
+            u64::MAX / 86_400_000,
+        ),
+        (
+            "mcp.trace_max_files",
+            config.mcp.trace_max_files,
+            usize::MAX as u64,
+        ),
+        (
             "mcp.execute_output_kb",
             config.mcp.execute_output_kb,
             (usize::MAX / 1024) as u64,
@@ -419,6 +482,11 @@ pub fn parse(text: &str) -> Result<AppConfig, Error> {
         if value.is_some_and(|value| value == 0 || value > max) {
             return Err(Error(format!("invalid {name}")));
         }
+    }
+    if config.mcp.otlp_endpoint.as_deref().is_some_and(|endpoint| {
+        !reqwest::Url::parse(endpoint).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
+    }) {
+        return Err(Error("invalid mcp.otlp_endpoint".into()));
     }
     if config
         .diagram
@@ -983,6 +1051,83 @@ mod runtime_config_regressions {
             assert!(resolve(None, None, value, None).is_some());
             assert_eq!(resolve(None, Some(2), value, None), Some(2));
             assert_eq!(resolve(Some(3), Some(2), value, None), Some(3));
+        }
+    }
+
+    fn env_of<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        move |key| {
+            pairs
+                .iter()
+                .find(|(name, _)| *name == key)
+                .map(|(_, value)| value.to_string())
+        }
+    }
+
+    #[test]
+    fn trace_settings_default_to_bounded_metadata_only() {
+        let settings = TraceSettings::resolve(env_of(&[]), &Mcp::default());
+        assert_eq!(settings.retention_days, 7);
+        assert_eq!(settings.max_files, 500);
+        assert!(!settings.payloads);
+        assert_eq!(settings.otlp_endpoint, None);
+        assert_eq!(settings.max_age_ms(), 7 * 86_400_000);
+    }
+
+    #[test]
+    fn trace_settings_environment_overrides_file() {
+        let file = parse("[mcp]\ntrace_retention_days = 3\ntrace_max_files = 9\ntrace_payloads = true\notlp_endpoint = 'http://file:4318'\n").unwrap().mcp;
+        let from_file = TraceSettings::resolve(env_of(&[]), &file);
+        assert_eq!(
+            (
+                from_file.retention_days,
+                from_file.max_files,
+                from_file.payloads
+            ),
+            (3, 9, true)
+        );
+        assert_eq!(from_file.otlp_endpoint.as_deref(), Some("http://file:4318"));
+        let from_env = TraceSettings::resolve(
+            env_of(&[
+                ("MCPTOOLS_TRACE_RETENTION_DAYS", "1"),
+                ("MCPTOOLS_TRACE_MAX_FILES", "2"),
+                ("MCPTOOLS_TRACE_PAYLOADS", "false"),
+                ("MCPTOOLS_OTLP_ENDPOINT", "http://env:4318"),
+            ]),
+            &file,
+        );
+        assert_eq!(
+            (
+                from_env.retention_days,
+                from_env.max_files,
+                from_env.payloads
+            ),
+            (1, 2, false)
+        );
+        assert_eq!(from_env.otlp_endpoint.as_deref(), Some("http://env:4318"));
+        let ignored = TraceSettings::resolve(
+            env_of(&[
+                ("MCPTOOLS_TRACE_RETENTION_DAYS", "0"),
+                ("MCPTOOLS_TRACE_MAX_FILES", "x"),
+                ("MCPTOOLS_TRACE_PAYLOADS", "maybe"),
+                ("MCPTOOLS_OTLP_ENDPOINT", ""),
+            ]),
+            &Mcp::default(),
+        );
+        assert_eq!((ignored.retention_days, ignored.max_files), (7, 500));
+        assert!(!ignored.payloads);
+        assert_eq!(ignored.otlp_endpoint, None);
+    }
+
+    #[test]
+    fn trace_config_keys_reject_invalid_values() {
+        for text in [
+            "[mcp]\ntrace_retention_days = 0",
+            "[mcp]\ntrace_max_files = 0",
+            "[mcp]\ntrace_payloads = 'yes'",
+            "[mcp]\notlp_endpoint = 'not a url'",
+            "[mcp]\notlp_endpoint = 'ftp://h'",
+        ] {
+            assert!(parse(text).is_err(), "accepted {text}");
         }
     }
 

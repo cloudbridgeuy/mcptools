@@ -19,6 +19,8 @@ show me the page structure from this URL	md_toc	in_scope
 get the list of teams	linear_team_list	in_scope
 what issue categories are available	linear_state_list	in_scope
 read hacker news stories	hn_read_item	in_scope
+read the stored trace of an execute run	trace_get	in_scope
+list recent execute run traces	trace_list	in_scope
 list sections in the PDF	pdf_toc	in_scope
 fetch webpage content	md_fetch	in_scope
 search jira for open bugs	jira_search	in_scope

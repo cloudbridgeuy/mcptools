@@ -61,7 +61,7 @@ pub async fn handle_call_tool(
     );
     let dispatched =
         Box::pin(recorder.dispatch("call_tool", name, args.input, global, flags)).await;
-    let trace_id = recorder.persist();
+    let trace_id = recorder.persist().await;
     let mut envelope = match (dispatched.outcome, dispatched.result) {
         (Outcome::Denied, Err(error)) => denied(error.message),
         (_, result) => result?,
@@ -187,7 +187,8 @@ mod tests {
         assert_eq!(attempts.len(), 1);
         assert_eq!(attempts[0]["decision"], "denied");
         assert_eq!(attempts[0]["outcome"], "denied");
-        assert_eq!(attempts[0]["arguments"]["token"], "[redacted]");
+        assert!(attempts[0].get("arguments").is_none());
+        assert!(!trace.to_string().contains("t0k"));
     }
 
     #[tokio::test]

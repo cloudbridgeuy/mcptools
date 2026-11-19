@@ -1,9 +1,11 @@
 use crate::mcp::tools::{aliases, dispatch_tool_call, registered_tools, CallToolParams};
 use crate::mcp::{JsonRpcError, ServeFlags, ToolKind};
 use crate::prelude::{eprintln, *};
+use mcptools_core::config::TraceSettings;
+use mcptools_core::otlp::{export_request, traces_url};
 use mcptools_core::trace::{
-    child_id, decide, denial_message, redact_arguments, settle_outcome, trace_file_name, Attempt,
-    Decision, Grants, Origin, Outcome, PermissionKind, Trace,
+    child_id, decide, denial_message, redact_arguments, settle_outcome, shape_trace,
+    trace_file_name, Attempt, Decision, Grants, Origin, Outcome, PermissionKind, Trace,
 };
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -94,6 +96,7 @@ impl Recorder {
                 started_unix_ms,
                 grants,
                 attempts: Vec::new(),
+                export_error: None,
             })),
             next_sequence: Arc::new(AtomicUsize::new(0)),
         }
@@ -113,12 +116,16 @@ impl Recorder {
         trace
     }
 
-    pub fn persist(&self) -> Option<String> {
+    pub async fn persist(&self) -> Option<String> {
         let trace = self.snapshot();
-        match trace_dir().and_then(|dir| save_trace(&dir, &trace)) {
-            Ok(_) => Some(trace.trace_id),
+        if trace.attempts.is_empty() {
+            return None;
+        }
+        let trace_id = trace.trace_id.clone();
+        match trace_dir() {
+            Ok(dir) => store(&dir, &crate::trace::settings(), trace).await,
             Err(err) => {
-                eprintln!("Cannot save trace {}: {err}", trace.trace_id);
+                eprintln!("Cannot save trace {trace_id}: {err}");
                 None
             }
         }
@@ -246,6 +253,48 @@ pub fn trace_dir() -> Result<PathBuf> {
         .to_path_buf())
 }
 
+pub async fn store(dir: &Path, settings: &TraceSettings, trace: Trace) -> Option<String> {
+    let mut trace = shape_trace(&trace, settings.payloads);
+    if let Some(endpoint) = &settings.otlp_endpoint {
+        if let Err(message) = export_trace(endpoint, &trace).await {
+            eprintln!("Cannot export trace {}: {message}", trace.trace_id);
+            trace.export_error = Some(message);
+        }
+    }
+    match save_trace(dir, &trace) {
+        Ok(_) => {
+            crate::trace::prune(dir, settings, now_ms());
+            Some(trace.trace_id)
+        }
+        Err(err) => {
+            eprintln!("Cannot save trace {}: {err}", trace.trace_id);
+            None
+        }
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as u64)
+}
+
+pub async fn export_trace(endpoint: &str, trace: &Trace) -> std::result::Result<(), String> {
+    let response = reqwest::Client::new()
+        .post(traces_url(endpoint))
+        .timeout(std::time::Duration::from_secs(5))
+        .json(&export_request(trace))
+        .send()
+        .await
+        .map_err(|err| err.without_url().to_string())?;
+    let status = response.status();
+    if status.is_success() {
+        Ok(())
+    } else {
+        Err(format!("OTLP endpoint returned HTTP {status}"))
+    }
+}
+
 pub fn save_trace(dir: &Path, trace: &Trace) -> Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let target = dir.join(trace_file_name(&trace.trace_id));
@@ -259,7 +308,7 @@ pub fn save_trace(dir: &Path, trace: &Trace) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mcptools_core::trace::{Grants, Origin};
+    use mcptools_core::trace::{Decision, Grants, Origin, Outcome, PermissionKind};
 
     #[test]
     fn saved_trace_round_trips_under_its_id() {
@@ -273,5 +322,151 @@ mod tests {
         let loaded: mcptools_core::trace::Trace =
             serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         assert_eq!(loaded, recorder.snapshot());
+    }
+
+    fn sample(id: u128, started: u64) -> Trace {
+        let mut trace = Recorder::new(Origin::CallTool, Grants::default()).snapshot();
+        trace.trace_id = format!("{id:032x}");
+        trace.started_unix_ms = started;
+        trace.attempts.push(Attempt {
+            child_id: format!("{}-0", trace.trace_id),
+            sequence: 0,
+            tool: "jira_get".to_string(),
+            upstream: "builtin".to_string(),
+            arguments: serde_json::json!({"key": "SECRET-1"}),
+            argument_bytes: 20,
+            required: PermissionKind::Read,
+            grants: Grants::default(),
+            decision: Decision::Allowed,
+            duration_micros: 40,
+            result_bytes: 12,
+            outcome: Outcome::ToolError,
+            error: Some("leaky payload text".to_string()),
+        });
+        trace
+    }
+
+    fn settings(payloads: bool, max_files: usize, endpoint: Option<String>) -> TraceSettings {
+        TraceSettings {
+            retention_days: 7,
+            max_files,
+            payloads,
+            otlp_endpoint: endpoint,
+        }
+    }
+
+    fn stored(dir: &Path, id: u128) -> serde_json::Value {
+        let path = dir.join(format!("{id:032x}.json"));
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn zero_attempt_runs_write_no_trace() {
+        let recorder = Recorder::new(Origin::Execute, Grants::default());
+        assert_eq!(recorder.persist().await, None);
+        let path = trace_dir()
+            .unwrap()
+            .join(format!("{}.json", recorder.trace_id()));
+        assert!(!path.exists());
+    }
+
+    #[tokio::test]
+    async fn stored_trace_is_metadata_only_by_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = store(dir.path(), &settings(false, 10, None), sample(1, 5)).await;
+        assert_eq!(id.as_deref(), Some(format!("{:032x}", 1).as_str()));
+        let text = std::fs::read_to_string(dir.path().join(format!("{:032x}.json", 1))).unwrap();
+        assert!(!text.contains("SECRET-1") && !text.contains("leaky"));
+        let attempt = &stored(dir.path(), 1)["attempts"][0];
+        assert_eq!(attempt["outcome"], "tool_error");
+        assert_eq!(attempt["tool"], "jira_get");
+        assert_eq!(attempt["argument_bytes"], 20);
+        assert_eq!(attempt["result_bytes"], 12);
+        assert!(attempt.get("arguments").is_none() && attempt.get("error").is_none());
+    }
+
+    #[tokio::test]
+    async fn payloads_opt_in_keeps_redacted_arguments_and_error_text() {
+        let dir = tempfile::tempdir().unwrap();
+        store(dir.path(), &settings(true, 10, None), sample(2, 5)).await;
+        let attempt = &stored(dir.path(), 2)["attempts"][0];
+        assert_eq!(attempt["arguments"]["key"], "SECRET-1");
+        assert_eq!(attempt["error"], "leaky payload text");
+    }
+
+    #[tokio::test]
+    async fn store_prunes_to_the_file_cap_after_saving() {
+        let dir = tempfile::tempdir().unwrap();
+        for n in 1..=3u128 {
+            store(dir.path(), &settings(false, 2, None), sample(n, n as u64)).await;
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let names: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(names.len(), 2);
+        assert!(!names.contains(&format!("{:032x}.json", 1)));
+    }
+
+    #[tokio::test]
+    async fn otlp_export_posts_parent_and_child_spans_then_records_no_error() {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .and(wiremock::matchers::path("/v1/traces"))
+            .respond_with(wiremock::ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        store(
+            dir.path(),
+            &settings(false, 10, Some(server.uri())),
+            sample(3, 5),
+        )
+        .await;
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 1);
+        let body: serde_json::Value = serde_json::from_slice(&requests[0].body).unwrap();
+        let spans = body["resourceSpans"][0]["scopeSpans"][0]["spans"]
+            .as_array()
+            .unwrap();
+        assert_eq!(spans.len(), 2);
+        assert_eq!(spans[0]["traceId"], format!("{:032x}", 3));
+        assert_eq!(spans[1]["parentSpanId"], spans[0]["spanId"]);
+        assert!(!body.to_string().contains("SECRET-1"));
+        assert!(stored(dir.path(), 3).get("export_error").is_none());
+    }
+
+    #[tokio::test]
+    async fn failed_export_is_recorded_without_failing_the_run() {
+        let closed = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            format!("http://{}", listener.local_addr().unwrap())
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let id = store(dir.path(), &settings(false, 10, Some(closed)), sample(4, 5)).await;
+        assert!(id.is_some());
+        let recorded = stored(dir.path(), 4)["export_error"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(!recorded.is_empty());
+
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::any())
+            .respond_with(wiremock::ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+        store(
+            dir.path(),
+            &settings(false, 10, Some(server.uri())),
+            sample(5, 5),
+        )
+        .await;
+        let status = stored(dir.path(), 5)["export_error"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(status.contains("500"), "{status}");
     }
 }

@@ -26,6 +26,7 @@ mod pdf;
 mod plan_store;
 mod prelude;
 mod sandbox;
+mod trace;
 mod upgrade;
 
 #[derive(Debug, clap::Parser)]
@@ -151,6 +152,9 @@ pub enum SubCommands {
 
     Linear(crate::linear::App),
 
+    /// Look up stored execute traces
+    Trace(crate::trace::App),
+
     /// Upgrade mcptools to the latest version
     Upgrade(crate::upgrade::App),
 }
@@ -191,6 +195,7 @@ fn main() -> Result<()> {
                 .then_some(app.global.execute_memory_mb),
             execute_output_kb: (!defaulted("execute_output_kb"))
                 .then_some(app.global.execute_output_kb),
+            ..Default::default()
         };
         let file = if supplied.needs_file() {
             crate::config::optional()?.unwrap_or_default().mcp
@@ -280,6 +285,7 @@ async fn run(app: App) -> Result<()> {
         SubCommands::MD(sub_app) => crate::md::run(sub_app, app.global).await,
         SubCommands::Pdf(sub_app) => crate::pdf::run(sub_app, app.global).await,
         SubCommands::Linear(sub_app) => crate::linear::run(sub_app, app.global).await,
+        SubCommands::Trace(sub_app) => crate::trace::run(sub_app, app.global).await,
         SubCommands::Upgrade(sub_app) => crate::upgrade::run(sub_app, app.global).await,
     }
     .map_err(|err: color_eyre::eyre::Report| eyre!(err));

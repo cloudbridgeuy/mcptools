@@ -1,0 +1,11 @@
+{
+  "traces": [
+    {
+      "traceId": "9f2c0a41d7b84e53a1c6f0e28b3d5a77",
+      "origin": "call_tool",
+      "started_unix_ms": 1700000000000,
+      "attempts": 1,
+      "export_error": "OTLP export failed: connection refused"
+    }
+  ]
+}

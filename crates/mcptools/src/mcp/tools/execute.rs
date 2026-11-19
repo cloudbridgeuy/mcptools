@@ -69,7 +69,7 @@ pub async fn handle_execute(
         }
     }
     let attempts = recorder.attempt_count();
-    output.trace_id = recorder.persist();
+    output.trace_id = recorder.persist().await;
     output.attempts = output.trace_id.as_ref().map(|_| attempts);
     let failed = output.error.is_some();
     let mut envelope = to_dual_result(&output)?;
@@ -251,8 +251,8 @@ mod tests {
         assert_eq!(structured["logs"], json!(["1"]));
         assert_eq!(structured["result"], json!({"n": 2}));
         assert_eq!(structured["error"], json!(null));
-        assert_eq!(structured["attempts"], json!(0));
-        assert!(structured["traceId"].is_string());
+        assert!(structured.get("attempts").is_none());
+        assert!(structured.get("traceId").is_none());
         assert!(executed.get("isError").is_none());
     }
 

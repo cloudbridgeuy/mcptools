@@ -1,11 +1,12 @@
 use crate::sandbox::{redact_bearer, rpc_failure_kind, tool_outcome, ToolFailureKind};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const REDACTED: &str = "[redacted]";
 const SECRET_KEY_PARTS: [&str; 5] = ["token", "apikey", "password", "authorization", "secret"];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionKind {
     Read,
@@ -23,20 +24,20 @@ impl PermissionKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Grants {
     pub writes: bool,
     pub spend: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Decision {
     Allowed,
     Denied,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {
     Ok,
@@ -59,19 +60,21 @@ impl From<ToolFailureKind> for Outcome {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Origin {
     Execute,
     CallTool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Attempt {
     pub child_id: String,
     pub sequence: usize,
     pub tool: String,
     pub upstream: String,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    #[schemars(schema_with = "any_json_schema")]
     pub arguments: Value,
     pub argument_bytes: usize,
     #[serde(rename = "required_permission")]
@@ -81,10 +84,11 @@ pub struct Attempt {
     pub duration_micros: u64,
     pub result_bytes: usize,
     pub outcome: Outcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Trace {
     #[serde(rename = "traceId")]
     pub trace_id: String,
@@ -92,6 +96,146 @@ pub struct Trace {
     pub started_unix_ms: u64,
     pub grants: Grants,
     pub attempts: Vec<Attempt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub export_error: Option<String>,
+}
+
+pub fn any_json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": ["object", "array", "string", "number", "boolean", "null"]})
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TraceId(String);
+
+impl TraceId {
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        let valid = raw.len() == 32 && raw.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        if valid {
+            Ok(Self(raw.to_string()))
+        } else {
+            Err("traceId must be 32 lowercase hex characters".to_string())
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+pub fn shape_trace(trace: &Trace, payloads: bool) -> Trace {
+    let mut shaped = trace.clone();
+    if !payloads {
+        for attempt in &mut shaped.attempts {
+            attempt.arguments = Value::Null;
+            attempt.error = None;
+        }
+    }
+    shaped
+}
+
+pub fn files_to_prune(
+    files: &[(String, u64)],
+    now_ms: u64,
+    max_age_ms: u64,
+    max_files: usize,
+) -> Vec<String> {
+    let mut sorted: Vec<&(String, u64)> = files.iter().collect();
+    sorted.sort_by(|a, b| b.1.cmp(&a.1));
+    let mut kept = 0;
+    let mut doomed = Vec::new();
+    for (name, modified) in sorted {
+        if now_ms.saturating_sub(*modified) > max_age_ms || kept >= max_files {
+            doomed.push(name.clone());
+        } else {
+            kept += 1;
+        }
+    }
+    doomed
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct TraceSummary {
+    #[serde(rename = "traceId")]
+    pub trace_id: String,
+    pub origin: Origin,
+    pub started_unix_ms: u64,
+    pub attempts: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub export_error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct TraceListOutput {
+    pub traces: Vec<TraceSummary>,
+}
+
+pub fn newest_first(traces: &[Trace], limit: usize) -> TraceListOutput {
+    let mut sorted: Vec<&Trace> = traces.iter().collect();
+    sorted.sort_by(|a, b| b.started_unix_ms.cmp(&a.started_unix_ms));
+    TraceListOutput {
+        traces: sorted
+            .into_iter()
+            .take(limit)
+            .map(|trace| TraceSummary {
+                trace_id: trace.trace_id.clone(),
+                origin: trace.origin,
+                started_unix_ms: trace.started_unix_ms,
+                attempts: trace.attempts.len(),
+                export_error: trace.export_error.clone(),
+            })
+            .collect(),
+    }
+}
+
+fn origin_label(origin: Origin) -> &'static str {
+    match origin {
+        Origin::Execute => "execute",
+        Origin::CallTool => "call_tool",
+    }
+}
+
+pub fn render_trace(trace: &Trace) -> String {
+    let mut lines = vec![format!(
+        "{} {} started={} attempts={}",
+        trace.trace_id,
+        origin_label(trace.origin),
+        trace.started_unix_ms,
+        trace.attempts.len()
+    )];
+    for attempt in &trace.attempts {
+        lines.push(format!(
+            "  #{} {} upstream={} required={} decision={:?} outcome={:?} duration_us={} arg_bytes={} result_bytes={}",
+            attempt.sequence,
+            attempt.tool,
+            attempt.upstream,
+            attempt.required.label(),
+            attempt.decision,
+            attempt.outcome,
+            attempt.duration_micros,
+            attempt.argument_bytes,
+            attempt.result_bytes
+        ));
+    }
+    if let Some(error) = &trace.export_error {
+        lines.push(format!("export_error: {error}"));
+    }
+    lines.join("\n")
+}
+
+pub fn render_list(list: &TraceListOutput) -> String {
+    list.traces
+        .iter()
+        .map(|t| {
+            format!(
+                "{} {} started={} attempts={}",
+                t.trace_id,
+                origin_label(t.origin),
+                t.started_unix_ms,
+                t.attempts
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -278,5 +422,103 @@ mod tests {
             "spend"
         );
         assert_eq!(serde_json::to_value(Decision::Denied).unwrap(), "denied");
+    }
+
+    fn attempt(sequence: usize, outcome: Outcome) -> Attempt {
+        Attempt {
+            child_id: child_id("a", sequence),
+            sequence,
+            tool: "jira_get".to_string(),
+            upstream: "builtin".to_string(),
+            arguments: json!({"key": "X-1"}),
+            argument_bytes: 14,
+            required: PermissionKind::Read,
+            grants: Grants::default(),
+            decision: Decision::Allowed,
+            duration_micros: 5,
+            result_bytes: 7,
+            outcome,
+            error: Some("boom".to_string()),
+        }
+    }
+
+    fn trace(id: &str, started: u64, attempts: usize) -> Trace {
+        Trace {
+            trace_id: id.to_string(),
+            origin: Origin::Execute,
+            started_unix_ms: started,
+            grants: Grants::default(),
+            attempts: (0..attempts)
+                .map(|n| attempt(n, Outcome::ToolError))
+                .collect(),
+            export_error: None,
+        }
+    }
+
+    #[test]
+    fn trace_id_accepts_only_32_lowercase_hex() {
+        let good = "0123456789abcdef0123456789abcdef";
+        assert_eq!(TraceId::parse(good).unwrap().as_str(), good);
+        for bad in [
+            "../x",
+            "",
+            &good.to_uppercase(),
+            &good[..31],
+            &format!("{good}0"),
+            "0123456789abcdef0123456789abcdeg",
+            "../../0123456789abcdef0123456789",
+            "0123456789abcdef/123456789abcdef",
+        ] {
+            assert!(TraceId::parse(bad).is_err(), "accepted {bad}");
+        }
+    }
+
+    #[test]
+    fn shape_trace_strips_payloads_unless_opted_in() {
+        let original = trace("a", 1, 2);
+        let stripped = shape_trace(&original, false);
+        for attempt in &stripped.attempts {
+            assert_eq!(attempt.arguments, Value::Null);
+            assert_eq!(attempt.error, None);
+            assert_eq!(attempt.outcome, Outcome::ToolError);
+            assert_eq!(attempt.argument_bytes, 14);
+            assert_eq!(attempt.result_bytes, 7);
+        }
+        let text = serde_json::to_string(&stripped).unwrap();
+        assert!(!text.contains("X-1") && !text.contains("boom"));
+        assert_eq!(shape_trace(&original, true), original);
+    }
+
+    #[test]
+    fn files_to_prune_drops_expired_then_oldest_over_count() {
+        let day = 86_400_000;
+        let now = 100 * day;
+        let files = [
+            ("new".to_string(), now - 1),
+            ("mid".to_string(), now - 2 * day),
+            ("old".to_string(), now - 8 * day),
+            ("older".to_string(), now - 9 * day),
+        ];
+        assert_eq!(
+            files_to_prune(&files, now, 7 * day, 10),
+            vec!["old".to_string(), "older".to_string()]
+        );
+        assert_eq!(
+            files_to_prune(&files, now, 7 * day, 1),
+            vec!["mid".to_string(), "old".to_string(), "older".to_string()]
+        );
+        assert!(files_to_prune(&files[..2], now, 7 * day, 2).is_empty());
+        assert!(files_to_prune(&[], now, 7 * day, 2).is_empty());
+    }
+
+    #[test]
+    fn newest_first_sorts_limits_and_summarizes() {
+        let mut failed = trace("b", 20, 3);
+        failed.export_error = Some("down".to_string());
+        let list = newest_first(&[trace("a", 10, 1), failed, trace("c", 5, 0)], 2);
+        let ids: Vec<&str> = list.traces.iter().map(|t| t.trace_id.as_str()).collect();
+        assert_eq!(ids, ["b", "a"]);
+        assert_eq!(list.traces[0].attempts, 3);
+        assert_eq!(list.traces[0].export_error.as_deref(), Some("down"));
     }
 }

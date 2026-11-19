@@ -1,0 +1,24 @@
+{
+  "traceId": "9f2c0a41d7b84e53a1c6f0e28b3d5a77",
+  "origin": "execute",
+  "started_unix_ms": 1700000000000,
+  "grants": {"writes": false, "spend": false},
+  "attempts": [
+    {
+      "child_id": "9f2c0a41d7b84e53a1c6f0e28b3d5a77-0",
+      "sequence": 0,
+      "tool": "jira_get",
+      "upstream": "builtin",
+      "arguments": {"key": "PROJ-1"},
+      "argument_bytes": 19,
+      "required_permission": "read",
+      "grants": {"writes": false, "spend": false},
+      "decision": "allowed",
+      "duration_micros": 1200,
+      "result_bytes": 0,
+      "outcome": "tool_error",
+      "error": "not found"
+    }
+  ],
+  "export_error": "OTLP export failed: connection refused"
+}
