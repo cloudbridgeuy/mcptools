@@ -9,7 +9,81 @@ pub type StatusMap = BTreeMap<String, BTreeMap<String, String>>;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct StatusListOutput {
+    pub filters: StatusFilters,
     pub nodes: Vec<StatusRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct StatusFilters {
+    pub assignee: String,
+    pub open: bool,
+    pub project: Option<String>,
+    pub jql: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppliedDefaults {
+    pub assignee: bool,
+    pub open: bool,
+}
+
+pub fn resolve_filters(
+    assignee: Option<&str>,
+    open: Option<bool>,
+    project: Option<&str>,
+    jql: Option<&str>,
+) -> (StatusFilters, AppliedDefaults) {
+    let filters = StatusFilters {
+        assignee: assignee.unwrap_or("me").to_string(),
+        open: open.unwrap_or(true),
+        project: project.map(str::to_string),
+        jql: jql.map(str::to_string),
+    };
+    let defaults = AppliedDefaults {
+        assignee: assignee.is_none(),
+        open: open.is_none(),
+    };
+    (filters, defaults)
+}
+
+pub fn empty_result_hint(defaults: AppliedDefaults) -> Option<String> {
+    let widen = match (defaults.assignee, defaults.open) {
+        (false, false) => return None,
+        (true, true) => {
+            "open: false to include done issues, and pass assignee to search another person"
+        }
+        (false, true) => "open: false to include done issues",
+        (true, false) => "pass assignee to search someone other than me",
+    };
+    let applied = match (defaults.assignee, defaults.open) {
+        (true, true) => "assignee = me and open = true were applied by default",
+        (true, false) => "assignee = me was applied by default",
+        _ => "open = true was applied by default",
+    };
+    Some(format!("No issues found; {applied}. Widen with {widen}."))
+}
+
+pub fn render_status_text(output: &StatusListOutput) -> String {
+    let filters = &output.filters;
+    let mut lines = vec![format!(
+        "filters: assignee={} open={} project={} jql={}",
+        filters.assignee,
+        filters.open,
+        filters.project.as_deref().unwrap_or("-"),
+        filters.jql.as_deref().unwrap_or("-")
+    )];
+    if let Some(hint) = &output.hint {
+        lines.push(format!("hint: {hint}"));
+    }
+    lines.extend(
+        output
+            .nodes
+            .iter()
+            .map(|node| format!("{} [{}] {}", node.key, node.status.name, node.summary)),
+    );
+    lines.join("\n")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -156,7 +230,7 @@ pub fn normalize_status(
     comments: &BTreeMap<String, Value>,
     status_map: &StatusMap,
     sprint_field: Option<&str>,
-) -> Result<StatusListOutput, String> {
+) -> Result<Vec<StatusRecord>, String> {
     let mut nodes = Vec::new();
     for issue in issues {
         let key = text(&issue, "/key");
@@ -211,7 +285,7 @@ pub fn normalize_status(
         );
     }
     nodes.sort_by(|a, b| a.key.cmp(&b.key));
-    Ok(StatusListOutput { nodes })
+    Ok(nodes)
 }
 
 #[cfg(test)]
@@ -242,7 +316,7 @@ mod tests {
                 Some("customfield_10020"),
             )
             .unwrap();
-            assert_eq!(serde_json::to_value(output).unwrap(), expected);
+            assert_eq!(json!({ "nodes": output }), expected);
         }
     }
 
@@ -254,5 +328,122 @@ mod tests {
             "assignee = currentUser()"
         );
         assert!(status_jql(" ", None, false, None).is_err());
+    }
+
+    fn output(defaults: AppliedDefaults, nodes: Vec<StatusRecord>) -> StatusListOutput {
+        let (filters, _) = resolve_filters(None, None, Some("VIT"), Some("key = VIT-1"));
+        StatusListOutput {
+            filters,
+            hint: nodes
+                .is_empty()
+                .then(|| empty_result_hint(defaults))
+                .flatten(),
+            nodes,
+        }
+    }
+
+    #[test]
+    fn filters_echo_effective_values_and_flag_defaults() {
+        let (filters, defaults) = resolve_filters(None, None, None, None);
+        assert_eq!(
+            serde_json::to_value(&filters).unwrap(),
+            json!({"assignee":"me","open":true,"project":null,"jql":null})
+        );
+        assert_eq!(
+            defaults,
+            AppliedDefaults {
+                assignee: true,
+                open: true
+            }
+        );
+        let (filters, defaults) =
+            resolve_filters(Some("bob"), Some(false), Some("VIT"), Some("key = VIT-1"));
+        assert_eq!(
+            serde_json::to_value(&filters).unwrap(),
+            json!({"assignee":"bob","open":false,"project":"VIT","jql":"key = VIT-1"})
+        );
+        assert_eq!(
+            defaults,
+            AppliedDefaults {
+                assignee: false,
+                open: false
+            }
+        );
+        let (_, defaults) = resolve_filters(Some("me"), None, None, None);
+        assert_eq!(
+            defaults,
+            AppliedDefaults {
+                assignee: false,
+                open: true
+            }
+        );
+    }
+
+    #[test]
+    fn hint_only_when_a_default_was_applied() {
+        let none = AppliedDefaults {
+            assignee: false,
+            open: false,
+        };
+        assert_eq!(empty_result_hint(none), None);
+        let open = empty_result_hint(AppliedDefaults {
+            assignee: false,
+            open: true,
+        })
+        .unwrap();
+        assert!(open.contains("open: false") && !open.contains("assignee"));
+        let assignee = empty_result_hint(AppliedDefaults {
+            assignee: true,
+            open: false,
+        })
+        .unwrap();
+        assert!(assignee.contains("assignee") && !assignee.contains("open: false"));
+        let both = empty_result_hint(AppliedDefaults {
+            assignee: true,
+            open: true,
+        })
+        .unwrap();
+        assert!(both.contains("open: false") && both.contains("assignee"));
+    }
+
+    #[test]
+    fn output_serializes_filters_and_hint_only_when_empty() {
+        let both = AppliedDefaults {
+            assignee: true,
+            open: true,
+        };
+        let empty = serde_json::to_value(output(both, vec![])).unwrap();
+        assert_eq!(empty["filters"]["project"], "VIT");
+        assert!(empty["hint"].as_str().unwrap().contains("open: false"));
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/jira_status_input.json"
+        ))
+        .unwrap();
+        let transitions = serde_json::from_value(fixture["transitions"].clone()).unwrap();
+        let comments = serde_json::from_value(fixture["comments"].clone()).unwrap();
+        let map = serde_json::from_value(fixture["map"].clone()).unwrap();
+        let nodes = normalize_status(
+            "https://jira.example",
+            fixture["issues"].as_array().unwrap().clone(),
+            &transitions,
+            &comments,
+            &map,
+            None,
+        )
+        .unwrap();
+        let full = serde_json::to_value(output(both, nodes)).unwrap();
+        assert!(full.get("hint").is_none());
+        assert!(full["filters"].is_object());
+    }
+
+    #[test]
+    fn text_output_shows_filters_and_hint() {
+        let both = AppliedDefaults {
+            assignee: true,
+            open: true,
+        };
+        let text = render_status_text(&output(both, vec![]));
+        assert!(text.contains("filters: assignee=me open=true project=VIT jql=key = VIT-1"));
+        assert!(text.contains("hint:") && text.contains("open: false"));
     }
 }

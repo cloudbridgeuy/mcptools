@@ -83,6 +83,18 @@ fn mcp_contract_atlassian() {
         .find(|tool| tool["name"] == "jira_status_list")
         .unwrap();
     assert_eq!(status["annotations"]["readOnlyHint"], true);
+    let status_props = status["outputSchema"]["properties"].as_object().unwrap();
+    assert!(status_props.contains_key("filters"));
+    assert!(status_props.contains_key("hint"));
+    let description = status["description"].as_str().unwrap();
+    assert!(description.contains("assignee defaults to me"));
+    assert!(description.contains("open defaults to true"));
+    for field in ["assignee", "open"] {
+        let doc = status["inputSchema"]["properties"][field]["description"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(doc.contains("Default"), "{field} doc lacks default: {doc}");
+    }
     assert!(status["inputSchema"]["properties"]
         .get("allowWrites")
         .is_none());

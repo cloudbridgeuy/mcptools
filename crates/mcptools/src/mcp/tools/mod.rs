@@ -1261,7 +1261,7 @@ pub fn builtin_tools() -> Vec<Tool> {
         Tool {
             output_schema: schema::output_schema_for::<mcptools_core::atlassian::jira::status::StatusListOutput>(),
             name: "jira_status_list".into(),
-            description: "List assigned Jira issues with normalized status, transitions, links and latest comment. PR references are not fetched.".into(),
+            description: "List assigned Jira issues with normalized status, transitions, links and latest comment. PR references are not fetched. Filters: assignee defaults to me and open defaults to true (statusCategory != Done) when omitted, so a lookup by key or jql for another person's or a done issue needs assignee and open: false. The output echoes the effective filters and, when the result is empty and a default was applied, a hint on how to widen.".into(),
             input_schema: schema::input_schema_for::<crate::atlassian::jira::status::StatusArgs>(),
             summary: "Summarize assigned work with workflow transitions",
             kind: ToolKind::Read,

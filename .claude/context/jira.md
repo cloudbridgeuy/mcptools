@@ -595,7 +595,9 @@ app_password = "password"
 
 ## Normalized status list
 
-`mcptools atlassian jira status list --assignee me --open true --project ENG --json` lists all matching issues. The read-only MCP tool `jira_status_list` accepts `assignee`, `project`, `open`, and `jql`; assignee defaults to `me` and open defaults to true. Extra JQL is combined with the other filters.
+`mcptools atlassian jira status list --assignee me --open true --project ENG --json` lists all matching issues. The read-only MCP tool `jira_status_list` accepts `assignee`, `project`, `open`, and `jql`; assignee defaults to `me` and open defaults to true (`statusCategory != Done`), each applied only when omitted. Extra JQL is combined with the other filters.
+
+The output carries `filters: { assignee, open, project, jql }` with the effective values, in JSON and in the human CLI output (`--json` prints JSON). When the result is empty and a default was applied rather than passed, `hint` says which default applied and how to widen (`open: false`, or pass `assignee`). No hint appears when both were passed. A lookup by key such as `jql: "key = VIT-1"` for a done or unassigned issue needs `open: false` and the right `assignee`.
 
 Configure exact project keys and status names in TOML:
 

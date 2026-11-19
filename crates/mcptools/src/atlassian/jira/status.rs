@@ -1,7 +1,8 @@
 use crate::prelude::*;
 use futures::{stream, StreamExt, TryStreamExt};
 use mcptools_core::atlassian::jira::status::{
-    normalize_status, status_jql, StatusListOutput, StatusMap, STATUS_FIELDS,
+    empty_result_hint, normalize_status, render_status_text, resolve_filters, status_jql,
+    StatusListOutput, StatusMap, STATUS_FIELDS,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -10,13 +11,19 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Deserialize, JsonSchema, clap::Args)]
 pub struct StatusArgs {
-    #[arg(long, default_value = "me")]
+    #[arg(long)]
+    #[schemars(description = "Assignee account or `me`. Default: me, applied when omitted.")]
     pub assignee: Option<String>,
     #[arg(long)]
+    #[schemars(description = "Jira project key. No default; omitted means all projects.")]
     pub project: Option<String>,
-    #[arg(long, default_value = "true", action = clap::ArgAction::Set)]
+    #[arg(long, action = clap::ArgAction::Set)]
+    #[schemars(
+        description = "Only issues not in the Done category. Default: true, applied when omitted; pass false to include done issues."
+    )]
     pub open: Option<bool>,
     #[arg(long)]
+    #[schemars(description = "Extra JQL, combined with the other filters using AND. No default.")]
     pub jql: Option<String>,
 }
 
@@ -36,7 +43,11 @@ pub struct StatusOptions {
 pub async fn handler(command: StatusCommands, config: &super::super::JiraConfig) -> Result<()> {
     let StatusCommands::List(options) = command;
     let output = list(&options.args, config).await?;
-    std::println!("{}", serde_json::to_string_pretty(&output)?);
+    if options.json {
+        std::println!("{}", serde_json::to_string_pretty(&output)?);
+    } else {
+        std::println!("{}", render_status_text(&output));
+    }
     Ok(())
 }
 
@@ -55,11 +66,17 @@ async fn list_with_client(
     base: &str,
     map: &StatusMap,
 ) -> Result<StatusListOutput> {
-    let jql = status_jql(
-        args.assignee.as_deref().unwrap_or("me"),
+    let (filters, defaults) = resolve_filters(
+        args.assignee.as_deref(),
+        args.open,
         args.project.as_deref(),
-        args.open.unwrap_or(true),
         args.jql.as_deref(),
+    );
+    let jql = status_jql(
+        &filters.assignee,
+        filters.project.as_deref(),
+        filters.open,
+        filters.jql.as_deref(),
     )
     .map_err(|e| eyre!(e))?;
     let mut cursor: Option<String> = None;
@@ -166,7 +183,7 @@ async fn list_with_client(
         transitions.insert(key.clone(), moves);
         comments.insert(key, comment);
     }
-    normalize_status(
+    let nodes = normalize_status(
         base,
         issues,
         &transitions,
@@ -174,7 +191,16 @@ async fn list_with_client(
         map,
         sprint_field.as_deref(),
     )
-    .map_err(|e| eyre!(e))
+    .map_err(|e| eyre!(e))?;
+    let hint = nodes
+        .is_empty()
+        .then(|| empty_result_hint(defaults))
+        .flatten();
+    Ok(StatusListOutput {
+        filters,
+        nodes,
+        hint,
+    })
 }
 
 #[cfg(test)]
