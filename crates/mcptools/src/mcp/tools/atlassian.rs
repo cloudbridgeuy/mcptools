@@ -115,6 +115,8 @@ fn custom_fields_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
 pub(crate) struct JiraUpdateArgs {
     #[serde(rename = "ticketKey")]
     ticket_key: String,
+    #[schemars(description = "New summary (title); must not be empty or whitespace-only")]
+    summary: Option<String>,
     status: Option<String>,
     priority: Option<String>,
     #[serde(rename = "issueType")]
@@ -885,8 +887,9 @@ pub async fn handle_jira_update(
 
     if global.verbose {
         eprintln!(
-            "Calling jira_update: ticketKey={}, status={:?}, priority={:?}, issueType={:?}, assignee={:?}, description={:?}, sprint={:?}, boardId={:?}",
+            "Calling jira_update: ticketKey={}, summary={:?}, status={:?}, priority={:?}, issueType={:?}, assignee={:?}, description={:?}, sprint={:?}, boardId={:?}",
             args.ticket_key,
+            args.summary,
             args.status,
             args.priority,
             args.issue_type,
@@ -899,6 +902,7 @@ pub async fn handle_jira_update(
 
     let update_options = crate::atlassian::jira::update::UpdateOptions {
         ticket_key: args.ticket_key,
+        summary: args.summary,
         status: args.status,
         priority: args.priority,
         issue_type: args.issue_type,

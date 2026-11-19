@@ -115,6 +115,7 @@ fn mcp_contract_atlassian() {
             assert!(props.contains_key(field), "missing {name}.{field}");
         }
         if name == "jira_update" {
+            assert!(props.contains_key("summary"), "missing {name}.summary");
             for field in [
                 "clearLabels",
                 "clearComponents",

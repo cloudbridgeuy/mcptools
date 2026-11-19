@@ -127,6 +127,7 @@ mcptools atlassian jira create "Fix bug" --issue-type Bug
 mcptools atlassian jira create "Fix bug" --label bug --component Backend --due-date 2026-10-31 --parent PROJ-100
 mcptools atlassian jira create "Fix bug" --custom-field "Story point estimate=5" --custom-field "Flavor=Sweet"
 mcptools atlassian jira update PROJ-123 --custom-field "Toppings=Nuts,Fruit"
+mcptools atlassian jira update PROJ-123 --summary "New title"
 mcptools atlassian jira update PROJ-123 --status "In Progress"
 mcptools atlassian jira update PROJ-123 --label backend --label api --component Backend
 mcptools atlassian jira update PROJ-123 --clear-labels --clear-components --clear-due-date --clear-parent

@@ -18,6 +18,9 @@ pub struct UpdateOptions {
     #[arg(help = "Ticket key (e.g., PROJ-123)")]
     pub ticket_key: String,
 
+    #[arg(long, help = "New summary (title)")]
+    pub summary: Option<String>,
+
     #[arg(long, help = "New status")]
     pub status: Option<String>,
 
@@ -93,6 +96,7 @@ pub async fn update_ticket_data(
 ) -> Result<UpdateOutput> {
     let custom_inputs = &options.custom_fields;
     let mut field_options = IssueFieldOptions {
+        summary: options.summary.as_deref(),
         labels: options.labels.as_deref(),
         components: options.components.as_deref(),
         due_date: options.due_date.as_deref(),
@@ -107,7 +111,8 @@ pub async fn update_ticket_data(
     let client = create_jira_client(config)?;
     let base_url = config.base_url.trim_end_matches('/');
 
-    if options.status.is_none()
+    if options.summary.is_none()
+        && options.status.is_none()
         && options.priority.is_none()
         && options.issue_type.is_none()
         && options.assignee.is_none()

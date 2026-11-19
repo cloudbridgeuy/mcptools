@@ -385,7 +385,7 @@ pub fn builtin_tools() -> Vec<Tool> {
         Tool {
             output_schema: schema::output_schema_for::<mcptools_core::atlassian::jira::UpdateOutput>(),
             name: "jira_update".to_string(),
-            description: "Update Jira ticket fields: status, priority, issueType, assignee, description (Markdown: paragraphs, headings (# to ######), bold, italic, inline code, links, bullet lists (- or *), ordered lists (start number kept), fenced code blocks, and GFM tables (header row; column alignment markers accepted but alignment dropped). Not supported: nested lists, blockquotes, images, strikethrough), sprint, labels, component names, dueDate (YYYY-MM-DD), and parent issue key. Labels and components replace full sets; empty arrays clear them. clearLabels, clearComponents, clearDueDate, and clearParent remove values; setting and clearing the same field is rejected. Jira edit metadata and project configuration determine editable fields. Handles status transitions and assignee lookup. Requires JIRA_BASE_URL, JIRA_EMAIL, and JIRA_API_TOKEN environment variables (or ATLASSIAN_* as fallback).".to_string(),
+            description: "Update Jira ticket fields: summary (title; must not be empty or whitespace-only), status, priority, issueType, assignee, description (Markdown: paragraphs, headings (# to ######), bold, italic, inline code, links, bullet lists (- or *), ordered lists (start number kept), fenced code blocks, and GFM tables (header row; column alignment markers accepted but alignment dropped). Not supported: nested lists, blockquotes, images, strikethrough), sprint, labels, component names, dueDate (YYYY-MM-DD), and parent issue key. Labels and components replace full sets; empty arrays clear them. clearLabels, clearComponents, clearDueDate, and clearParent remove values; setting and clearing the same field is rejected. Jira edit metadata and project configuration determine editable fields. Handles status transitions and assignee lookup. Requires JIRA_BASE_URL, JIRA_EMAIL, and JIRA_API_TOKEN environment variables (or ATLASSIAN_* as fallback).".to_string(),
             input_schema: schema::input_schema_for::<atlassian::JiraUpdateArgs>(),
             summary: "Change ticket status done; update/close/reopen/assignee/sprint/fields",
             kind: ToolKind::Write,
@@ -2301,6 +2301,7 @@ mod declaration_tests {
             }
             if name == "jira_update" {
                 for field in [
+                    "summary?: string;",
                     "clearLabels?: boolean;",
                     "clearComponents?: boolean;",
                     "clearDueDate?: boolean;",

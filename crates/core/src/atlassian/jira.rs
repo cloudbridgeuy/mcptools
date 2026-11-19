@@ -1002,6 +1002,7 @@ pub fn find_transition_by_status(
 
 #[derive(Debug, Default)]
 pub struct IssueFieldOptions<'a> {
+    pub summary: Option<&'a str>,
     pub labels: Option<&'a [String]>,
     pub components: Option<&'a [String]>,
     pub due_date: Option<&'a str>,
@@ -1053,6 +1054,9 @@ impl IssueFieldOptions<'_> {
         if let Some(parent) = self.parent {
             nonblank("parent", parent)?;
         }
+        if let Some(summary) = self.summary {
+            nonblank("summary", summary)?;
+        }
         Ok(())
     }
 }
@@ -1092,6 +1096,10 @@ pub fn build_update_payload(
 ) -> Result<serde_json::Value, JiraRequestError> {
     options.validate()?;
     let mut fields = serde_json::json!({});
+
+    if let Some(summary) = options.summary {
+        fields["summary"] = serde_json::json!(summary.trim());
+    }
 
     if let Some(priority_name) = priority {
         fields["priority"] = serde_json::json!({ "name": priority_name });
@@ -3024,6 +3032,42 @@ mod tests {
             build_update_payload(None, None, None, None, &empty).unwrap(),
             serde_json::json!({"fields": {"labels": [], "components": []}})
         );
+    }
+
+    #[test]
+    fn summary_payload_sets_fields_summary_and_reports_it() {
+        let options = IssueFieldOptions {
+            summary: Some("  New title "),
+            ..Default::default()
+        };
+        let payload = build_update_payload(None, None, None, None, &options).unwrap();
+        assert_eq!(
+            payload,
+            serde_json::json!({"fields": {"summary": "New title"}})
+        );
+        let results = update_payload_results(&payload);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].field, "summary");
+        assert!(results[0].success);
+        assert_eq!(results[0].value.as_deref(), Some("New title"));
+    }
+
+    #[test]
+    fn summary_blank_is_rejected_before_payload() {
+        for summary in ["", " ", "\t\n "] {
+            let options = IssueFieldOptions {
+                summary: Some(summary),
+                ..Default::default()
+            };
+            assert_eq!(
+                options.validate().unwrap_err(),
+                JiraRequestError::BlankValue("summary")
+            );
+            assert_eq!(
+                build_update_payload(None, None, None, None, &options).unwrap_err(),
+                JiraRequestError::BlankValue("summary")
+            );
+        }
     }
 
     #[test]

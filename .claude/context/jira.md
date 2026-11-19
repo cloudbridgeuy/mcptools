@@ -90,6 +90,7 @@ mcptools atlassian jira create "Implement feature" \
 
 ```bash
 # Update status
+mcptools atlassian jira update PROJ-123 --summary "New title"
 mcptools atlassian jira update PROJ-123 --status "In Progress"
 
 # Assign to yourself
@@ -317,6 +318,7 @@ Read-only.
     "arguments": {
       "allowWrites": true,
       "ticketKey": "PROJ-123",
+      "summary": "New title",
       "status": "In Progress",
       "assignee": "me",
       "labels": ["backend", "api"],
@@ -329,7 +331,7 @@ Read-only.
 }
 ```
 
-Both mutation tools retain `allowWrites: true` gating. Update `labels` and
+Both mutation tools retain `allowWrites: true` gating. `summary` on `jira_update` (CLI `--summary`) changes the ticket title; empty or whitespace-only values are rejected before any request, and `fields_updated` reports a `summary` entry. Update `labels` and
 `components` replace the complete sets; empty arrays clear them. Omitted fields
 remain unchanged. Use `clearLabels`, `clearComponents`, `clearDueDate`, or
 `clearParent` with `true` to clear values; do not also set that field. For example:
