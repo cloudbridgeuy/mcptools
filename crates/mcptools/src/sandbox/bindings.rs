@@ -1,6 +1,7 @@
 use crate::mcp::tools::{dispatch_tool_call, CallToolParams};
 use crate::mcp::{JsonRpcError, Tool, ToolKind};
 use crate::sandbox::Bindings;
+use mcptools_core::sandbox::{rpc_failure_kind, tool_outcome, ToolFailure};
 use rquickjs::function::{Async, Opt};
 use rquickjs::{Ctx, Exception, Function, Value};
 
@@ -39,15 +40,43 @@ async fn call<'js>(
     input: Option<Value<'js>>,
 ) -> rquickjs::Result<Value<'js>> {
     let arguments = arguments(&ctx, input)?;
-    match dispatch_tool_call(CallToolParams { name, arguments }, &global, flags).await {
-        Ok(envelope) => {
-            let value = mcptools_core::sandbox::tool_result(envelope);
-            let text = serde_json::to_string(&value)
-                .map_err(|err| Exception::throw_type(&ctx, &err.to_string()))?;
-            ctx.json_parse(text)
+    let outcome = dispatch_tool_call(
+        CallToolParams {
+            name: name.clone(),
+            arguments,
+        },
+        &global,
+        flags,
+    )
+    .await;
+    settle(&ctx, &name, outcome)
+}
+
+fn settle<'js>(
+    ctx: &Ctx<'js>,
+    name: &str,
+    outcome: Result<serde_json::Value, JsonRpcError>,
+) -> rquickjs::Result<Value<'js>> {
+    match outcome {
+        Ok(envelope) => match tool_outcome(envelope) {
+            Ok(value) => to_js(ctx, &value),
+            Err(failure) => Err(throw_failure(ctx, name, failure, None, None)?),
+        },
+        Err(err) => {
+            let failure = ToolFailure {
+                kind: rpc_failure_kind(err.code, &err.message),
+                message: err.message,
+                details: None,
+            };
+            Err(throw_failure(ctx, name, failure, Some(err.code), err.data)?)
         }
-        Err(err) => Err(throw_rpc(&ctx, err)?),
     }
+}
+
+fn to_js<'js>(ctx: &Ctx<'js>, value: &serde_json::Value) -> rquickjs::Result<Value<'js>> {
+    let text =
+        serde_json::to_string(value).map_err(|err| Exception::throw_type(ctx, &err.to_string()))?;
+    ctx.json_parse(text)
 }
 
 fn arguments<'js>(
@@ -82,14 +111,25 @@ fn arguments<'js>(
     }
 }
 
-fn throw_rpc<'js>(ctx: &Ctx<'js>, err: JsonRpcError) -> rquickjs::Result<rquickjs::Error> {
-    let exception = Exception::from_message(ctx.clone(), &err.message)?;
-    exception.as_object().set("code", err.code)?;
-    if let Some(data) = err.data {
-        let text = serde_json::to_string(&data)
-            .map_err(|cause| Exception::throw_type(ctx, &cause.to_string()))?;
-        let value = ctx.json_parse(text)?;
-        exception.as_object().set("data", value)?;
+fn throw_failure<'js>(
+    ctx: &Ctx<'js>,
+    tool: &str,
+    failure: ToolFailure,
+    code: Option<i32>,
+    data: Option<serde_json::Value>,
+) -> rquickjs::Result<rquickjs::Error> {
+    let exception = Exception::from_message(ctx.clone(), &failure.message)?;
+    let object = exception.as_object();
+    object.set("tool", tool)?;
+    object.set("kind", failure.kind.as_str())?;
+    if let Some(code) = code {
+        object.set("code", code)?;
+    }
+    if let Some(data) = data {
+        object.set("data", to_js(ctx, &data)?)?;
+    }
+    if let Some(details) = failure.details {
+        object.set("details", to_js(ctx, &details)?)?;
     }
     Ok(exception.throw())
 }
@@ -374,6 +414,121 @@ mod tests {
         assert_eq!(result[1].as_str(), Some(err.message.as_str()));
         assert_eq!(result[2], json!(true));
         assert_eq!(result[3], json!("Error"));
+    }
+
+    fn stub_function<'js>(
+        ctx: &Ctx<'js>,
+        outcome: Result<serde_json::Value, JsonRpcError>,
+    ) -> Function<'js> {
+        Function::new(ctx.clone(), move |ctx: Ctx<'js>| {
+            settle(&ctx, "stub_tool", outcome.clone())
+        })
+        .unwrap()
+    }
+
+    fn eval_with_stub(
+        outcome: Result<serde_json::Value, JsonRpcError>,
+        script: &str,
+    ) -> serde_json::Value {
+        let runtime = rquickjs::Runtime::new().unwrap();
+        let context = rquickjs::Context::full(&runtime).unwrap();
+        context.with(|ctx| {
+            let stub = stub_function(&ctx, outcome.clone());
+            ctx.globals().set("stub", stub).unwrap();
+            let value: Value = ctx.eval(script).unwrap();
+            let text = ctx
+                .json_stringify(value)
+                .unwrap()
+                .unwrap()
+                .to_string()
+                .unwrap();
+            serde_json::from_str(&text).unwrap()
+        })
+    }
+
+    const CATCH: &str = "(() => { try { return {ok: stub()} } catch (e) { return {tool: e.tool, kind: e.kind, message: e.message, details: e.details, code: e.code, name: e.name, isError: e instanceof Error} } })()";
+
+    #[test]
+    fn is_error_envelope_with_structured_content_throws_tool_error() {
+        let envelope = json!({
+            "isError": true,
+            "content": [{"type": "text", "text": "quota exceeded"}],
+            "structuredContent": {"code": "QUOTA"},
+        });
+        let caught = eval_with_stub(Ok(envelope), CATCH);
+        assert_eq!(caught["tool"], "stub_tool");
+        assert_eq!(caught["kind"], "tool_error");
+        assert_eq!(caught["message"], "quota exceeded");
+        assert_eq!(caught["details"], json!({"code": "QUOTA"}));
+        assert_eq!(caught["isError"], true);
+    }
+
+    #[test]
+    fn timeout_error_has_timeout_unknown_kind() {
+        let err = JsonRpcError {
+            code: -32603,
+            message: "Upstream request timed out; outcome may be uncertain; not retried"
+                .to_string(),
+            data: None,
+        };
+        let caught = eval_with_stub(Err(err), CATCH);
+        assert_eq!(caught["tool"], "stub_tool");
+        assert_eq!(caught["kind"], "timeout_unknown");
+        assert_eq!(caught["code"], -32603);
+    }
+
+    #[test]
+    fn transport_error_has_transport_kind() {
+        let err = JsonRpcError {
+            code: -32603,
+            message: "connection reset".to_string(),
+            data: None,
+        };
+        let caught = eval_with_stub(Err(err), CATCH);
+        assert_eq!(caught["kind"], "transport");
+        assert_eq!(caught["message"], "connection reset");
+        assert_eq!(caught["tool"], "stub_tool");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn bad_arguments_reject_with_invalid_input_kind() {
+        let err = dispatch_tool_call(
+            CallToolParams {
+                name: "pdf_info".to_string(),
+                arguments: None,
+            },
+            &test_global(),
+            test_flags(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, -32602);
+        let caught = eval_with_stub(Err(err), CATCH);
+        assert_eq!(caught["tool"], "stub_tool");
+        assert_eq!(caught["kind"], "invalid_input");
+        assert_eq!(caught["code"], -32602);
+        let run = run(
+            "try { await pdf_info(); return null } catch (e) { return e.kind }",
+            Limits::default(),
+            read_bindings(),
+        )
+        .await;
+        assert_eq!(run.outcome.unwrap(), json!("invalid_input"));
+    }
+
+    #[test]
+    fn success_envelope_still_unwraps() {
+        let envelope = json!({"content": [], "structuredContent": {"a": 1}});
+        assert_eq!(eval_with_stub(Ok(envelope), CATCH), json!({"ok": {"a": 1}}));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn uncaught_tool_failure_is_reported_by_execute() {
+        clear_offline_env();
+        let run = run("await pdf_info()", Limits::default(), read_bindings()).await;
+        let output = mcptools_core::sandbox::execute_output(run);
+        let error = output.error.unwrap();
+        assert_eq!(error.name, "Error");
     }
 
     #[tokio::test(flavor = "multi_thread")]

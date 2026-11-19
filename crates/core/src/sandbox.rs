@@ -135,6 +135,94 @@ pub fn tool_result(envelope: serde_json::Value) -> serde_json::Value {
         .unwrap_or(envelope)
 }
 
+const FAILURE_MESSAGE_CHARS: usize = 2000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolFailureKind {
+    ToolError,
+    TimeoutUnknown,
+    InvalidInput,
+    Transport,
+}
+
+impl ToolFailureKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ToolError => "tool_error",
+            Self::TimeoutUnknown => "timeout_unknown",
+            Self::InvalidInput => "invalid_input",
+            Self::Transport => "transport",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolFailure {
+    pub kind: ToolFailureKind,
+    pub message: String,
+    pub details: Option<serde_json::Value>,
+}
+
+fn redact_bearer(text: &str) -> String {
+    let mut words = text.split(' ').peekable();
+    let mut out = Vec::new();
+    while let Some(word) = words.next() {
+        out.push(word.to_string());
+        if word.eq_ignore_ascii_case("bearer") && words.peek().is_some() {
+            words.next();
+            out.push("[redacted]".to_string());
+        }
+    }
+    out.join(" ")
+}
+
+fn safe_message(text: &str) -> String {
+    let redacted = redact_bearer(text);
+    match redacted.char_indices().nth(FAILURE_MESSAGE_CHARS) {
+        Some((cut, _)) => format!("{}...", &redacted[..cut]),
+        None => redacted,
+    }
+}
+
+pub fn tool_outcome(envelope: serde_json::Value) -> Result<serde_json::Value, ToolFailure> {
+    if envelope.get("isError") != Some(&serde_json::Value::Bool(true)) {
+        return Ok(tool_result(envelope));
+    }
+    let text = envelope
+        .get("content")
+        .and_then(serde_json::Value::as_array)
+        .map(|blocks| {
+            blocks
+                .iter()
+                .filter_map(|block| block.get("text").and_then(serde_json::Value::as_str))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default();
+    let message = if text.is_empty() {
+        "Tool reported an error".to_string()
+    } else {
+        safe_message(&text)
+    };
+    Err(ToolFailure {
+        kind: ToolFailureKind::ToolError,
+        message,
+        details: envelope.get("structuredContent").cloned(),
+    })
+}
+
+const JSON_RPC_INVALID_PARAMS: i32 = -32602;
+
+pub fn rpc_failure_kind(code: i32, message: &str) -> ToolFailureKind {
+    if code == JSON_RPC_INVALID_PARAMS {
+        ToolFailureKind::InvalidInput
+    } else if message.contains("timed out") {
+        ToolFailureKind::TimeoutUnknown
+    } else {
+        ToolFailureKind::Transport
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -257,5 +345,66 @@ mod tests {
             "content": [{"type": "text", "text": "{}"}],
         });
         assert_eq!(tool_result(envelope.clone()), envelope);
+    }
+
+    #[test]
+    fn tool_outcome_passes_success_through() {
+        let envelope = serde_json::json!({"content": [], "structuredContent": {"a": 1}});
+        assert_eq!(tool_outcome(envelope), Ok(serde_json::json!({"a": 1})));
+    }
+
+    #[test]
+    fn tool_outcome_is_error_fails_with_text_and_details() {
+        let envelope = serde_json::json!({
+            "isError": true,
+            "content": [{"type": "text", "text": "denied: Bearer abc123 rejected"}],
+            "structuredContent": {"code": "E1"},
+        });
+        let failure = tool_outcome(envelope).unwrap_err();
+        assert_eq!(failure.kind, ToolFailureKind::ToolError);
+        assert_eq!(failure.message, "denied: Bearer [redacted] rejected");
+        assert_eq!(failure.details, Some(serde_json::json!({"code": "E1"})));
+    }
+
+    #[test]
+    fn tool_outcome_truncates_long_messages() {
+        let envelope = serde_json::json!({
+            "isError": true,
+            "content": [{"type": "text", "text": "x".repeat(5000)}],
+        });
+        let failure = tool_outcome(envelope).unwrap_err();
+        assert_eq!(failure.message.chars().count(), FAILURE_MESSAGE_CHARS + 3);
+    }
+
+    #[test]
+    fn rpc_failure_kind_separates_timeout_from_transport() {
+        assert_eq!(
+            rpc_failure_kind(
+                -32603,
+                "Upstream request timed out; outcome may be uncertain; not retried"
+            ),
+            ToolFailureKind::TimeoutUnknown
+        );
+        assert_eq!(
+            rpc_failure_kind(-32603, "connection reset"),
+            ToolFailureKind::Transport
+        );
+    }
+
+    #[test]
+    fn rpc_failure_kind_maps_invalid_params_to_invalid_input() {
+        assert_eq!(
+            rpc_failure_kind(-32602, "Missing required parameter: path"),
+            ToolFailureKind::InvalidInput
+        );
+        assert_eq!(ToolFailureKind::InvalidInput.as_str(), "invalid_input");
+        assert_eq!(
+            rpc_failure_kind(-32603, "connection reset"),
+            ToolFailureKind::Transport
+        );
+        assert_eq!(
+            rpc_failure_kind(-32603, "Upstream request timed out"),
+            ToolFailureKind::TimeoutUnknown
+        );
     }
 }

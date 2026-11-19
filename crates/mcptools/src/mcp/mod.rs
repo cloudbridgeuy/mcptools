@@ -84,7 +84,7 @@ pub struct JsonRpcResponse {
     error: Option<JsonRpcError>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct JsonRpcError {
     pub code: i32,
     pub message: String,
