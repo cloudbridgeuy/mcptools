@@ -9,7 +9,7 @@
 ```
 
 - An empty or missing source list skips that source.
-- `person` is the Linear and Jira assignee (default `me`). `github.author` is a GitHub login or exactly `@me` (the authenticated user; case-sensitive, no other `@` forms). It searches that author's open PRs across all of GitHub with the upstream `search_pull_requests` tool (`is:pr is:open author:<login>`), independent of `repos`, then fetches each PR's details like `github_pr_view`. `repos` only scope the PRs that tickets reference (plus stack ancestors that `github_pr_view` already walks). Without `author`, only ticket-referenced PRs are fetched.
+- `person` is the Linear and Jira assignee (default `me`). `github.author` is a GitHub login or exactly `@me` (the authenticated user; case-sensitive, no other `@` forms). It searches that author's open PRs across all of GitHub with the upstream `search_pull_requests` tool (`is:pr is:open author:<login>`), independent of `repos`, then fetches each PR's details like `github_pr_view`. Jira tickets carry PR references from `jira_status_list` (`prRefsSource` `dev-status` or `remote-links`); a per-issue fetch failure appears in `sourceErrors` with source `jira` and scope `<KEY>:<dev-status|remote-links>`. `repos` only scope the PRs that tickets reference (plus stack ancestors that `github_pr_view` already walks). Without `author`, only ticket-referenced PRs are fetched.
 - `includeClosed` also lists done tickets, which `TICKET_DONE_PR_OPEN` needs.
 - `asOf` (`YYYY-MM-DD`) pins the clock for `STALE`; default is today (UTC).
 - `format: "markdown"` puts the table in the text content; `structuredContent` is always the full report.

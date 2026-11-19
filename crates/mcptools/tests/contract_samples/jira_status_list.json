@@ -56,5 +56,12 @@
       "parentKey": "ENG-9"
     }
   ],
-  "hint": "x"
+  "hint": "x",
+  "sourceErrors": [
+    {
+      "key": "ENG-1",
+      "source": "dev-status",
+      "message": "Jira dev-status failed"
+    }
+  ]
 }

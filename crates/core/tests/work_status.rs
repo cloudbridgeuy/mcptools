@@ -357,3 +357,38 @@ fn ticket_source_failure_alone_keeps_github_ok() {
     );
     assert!(report.items.iter().any(|i| i.stage == Stage::NoPr));
 }
+
+#[test]
+fn jira_ticket_matches_pr_by_jira_derived_pr_ref() {
+    use mcptools_core::atlassian::jira::status::{normalize_status, resolve_pr_links};
+    let issue = json!({"key":"ENG-7","fields":{"summary":"No key in title","project":{"key":"ENG"},"status":{"name":"In Progress","statusCategory":{"key":"indeterminate"}},"issuetype":{"name":"Task"},"priority":{"name":"High"},"assignee":null,"created":"2026-01-01","updated":"2026-01-02","issuelinks":[]}});
+    let transitions = [("ENG-7".to_string(), json!({"transitions":[]}))].into();
+    let comments = [("ENG-7".to_string(), json!({"comments":[]}))].into();
+    let dev = json!({"detail":[{"pullRequests":[{"url":"https://github.com/acme/api/pull/42"}]}]});
+    let links = [("ENG-7".to_string(), resolve_pr_links(Some(&dev), None))].into();
+    let records = normalize_status(
+        "https://jira.example",
+        vec![issue],
+        &transitions,
+        &comments,
+        &Default::default(),
+        None,
+        &links,
+    )
+    .unwrap();
+    let pr: GithubPr = serde_json::from_value(json!({"number":42,"title":"Unrelated title","state":"OPEN","isDraft":false,"url":"https://github.com/acme/api/pull/42"})).unwrap();
+    let report = build_report(ReportInput {
+        tickets: records.iter().map(jira_ticket).collect(),
+        prs: vec![PrInput {
+            repo: "acme/api".into(),
+            record: pr,
+        }],
+        source_errors: Vec::new(),
+        as_of: parse_as_of("2026-01-03").unwrap(),
+        stale_days: 7,
+        snapshot: None,
+    });
+    assert_eq!(report.items[0].key, "ENG-7");
+    assert_eq!(report.items[0].prs.len(), 1);
+    assert!(report.orphan_prs.is_empty());
+}

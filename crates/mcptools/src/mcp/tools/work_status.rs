@@ -178,12 +178,24 @@ async fn fetch_linear(
     Ok(output.nodes.iter().map(linear_ticket).collect())
 }
 
-async fn fetch_jira(args: Value, global: &crate::Global) -> Result<Vec<TicketInput>, JsonRpcError> {
+async fn fetch_jira(
+    args: Value,
+    global: &crate::Global,
+) -> Result<(Vec<TicketInput>, Vec<SourceError>), JsonRpcError> {
     let output: mcptools_core::atlassian::jira::status::StatusListOutput = serde_json::from_value(
         structured(atlassian::handle_jira_status_list(Some(args), global).await?)?,
     )
     .map_err(internal)?;
-    Ok(output.nodes.iter().map(jira_ticket).collect())
+    let errors = output
+        .source_errors
+        .iter()
+        .map(|e| SourceError {
+            source: "jira".to_owned(),
+            scope: Some(format!("{}:{}", e.key, e.source)),
+            message: e.message.clone(),
+        })
+        .collect();
+    Ok((output.nodes.iter().map(jira_ticket).collect(), errors))
 }
 
 async fn fetch_prs(request: Value) -> Result<Vec<GithubPr>, JsonRpcError> {
@@ -213,7 +225,10 @@ async fn collect(query: &Query, global: &crate::Global) -> Collected {
     for project in &query.sources.jira.projects {
         let args = json!({"assignee":person,"project":project,"open":open});
         match fetch_jira(args, global).await {
-            Ok(tickets) => collected.tickets.extend(tickets),
+            Ok((tickets, errors)) => {
+                collected.tickets.extend(tickets);
+                collected.errors.extend(errors);
+            }
             Err(error) => collected.errors.push(source_error("jira", project, &error)),
         }
     }

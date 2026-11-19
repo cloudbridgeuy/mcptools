@@ -8,11 +8,21 @@ pub const STATUS_FIELDS: &str =
 pub type StatusMap = BTreeMap<String, BTreeMap<String, String>>;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct StatusListOutput {
     pub filters: StatusFilters,
     pub nodes: Vec<StatusRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_errors: Vec<StatusSourceError>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct StatusSourceError {
+    pub key: String,
+    pub source: String,
+    pub message: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -144,7 +154,7 @@ pub struct StatusLink {
     pub key: String,
     pub status: String,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct StatusPr {
     pub url: String,
 }
@@ -153,6 +163,87 @@ pub struct StatusComment {
     pub author: Option<String>,
     pub at: String,
     pub excerpt: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrLinks {
+    pub refs: Vec<StatusPr>,
+    pub source: &'static str,
+}
+
+impl Default for PrLinks {
+    fn default() -> Self {
+        Self {
+            refs: Vec::new(),
+            source: "none",
+        }
+    }
+}
+
+fn github_pull_url(url: &str) -> Option<StatusPr> {
+    let url = reqwest::Url::parse(url).ok()?;
+    let segments: Vec<_> = url.path_segments()?.collect();
+    let valid = url.scheme() == "https"
+        && url.host_str() == Some("github.com")
+        && url.username().is_empty()
+        && url.password().is_none()
+        && segments.len() >= 4
+        && segments[2] == "pull"
+        && !segments[0].is_empty()
+        && !segments[1].is_empty();
+    let number = segments.get(3)?.parse::<u64>().ok().filter(|n| *n > 0)?;
+    valid.then(|| StatusPr {
+        url: format!(
+            "https://github.com/{}/{}/pull/{number}",
+            segments[0], segments[1]
+        ),
+    })
+}
+
+fn dedup(urls: impl Iterator<Item = StatusPr>) -> Vec<StatusPr> {
+    let mut seen = std::collections::BTreeSet::new();
+    urls.filter(|pr| seen.insert(pr.url.clone())).collect()
+}
+
+fn dev_status_refs(payload: &Value) -> Vec<StatusPr> {
+    dedup(
+        payload
+            .get("detail")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|detail| detail.get("pullRequests").and_then(Value::as_array))
+            .flatten()
+            .filter_map(|pr| github_pull_url(pr.get("url")?.as_str()?)),
+    )
+}
+
+fn remote_link_refs(payload: &Value) -> Vec<StatusPr> {
+    dedup(
+        payload
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|link| github_pull_url(link.pointer("/object/url")?.as_str()?)),
+    )
+}
+
+pub fn resolve_pr_links(dev_status: Option<&Value>, remote_links: Option<&Value>) -> PrLinks {
+    let from_dev = dev_status.map(dev_status_refs).unwrap_or_default();
+    if !from_dev.is_empty() {
+        return PrLinks {
+            refs: from_dev,
+            source: "dev-status",
+        };
+    }
+    let from_links = remote_links.map(remote_link_refs).unwrap_or_default();
+    if !from_links.is_empty() {
+        return PrLinks {
+            refs: from_links,
+            source: "remote-links",
+        };
+    }
+    PrLinks::default()
 }
 
 pub fn status_jql(
@@ -230,6 +321,7 @@ pub fn normalize_status(
     comments: &BTreeMap<String, Value>,
     status_map: &StatusMap,
     sprint_field: Option<&str>,
+    pr_links: &BTreeMap<String, PrLinks>,
 ) -> Result<Vec<StatusRecord>, String> {
     let mut nodes = Vec::new();
     for issue in issues {
@@ -269,7 +361,8 @@ pub fn normalize_status(
             comment_text(&c["body"], &mut body);
             json!({"author":c["author"]["displayName"],"at":c["created"],"excerpt":body.chars().take(200).collect::<String>()})
         });
-        let mut record = json!({"key":key,"url":format!("{}/browse/{key}",base_url.trim_end_matches('/')),"summary":fields["summary"],"type":fields["issuetype"]["name"],"priority":fields["priority"]["name"],"status":{"name":name,"category":category(state)?},"normalizedStatus":normalized.map(String::as_str).unwrap_or(name),"unknownStatus":normalized.is_none(),"assignee":fields["assignee"],"updated":fields["updated"],"created":fields["created"],"transitions":moves,"links":links,"prRefs":[],"prRefsSource":"none","lastComment":comment});
+        let links_for_pr = pr_links.get(key).cloned().unwrap_or_default();
+        let mut record = json!({"key":key,"url":format!("{}/browse/{key}",base_url.trim_end_matches('/')),"summary":fields["summary"],"type":fields["issuetype"]["name"],"priority":fields["priority"]["name"],"status":{"name":name,"category":category(state)?},"normalizedStatus":normalized.map(String::as_str).unwrap_or(name),"unknownStatus":normalized.is_none(),"assignee":fields["assignee"],"updated":fields["updated"],"created":fields["created"],"transitions":moves,"links":links,"prRefs":links_for_pr.refs,"prRefsSource":links_for_pr.source,"lastComment":comment});
         if let Some(parent) = fields.pointer("/parent/key").and_then(Value::as_str) {
             record["parentKey"] = json!(parent);
         }
@@ -314,6 +407,7 @@ mod tests {
                 &comments,
                 &map,
                 Some("customfield_10020"),
+                &BTreeMap::new(),
             )
             .unwrap();
             assert_eq!(json!({ "nodes": output }), expected);
@@ -339,6 +433,7 @@ mod tests {
                 .then(|| empty_result_hint(defaults))
                 .flatten(),
             nodes,
+            source_errors: Vec::new(),
         }
     }
 
@@ -429,6 +524,7 @@ mod tests {
             &comments,
             &map,
             None,
+            &BTreeMap::new(),
         )
         .unwrap();
         let full = serde_json::to_value(output(both, nodes)).unwrap();
@@ -445,5 +541,122 @@ mod tests {
         let text = render_status_text(&output(both, vec![]));
         assert!(text.contains("filters: assignee=me open=true project=VIT jql=key = VIT-1"));
         assert!(text.contains("hint:") && text.contains("open: false"));
+    }
+
+    fn urls(links: &PrLinks) -> Vec<&str> {
+        links.refs.iter().map(|r| r.url.as_str()).collect()
+    }
+
+    fn dev_status() -> Value {
+        json!({"errors":[],"detail":[
+            {"pullRequests":[
+                {"id":"#12","url":"https://github.com/acme/api/pull/12","status":"OPEN"},
+                {"id":"#13","url":"https://github.com/acme/web/pull/13/files"},
+                {"id":"#14","url":"https://bitbucket.org/acme/api/pull-requests/14"},
+                {"id":"#15"}
+            ],"_instance":{"type":"GitHub"}},
+            {"pullRequests":[{"url":"https://github.com/acme/api/pull/12"}]}
+        ]})
+    }
+
+    fn remote_links() -> Value {
+        json!([
+            {"id":1,"object":{"url":"https://github.com/acme/api/pull/99","title":"x"}},
+            {"id":2,"object":{"url":"https://github.com/acme/api/issues/5"}},
+            {"id":3,"object":{"url":"https://example.com/github.com/acme/api/pull/7"}},
+            {"id":4,"object":{"title":"no url"}},
+            {"id":5},
+            {"id":6,"object":{"url":"https://github.com/acme/api/pull/99#discussion"}}
+        ])
+    }
+
+    #[test]
+    fn dev_status_payload_yields_deduped_github_pulls() {
+        let links = resolve_pr_links(Some(&dev_status()), None);
+        assert_eq!(links.source, "dev-status");
+        assert_eq!(
+            urls(&links),
+            [
+                "https://github.com/acme/api/pull/12",
+                "https://github.com/acme/web/pull/13"
+            ]
+        );
+    }
+
+    #[test]
+    fn remote_links_payload_ignores_non_pull_urls_and_dedups() {
+        let links = resolve_pr_links(None, Some(&remote_links()));
+        assert_eq!(links.source, "remote-links");
+        assert_eq!(urls(&links), ["https://github.com/acme/api/pull/99"]);
+    }
+
+    #[test]
+    fn dev_status_wins_over_remote_links() {
+        let links = resolve_pr_links(Some(&dev_status()), Some(&remote_links()));
+        assert_eq!(links.source, "dev-status");
+        assert_eq!(links.refs.len(), 2);
+    }
+
+    #[test]
+    fn remote_links_back_up_empty_or_failed_dev_status() {
+        let empty = json!({"errors":[],"detail":[]});
+        assert_eq!(
+            resolve_pr_links(Some(&empty), Some(&remote_links())).source,
+            "remote-links"
+        );
+        assert_eq!(
+            resolve_pr_links(None, Some(&remote_links())).source,
+            "remote-links"
+        );
+    }
+
+    #[test]
+    fn missing_or_malformed_payloads_give_none() {
+        for payload in [
+            json!({}),
+            json!([]),
+            json!(null),
+            json!({"detail":"x"}),
+            json!({"detail":[{}]}),
+            json!({"detail":[{"pullRequests":[1,null]}]}),
+        ] {
+            assert_eq!(
+                resolve_pr_links(Some(&payload), Some(&payload)),
+                PrLinks::default()
+            );
+        }
+        assert_eq!(resolve_pr_links(None, None), PrLinks::default());
+    }
+
+    #[test]
+    fn normalize_attaches_pr_links_by_key() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/jira_status_input.json"
+        ))
+        .unwrap();
+        let transitions = serde_json::from_value(fixture["transitions"].clone()).unwrap();
+        let comments = serde_json::from_value(fixture["comments"].clone()).unwrap();
+        let map = serde_json::from_value(fixture["map"].clone()).unwrap();
+        let mut pr_links = BTreeMap::new();
+        pr_links.insert(
+            "ENG-1".to_string(),
+            resolve_pr_links(Some(&dev_status()), None),
+        );
+        let nodes = normalize_status(
+            "https://jira.example",
+            fixture["issues"].as_array().unwrap().clone(),
+            &transitions,
+            &comments,
+            &map,
+            None,
+            &pr_links,
+        )
+        .unwrap();
+        let eng1 = nodes.iter().find(|n| n.key == "ENG-1").unwrap();
+        assert_eq!(eng1.pr_refs.len(), 2);
+        assert_eq!(eng1.pr_refs_source, "dev-status");
+        let eng2 = nodes.iter().find(|n| n.key == "ENG-2").unwrap();
+        assert!(eng2.pr_refs.is_empty());
+        assert_eq!(eng2.pr_refs_source, "none");
     }
 }
