@@ -98,6 +98,7 @@ pub mod plan_store;
 pub mod projection;
 pub mod queries;
 pub mod sandbox;
+pub mod trace;
 pub mod ts_decl;
 pub mod upgrade;
 pub mod work_status;

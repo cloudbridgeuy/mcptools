@@ -54,11 +54,15 @@ pub struct Run {
     pub outcome: Result<serde_json::Value, SandboxError>,
 }
 
-#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub struct ExecuteOutput {
     pub logs: Vec<String>,
     pub result: serde_json::Value,
     pub error: Option<ExecuteError>,
+    #[serde(rename = "traceId", default, skip_serializing_if = "Option::is_none")]
+    pub trace_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempts: Option<usize>,
 }
 
 #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
@@ -103,6 +107,7 @@ pub fn execute_output(run: Run) -> ExecuteOutput {
             logs,
             result,
             error: None,
+            ..Default::default()
         },
         Err(err) => {
             let error = match &err {
@@ -123,6 +128,7 @@ pub fn execute_output(run: Run) -> ExecuteOutput {
                 logs,
                 result: serde_json::Value::Null,
                 error: Some(error),
+                ..Default::default()
             }
         }
     }
@@ -143,6 +149,7 @@ pub enum ToolFailureKind {
     TimeoutUnknown,
     InvalidInput,
     Transport,
+    Denied,
 }
 
 impl ToolFailureKind {
@@ -152,6 +159,7 @@ impl ToolFailureKind {
             Self::TimeoutUnknown => "timeout_unknown",
             Self::InvalidInput => "invalid_input",
             Self::Transport => "transport",
+            Self::Denied => "denied",
         }
     }
 }
@@ -163,7 +171,7 @@ pub struct ToolFailure {
     pub details: Option<serde_json::Value>,
 }
 
-fn redact_bearer(text: &str) -> String {
+pub(crate) fn redact_bearer(text: &str) -> String {
     let mut words = text.split(' ').peekable();
     let mut out = Vec::new();
     while let Some(word) = words.next() {
@@ -262,6 +270,7 @@ mod tests {
                 logs: vec!["a".to_string()],
                 result: serde_json::json!(2),
                 error: None,
+                ..Default::default()
             }
         );
     }
@@ -283,6 +292,7 @@ mod tests {
                     name: "TimeoutError".to_string(),
                     message,
                 }),
+                ..Default::default()
             }
         );
     }
@@ -304,6 +314,7 @@ mod tests {
                     name: "OutputLimitError".to_string(),
                     message,
                 }),
+                ..Default::default()
             }
         );
     }
@@ -326,6 +337,7 @@ mod tests {
                     name: "TypeError".to_string(),
                     message: "x".to_string(),
                 }),
+                ..Default::default()
             }
         );
     }

@@ -1,6 +1,7 @@
 use super::{aliases, registered_tools, to_dual_result, JsonRpcError, Tool, ToolKind};
 use crate::sandbox;
 use mcptools_core::sandbox::execute_output;
+use mcptools_core::trace::{Grants, Origin};
 
 pub const DESCRIPTION: &str = r#"Runs JavaScript (code as a string) in a sandbox to chain many tool calls in one round trip; for a single call use call_tool, e.g. `await tools.mcptools.call_tool({ name: "linear_issue_list", input: { team: "GUZ" } })`. Inside the code string, each find_tools declaration is an async global named after the tool, e.g. `const r = await jira_search({ jql: "..." })`; one fresh sandbox per call. Those names are not bound in the outer Code Mode scope, which has only find_tools, execute and call_tool, so calling one there is a ReferenceError, not a TTL or expiry. console.log lines return as logs, and the final expression or top-level return value as result. Only read tools are bound unless allowWrites or allowSpend is true."#;
 
@@ -36,6 +37,13 @@ pub async fn handle_execute(
     }
     let tools = registered_tools();
     let names = aliases::extend_bindings(sandbox::bindings::bound_names(&tools, &kinds), &tools)?;
+    let recorder = sandbox::trace::Recorder::new(
+        Origin::Execute,
+        Grants {
+            writes: args.allow_writes,
+            spend: args.allow_spend,
+        },
+    );
     let run = sandbox::run(
         &args.code,
         global.sandbox_limits(),
@@ -43,6 +51,7 @@ pub async fn handle_execute(
             names,
             global: global.clone(),
             flags,
+            trace: recorder.clone(),
         },
     )
     .await;
@@ -52,10 +61,16 @@ pub async fn handle_execute(
         .as_mut()
         .filter(|error| error.name == "ReferenceError")
     {
+        if let Some((name, _)) = gated_tool(&error.message, &tools, &kinds) {
+            recorder.record_denied_reference("execute", name);
+        }
         if let Some(message) = gated_reference_message(&error.message, &tools, &kinds) {
             error.message = message;
         }
     }
+    let attempts = recorder.attempt_count();
+    output.trace_id = recorder.persist();
+    output.attempts = output.trace_id.as_ref().map(|_| attempts);
     let failed = output.error.is_some();
     let mut envelope = to_dual_result(&output)?;
     if failed {
@@ -64,16 +79,22 @@ pub async fn handle_execute(
     Ok(envelope)
 }
 
-fn gated_reference_message(message: &str, tools: &[Tool], allowed: &[ToolKind]) -> Option<String> {
+fn gated_tool<'a>(
+    message: &'a str,
+    tools: &[Tool],
+    allowed: &[ToolKind],
+) -> Option<(&'a str, ToolKind)> {
     let name = message.strip_suffix(" is not defined")?;
     let name = aliases::resolve(name, tools).ok()?;
     if name == "execute" {
         return None;
     }
     let kind = tools.iter().find(|tool| tool.name == name)?.kind;
-    if allowed.contains(&kind) {
-        return None;
-    }
+    (!allowed.contains(&kind)).then_some((name, kind))
+}
+
+fn gated_reference_message(message: &str, tools: &[Tool], allowed: &[ToolKind]) -> Option<String> {
+    let (name, kind) = gated_tool(message, tools, allowed)?;
     match kind {
         ToolKind::Write => Some(format!(
             "{name} is a write tool; pass allowWrites: true to execute"
@@ -226,10 +247,12 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(
-            executed["structuredContent"],
-            json!({"logs": ["1"], "result": {"n": 2}, "error": null})
-        );
+        let structured = &executed["structuredContent"];
+        assert_eq!(structured["logs"], json!(["1"]));
+        assert_eq!(structured["result"], json!({"n": 2}));
+        assert_eq!(structured["error"], json!(null));
+        assert_eq!(structured["attempts"], json!(0));
+        assert!(structured["traceId"].is_string());
         assert!(executed.get("isError").is_none());
     }
 
@@ -436,5 +459,73 @@ mod tests {
             gated_reference_message("execute is not defined", &tools, &writes),
             None
         );
+    }
+
+    fn stored_trace(executed: &serde_json::Value) -> serde_json::Value {
+        let id = executed["structuredContent"]["traceId"].as_str().unwrap();
+        let path = crate::sandbox::trace::trace_dir()
+            .unwrap()
+            .join(format!("{id}.json"));
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn execute_returns_trace_id_and_persists_the_full_trace() {
+        clear_offline_env();
+        let dir = tempfile::tempdir().unwrap();
+        let source = serde_json::to_string(dir.path().to_str().unwrap()).unwrap();
+        let output = serde_json::to_string(dir.path().join("o.html").to_str().unwrap()).unwrap();
+        let code = format!(
+            "await find_tools({{task: 'jira'}}); await file_stat({{path: {source}}}); await md_render({{markdown: '# hi', path: {output}}}); try {{ await pdf_info() }} catch (e) {{ return e.kind }}"
+        );
+        let executed = call(
+            "execute",
+            json!({"code": code, "allowWrites": true}),
+            &global_with(&[]),
+        )
+        .await
+        .unwrap();
+        let structured = &executed["structuredContent"];
+        assert_eq!(structured["result"], json!("invalid_input"));
+        assert_eq!(structured["attempts"], json!(4));
+        let mut keys: Vec<&str> = structured
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort();
+        assert_eq!(keys, ["attempts", "error", "logs", "result", "traceId"]);
+        let trace = stored_trace(&executed);
+        assert_eq!(trace["traceId"], structured["traceId"]);
+        assert_eq!(trace["origin"], "execute");
+        let attempts = trace["attempts"].as_array().unwrap();
+        assert_eq!(attempts.len(), 4);
+        let outcomes: Vec<&str> = attempts
+            .iter()
+            .map(|a| a["outcome"].as_str().unwrap())
+            .collect();
+        assert_eq!(outcomes, ["ok", "ok", "ok", "invalid_input"]);
+        assert_eq!(attempts[2]["required_permission"], "write");
+        assert_eq!(attempts[2]["decision"], "allowed");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn gated_write_reference_is_traced_as_denied() {
+        clear_offline_env();
+        let executed = call(
+            "execute",
+            json!({"code": "jira_update({})"}),
+            &global_with(&[]),
+        )
+        .await
+        .unwrap();
+        let trace = stored_trace(&executed);
+        let attempts = trace["attempts"].as_array().unwrap();
+        assert_eq!(attempts.len(), 1);
+        assert_eq!(attempts[0]["tool"], "jira_update");
+        assert_eq!(attempts[0]["decision"], "denied");
+        assert_eq!(attempts[0]["outcome"], "denied");
+        assert_eq!(attempts[0]["required_permission"], "write");
     }
 }

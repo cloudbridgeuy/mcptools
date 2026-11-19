@@ -71,6 +71,13 @@ pub fn tools() -> Vec<GatewayTool> {
     GATEWAY.get().map_or_else(Vec::new, Gateway::tools)
 }
 
+pub fn upstream_name(index: usize) -> Option<String> {
+    GATEWAY
+        .get()
+        .and_then(|gateway| gateway.config.upstreams.get(index))
+        .map(|upstream| upstream.prefix.clone())
+}
+
 pub async fn status_rows(offline: bool) -> Vec<mcptools_core::gateway_status::Row> {
     let Some(gateway) = GATEWAY.get() else {
         return Vec::new();

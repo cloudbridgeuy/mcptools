@@ -1,7 +1,8 @@
-use crate::mcp::tools::{dispatch_tool_call, CallToolParams};
 use crate::mcp::{JsonRpcError, Tool, ToolKind};
+use crate::sandbox::trace::Dispatched;
 use crate::sandbox::Bindings;
-use mcptools_core::sandbox::{rpc_failure_kind, tool_outcome, ToolFailure};
+use mcptools_core::sandbox::{rpc_failure_kind, tool_outcome, ToolFailure, ToolFailureKind};
+use mcptools_core::trace::Outcome;
 use rquickjs::function::{Async, Opt};
 use rquickjs::{Ctx, Exception, Function, Value};
 
@@ -19,12 +20,14 @@ pub fn install<'js>(ctx: &Ctx<'js>, bindings: &Bindings) -> rquickjs::Result<()>
         let bound = name.clone();
         let global = bindings.global.clone();
         let flags = bindings.flags;
+        let recorder = bindings.trace.clone();
         let function = Function::new(
             ctx.clone(),
             Async(move |ctx: Ctx<'js>, input: Opt<Value<'js>>| {
                 let name = bound.clone();
                 let global = global.clone();
-                async move { call(ctx, name, global, flags, input.0).await }
+                let recorder = recorder.clone();
+                async move { call(ctx, name, global, flags, recorder, input.0).await }
             }),
         )?;
         ctx.globals().set(name, function)?;
@@ -37,38 +40,42 @@ async fn call<'js>(
     name: String,
     global: crate::Global,
     flags: crate::mcp::ServeFlags,
+    recorder: crate::sandbox::trace::Recorder,
     input: Option<Value<'js>>,
 ) -> rquickjs::Result<Value<'js>> {
     let arguments = arguments(&ctx, input)?;
-    let outcome = dispatch_tool_call(
-        CallToolParams {
-            name: name.clone(),
-            arguments,
-        },
-        &global,
-        flags,
-    )
-    .await;
-    settle(&ctx, &name, outcome)
+    let dispatched = recorder
+        .dispatch("execute", &name, arguments, &global, flags)
+        .await;
+    settle(&ctx, &name, dispatched)
 }
 
-fn settle<'js>(
-    ctx: &Ctx<'js>,
-    name: &str,
-    outcome: Result<serde_json::Value, JsonRpcError>,
-) -> rquickjs::Result<Value<'js>> {
-    match outcome {
+fn settle<'js>(ctx: &Ctx<'js>, name: &str, dispatched: Dispatched) -> rquickjs::Result<Value<'js>> {
+    let ids = (dispatched.trace_id, dispatched.child_id);
+    match dispatched.result {
         Ok(envelope) => match tool_outcome(envelope) {
             Ok(value) => to_js(ctx, &value),
-            Err(failure) => Err(throw_failure(ctx, name, failure, None, None)?),
+            Err(failure) => Err(throw_failure(ctx, name, &ids, failure, None, None)?),
         },
         Err(err) => {
+            let kind = if dispatched.outcome == Outcome::Denied {
+                ToolFailureKind::Denied
+            } else {
+                rpc_failure_kind(err.code, &err.message)
+            };
             let failure = ToolFailure {
-                kind: rpc_failure_kind(err.code, &err.message),
+                kind,
                 message: err.message,
                 details: None,
             };
-            Err(throw_failure(ctx, name, failure, Some(err.code), err.data)?)
+            Err(throw_failure(
+                ctx,
+                name,
+                &ids,
+                failure,
+                Some(err.code),
+                err.data,
+            )?)
         }
     }
 }
@@ -114,6 +121,7 @@ fn arguments<'js>(
 fn throw_failure<'js>(
     ctx: &Ctx<'js>,
     tool: &str,
+    (trace_id, child_id): &(String, String),
     failure: ToolFailure,
     code: Option<i32>,
     data: Option<serde_json::Value>,
@@ -121,6 +129,8 @@ fn throw_failure<'js>(
     let exception = Exception::from_message(ctx.clone(), &failure.message)?;
     let object = exception.as_object();
     object.set("tool", tool)?;
+    object.set("traceId", trace_id.as_str())?;
+    object.set("childId", child_id.as_str())?;
     object.set("kind", failure.kind.as_str())?;
     if let Some(code) = code {
         object.set("code", code)?;
@@ -137,10 +147,12 @@ fn throw_failure<'js>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mcp::tools::registered_tools;
+    use crate::mcp::tools::{dispatch_tool_call, registered_tools, CallToolParams};
     use crate::sandbox::run;
+    use crate::sandbox::trace::Recorder;
     use clap::Parser;
     use mcptools_core::sandbox::Limits;
+    use mcptools_core::trace::{Decision, Grants, Origin, PermissionKind};
     use serde_json::json;
 
     fn test_global() -> crate::Global {
@@ -164,7 +176,19 @@ mod tests {
             names: bound_names(&registered_tools(), &[ToolKind::Read]),
             global: test_global(),
             flags: test_flags(),
+            trace: Recorder::new(Origin::Execute, Grants::default()),
         }
+    }
+
+    fn traced(names: &[&str], grants: Grants) -> (Bindings, Recorder) {
+        let recorder = Recorder::new(Origin::Execute, grants);
+        let bindings = Bindings {
+            names: names.iter().map(|name| name.to_string()).collect(),
+            global: test_global(),
+            flags: test_flags(),
+            trace: recorder.clone(),
+        };
+        (bindings, recorder)
     }
 
     fn clear_offline_env() {
@@ -392,6 +416,7 @@ mod tests {
             names: bound_names(&registered_tools(), &[ToolKind::Read]),
             global: global.clone(),
             flags: test_flags(),
+            trace: Recorder::new(Origin::Execute, Grants::default()),
         };
         let run = run(
             "try { await jira_search({ jql: 'x' }); return null } catch (e) { return [e.code, e.message, e instanceof Error, e.name] }",
@@ -421,7 +446,8 @@ mod tests {
         outcome: Result<serde_json::Value, JsonRpcError>,
     ) -> Function<'js> {
         Function::new(ctx.clone(), move |ctx: Ctx<'js>| {
-            settle(&ctx, "stub_tool", outcome.clone())
+            let dispatched = Dispatched::stub(outcome.clone());
+            settle(&ctx, "stub_tool", dispatched)
         })
         .unwrap()
     }
@@ -552,5 +578,115 @@ mod tests {
         )
         .await;
         assert_eq!(run.outcome.unwrap(), json!(2));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn trace_covers_two_reads_one_write_and_a_caught_failure() {
+        clear_offline_env();
+        let dir = tempfile::tempdir().unwrap();
+        let source = serde_json::to_string(dir.path().to_str().unwrap()).unwrap();
+        let output = serde_json::to_string(dir.path().join("out.html").to_str().unwrap()).unwrap();
+        let writes = Grants {
+            writes: true,
+            spend: false,
+        };
+        let (bindings, recorder) = traced(
+            &["find_tools", "file_stat", "md_render", "pdf_info"],
+            writes,
+        );
+        let code = format!(
+            "await find_tools({{task: 'jira'}}); await file_stat({{path: {source}}}); await md_render({{markdown: '# hi', path: {output}}}); let caught; try {{ await pdf_info() }} catch (e) {{ caught = {{kind: e.kind, childId: e.childId, traceId: e.traceId}} }} return caught"
+        );
+        let result = run(&code, Limits::default(), bindings)
+            .await
+            .outcome
+            .unwrap();
+        let trace = recorder.snapshot();
+        assert_eq!(trace.origin, Origin::Execute);
+        assert_eq!(trace.grants, writes);
+        let tools: Vec<&str> = trace.attempts.iter().map(|a| a.tool.as_str()).collect();
+        assert_eq!(tools, ["find_tools", "file_stat", "md_render", "pdf_info"]);
+        let kinds: Vec<PermissionKind> = trace.attempts.iter().map(|a| a.required).collect();
+        assert_eq!(
+            kinds,
+            [
+                PermissionKind::Read,
+                PermissionKind::Read,
+                PermissionKind::Write,
+                PermissionKind::Read
+            ]
+        );
+        let outcomes: Vec<Outcome> = trace.attempts.iter().map(|a| a.outcome).collect();
+        assert_eq!(
+            outcomes,
+            [Outcome::Ok, Outcome::Ok, Outcome::Ok, Outcome::InvalidInput]
+        );
+        for attempt in &trace.attempts {
+            assert_eq!(attempt.decision, Decision::Allowed);
+            assert_eq!(attempt.grants, writes);
+            assert_eq!(attempt.upstream, "builtin");
+            assert!(attempt.duration_micros > 0);
+            assert!(attempt.result_bytes > 0);
+            assert!(attempt.child_id.starts_with(&trace.trace_id));
+        }
+        let failed = &trace.attempts[3];
+        assert!(failed.error.is_some());
+        assert_eq!(result["kind"], "invalid_input");
+        assert_eq!(result["childId"], json!(failed.child_id));
+        assert_eq!(result["traceId"], json!(trace.trace_id));
+        let mut ids: Vec<&str> = trace.attempts.iter().map(|a| a.child_id.as_str()).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 4);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn denied_write_is_recorded_and_throws_denied() {
+        let (bindings, recorder) = traced(&["jira_create"], Grants::default());
+        let code = "try { await jira_create({summary: 'x'}); return null } catch (e) { return {kind: e.kind, message: e.message, childId: e.childId} }";
+        let result = run(code, Limits::default(), bindings)
+            .await
+            .outcome
+            .unwrap();
+        let trace = recorder.snapshot();
+        assert_eq!(trace.attempts.len(), 1);
+        let attempt = &trace.attempts[0];
+        assert_eq!(attempt.tool, "jira_create");
+        assert_eq!(attempt.required, PermissionKind::Write);
+        assert_eq!(attempt.decision, Decision::Denied);
+        assert_eq!(attempt.outcome, Outcome::Denied);
+        assert_eq!(attempt.grants, Grants::default());
+        assert_eq!(attempt.result_bytes, 0);
+        assert_eq!(attempt.arguments, json!({"summary": "x"}));
+        assert_eq!(result["kind"], "denied");
+        assert_eq!(
+            result["message"],
+            "jira_create is a write tool; pass allowWrites: true to execute"
+        );
+        assert_eq!(result["childId"], json!(attempt.child_id));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn secret_arguments_are_redacted_but_counted_in_full() {
+        let (bindings, recorder) = traced(&["pdf_info"], Grants::default());
+        let original = json!({
+            "path": "x.pdf",
+            "api_key": "sk-SECRET-123",
+            "headers": {"Authorization": "Bearer tok999"}
+        });
+        let code = format!("try {{ await pdf_info({original}) }} catch (e) {{}}");
+        run(&code, Limits::default(), bindings)
+            .await
+            .outcome
+            .unwrap();
+        let trace = recorder.snapshot();
+        let attempt = &trace.attempts[0];
+        assert_eq!(attempt.arguments["api_key"], "[redacted]");
+        assert_eq!(attempt.arguments["headers"]["Authorization"], "[redacted]");
+        assert_eq!(attempt.arguments["path"], "x.pdf");
+        assert_eq!(attempt.argument_bytes, original.to_string().len());
+        let stored = serde_json::to_string(&trace).unwrap();
+        assert!(!stored.contains("sk-SECRET-123"));
+        assert!(!stored.contains("tok999"));
     }
 }

@@ -1,7 +1,6 @@
-use super::{
-    aliases, dispatch_tool_call, is_meta_tool, registered_tools, CallToolParams, JsonRpcError,
-    ServeFlags, ToolKind,
-};
+use super::{aliases, is_meta_tool, registered_tools, JsonRpcError, ServeFlags};
+use crate::sandbox::trace::Recorder;
+use mcptools_core::trace::{Grants, Origin, Outcome};
 
 pub const DESCRIPTION: &str = r#"Calls one catalog tool by name and returns its result unchanged, e.g. `await tools.mcptools.call_tool({ name: "linear_issue_list", input: { team: "GUZ" } })`. Use find_tools to look up names and input shapes. Write tools need allowWrites: true, spend tools need allowSpend: true."#;
 
@@ -50,35 +49,28 @@ pub async fn handle_call_tool(
             name
         )));
     }
-    let kind = tools
-        .iter()
-        .find(|tool| tool.name == name)
-        .map(|tool| tool.kind)
-        .ok_or_else(|| invalid(format!("Unknown tool: {}", args.name)))?;
-    match kind {
-        ToolKind::Write if !args.allow_writes => {
-            return Ok(denied(format!(
-                "{} is a write tool; pass allowWrites: true to call_tool",
-                name
-            )))
-        }
-        ToolKind::Spend if !args.allow_spend => {
-            return Ok(denied(format!(
-                "{} is a spend tool; pass allowSpend: true to call_tool",
-                name
-            )))
-        }
-        _ => {}
+    if !tools.iter().any(|tool| tool.name == name) {
+        return Err(invalid(format!("Unknown tool: {}", args.name)));
     }
-    Box::pin(dispatch_tool_call(
-        CallToolParams {
-            name: name.to_string(),
-            arguments: args.input,
+    let recorder = Recorder::new(
+        Origin::CallTool,
+        Grants {
+            writes: args.allow_writes,
+            spend: args.allow_spend,
         },
-        global,
-        flags,
-    ))
-    .await
+    );
+    let dispatched =
+        Box::pin(recorder.dispatch("call_tool", name, args.input, global, flags)).await;
+    let trace_id = recorder.persist();
+    let mut envelope = match (dispatched.outcome, dispatched.result) {
+        (Outcome::Denied, Err(error)) => denied(error.message),
+        (_, result) => result?,
+    };
+    let forwarded = crate::gateway::tools().iter().any(|tool| tool.name == name);
+    if let (false, Some(id), Some(object)) = (forwarded, trace_id, envelope.as_object_mut()) {
+        object.insert("_meta".to_string(), serde_json::json!({"traceId": id}));
+    }
+    Ok(envelope)
 }
 
 #[cfg(test)]
@@ -173,5 +165,38 @@ mod tests {
         }
         let error = call(json!({"name": "nope_tool"})).await.unwrap_err();
         assert_eq!(error.message, "Unknown tool: nope_tool");
+    }
+
+    fn stored_trace(result: &serde_json::Value) -> serde_json::Value {
+        let id = result["_meta"]["traceId"].as_str().unwrap();
+        let path = crate::sandbox::trace::trace_dir()
+            .unwrap()
+            .join(format!("{id}.json"));
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn denied_write_is_traced_with_trace_id_in_meta() {
+        let result =
+            call(json!({"name": "jira_create", "input": {"summary": "x", "token": "t0k"}}))
+                .await
+                .unwrap();
+        let trace = stored_trace(&result);
+        assert_eq!(trace["origin"], "call_tool");
+        let attempts = trace["attempts"].as_array().unwrap();
+        assert_eq!(attempts.len(), 1);
+        assert_eq!(attempts[0]["decision"], "denied");
+        assert_eq!(attempts[0]["outcome"], "denied");
+        assert_eq!(attempts[0]["arguments"]["token"], "[redacted]");
+    }
+
+    #[tokio::test]
+    async fn allowed_read_failure_is_traced() {
+        let error = call(json!({"name": "pdf_info", "input": {}})).await;
+        assert!(error.is_err());
+        let ids = std::fs::read_dir(crate::sandbox::trace::trace_dir().unwrap())
+            .unwrap()
+            .count();
+        assert!(ids > 0);
     }
 }

@@ -7,11 +7,13 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 pub mod bindings;
+pub mod trace;
 
 pub struct Bindings {
     pub names: Vec<String>,
     pub global: crate::Global,
     pub flags: crate::mcp::ServeFlags,
+    pub trace: trace::Recorder,
 }
 
 pub const PRELUDE: &str = r#"
@@ -322,6 +324,10 @@ mod tests {
                 discovery: false,
                 code_mode: false,
             },
+            trace: trace::Recorder::new(
+                mcptools_core::trace::Origin::Execute,
+                mcptools_core::trace::Grants::default(),
+            ),
         }
     }
 

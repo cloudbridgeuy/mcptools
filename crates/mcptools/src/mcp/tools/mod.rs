@@ -1,4 +1,4 @@
-mod aliases;
+pub mod aliases;
 mod annotations;
 mod atlassian;
 mod call_tool;

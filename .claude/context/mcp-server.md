@@ -485,6 +485,8 @@ Result shape, the `structuredContent` object:
 | `logs` | string[] | Lines captured from `console.log` up to the failure point |
 | `result` | any | Final expression or top-level return value; `null` when `error` is set |
 | `error` | object \| null | `null` on success; otherwise `{message, name}` |
+| `traceId` | string | ID of the stored run trace (32 hex characters); omitted only when the trace file could not be written |
+| `attempts` | number | Count of nested tool attempts in that trace, including denials |
 
 The envelope carries `isError: true` exactly when `error` is non-null. On
 failure `result` is `null` and `logs` still holds the lines printed before the
@@ -495,12 +497,73 @@ Failed tool calls inside `execute` reject with an `Error` carrying:
 | Field | Description |
 |-------|-------------|
 | `tool` | Name of the bound tool that failed |
-| `kind` | `tool_error` (the tool returned `isError: true`), `timeout_unknown` (the call timed out and may have run; never retried), `invalid_input` (JSON-RPC `-32602` invalid params, such as missing or bad arguments or an unknown tool name; fix the arguments before retrying), or `transport` (any other dispatch error) |
+| `traceId`, `childId` | The run trace ID and the ID of this attempt (`<traceId>-<n>`); look the attempt up in the trace file |
+| `kind` | `denied` (the host refused the call because the run lacks the required grant), `tool_error` (the tool returned `isError: true`), `timeout_unknown` (the call timed out and may have run; never retried), `invalid_input` (JSON-RPC `-32602` invalid params, such as missing or bad arguments or an unknown tool name; fix the arguments before retrying), or `transport` (any other dispatch error) |
 | `message` | Tool text content (joined, `Bearer` tokens redacted, truncated to 2000 characters) or the dispatch error message |
 | `details` | `tool_error` only: the tool's `structuredContent`, when present |
 | `code`, `data` | Dispatch errors only: JSON-RPC code and data |
 
-An uncaught failure ends the run with `error: {name: "Error", message}`. Per-call trace IDs are not part of the shape yet (GUZ-1699).
+An uncaught failure ends the run with `error: {name: "Error", message}`.
+
+### Run traces
+
+Each `execute` run, and each top-level `call_tool`, gets one run ID (`traceId`).
+Every tool attempt inside it gets a child ID at the host dispatch boundary,
+including denied, timed-out and failed attempts. The model-facing result
+carries only `traceId` and `attempts` (for `call_tool`, `_meta.traceId` on the
+unchanged result envelope when a built-in tool returned a result; gateway upstream results are forwarded byte-for-byte, so their trace ID is only in the file). The full trace
+never enters the model context.
+
+One pretty-printed JSON file per run is written atomically to
+`<data dir>/execute-traces/<traceId>.json`, next to the `work-status/`
+snapshots (`$XDG_DATA_HOME/mcptools`, else `~/Library/Application Support/mcptools`
+on macOS, `~/.local/share/mcptools` elsewhere). Files are not pruned. GUZ-1700
+exports them; there is no read tool yet.
+
+```json
+{
+  "traceId": "9f2c0a41d7b84e53a1c6f0e28b3d5a77",
+  "origin": "execute",
+  "started_unix_ms": 1789785600000,
+  "grants": {"writes": true, "spend": false},
+  "attempts": [
+    {
+      "child_id": "9f2c0a41d7b84e53a1c6f0e28b3d5a77-0",
+      "sequence": 0,
+      "tool": "jira_search",
+      "upstream": "builtin",
+      "arguments": {"jql": "project = GUZ", "api_key": "[redacted]"},
+      "argument_bytes": 58,
+      "required_permission": "read",
+      "grants": {"writes": true, "spend": false},
+      "decision": "allowed",
+      "duration_micros": 183422,
+      "result_bytes": 2140,
+      "outcome": "ok",
+      "error": null
+    }
+  ]
+}
+```
+
+| Attempt field | Description |
+|---------------|-------------|
+| `tool` | Canonical tool name (hidden aliases resolved) |
+| `upstream` | `builtin`, or the gateway upstream prefix |
+| `arguments` | Arguments after redaction: `Bearer` tokens masked, and any value under a key containing `token`, `apikey`/`api_key`, `password`, `authorization` or `secret` (case-insensitive, `-` and `_` ignored) replaced by `[redacted]`; `null` when none |
+| `argument_bytes` | Compact JSON byte count of the arguments before redaction |
+| `required_permission`, `grants`, `decision` | Kind the tool needs (`read`, `write`, `spend`), the run's grants, and `allowed` or `denied` |
+| `duration_micros` | Monotonic wall time of the attempt |
+| `result_bytes` | Bytes of the unwrapped result, or of the error message on failure; `0` when denied |
+| `outcome` | `ok`, `tool_error`, `timeout_unknown`, `transport`, `invalid_input` or `denied` |
+| `error` | Failure message (`Bearer` redacted), else `null` |
+
+Attempts appear in call order. Calls to unbound gated tools never reach the host
+(a `ReferenceError`); when that error ends the run, one `denied` attempt with
+`null` arguments is recorded for the named tool. A call that fails argument
+serialization in the script (for example a non-finite number) throws before the
+host boundary and is not recorded. A `call_tool` that fails with a JSON-RPC
+error returns that error without `_meta`; its trace file still exists.
 
 Error names:
 
