@@ -36,6 +36,79 @@ fn synonym(stem: &str) -> &str {
     }
 }
 
+fn action_verb(token: &str) -> Option<&'static str> {
+    match token {
+        "create" | "creat" | "add" | "new" => Some("create"),
+        "update" | "updat" | "edit" => Some("update"),
+        "delete" | "delet" | "remove" | "remov" => Some("delete"),
+        "get" => Some("get"),
+        "list" => Some("list"),
+        "search" => Some("search"),
+        _ => None,
+    }
+}
+
+const VERB_MATCH_BOOST: f64 = 1.5;
+const VERB_MISMATCH_FACTOR: f64 = 0.7;
+const OBJECT_ADJACENT_BOOST: f64 = 1.3;
+const OBJECT_WINDOW: usize = 2;
+
+struct VerbIntent {
+    verbs: HashSet<&'static str>,
+    object_window: HashSet<String>,
+}
+
+fn is_filler(token: &str) -> bool {
+    matches!(
+        token,
+        "a" | "an" | "the" | "new" | "this" | "that" | "my" | "one"
+    )
+}
+
+fn verb_intent(task_tokens: &[String]) -> VerbIntent {
+    let verbs = task_tokens.iter().filter_map(|t| action_verb(t)).collect();
+    let object_window = task_tokens
+        .iter()
+        .position(|t| action_verb(t).is_some())
+        .map(|i| {
+            task_tokens[i + 1..]
+                .iter()
+                .filter(|t| !is_filler(t))
+                .take(OBJECT_WINDOW)
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    VerbIntent {
+        verbs,
+        object_window,
+    }
+}
+
+fn verb_factor(
+    intent: &VerbIntent,
+    name_tokens: &HashSet<String>,
+    domain_tokens: &HashSet<String>,
+) -> f64 {
+    let name_verbs: HashSet<&str> = name_tokens.iter().filter_map(|t| action_verb(t)).collect();
+    if intent.verbs.is_empty() || name_verbs.is_empty() {
+        return 1.0;
+    }
+    if !name_verbs.iter().any(|v| intent.verbs.contains(v)) {
+        return VERB_MISMATCH_FACTOR;
+    }
+    let object: Vec<&String> = name_tokens
+        .iter()
+        .filter(|t| !domain_tokens.contains(*t) && action_verb(t).is_none())
+        .collect();
+    let adjacent = !object.is_empty() && object.iter().all(|t| intent.object_window.contains(*t));
+    if adjacent {
+        VERB_MATCH_BOOST * OBJECT_ADJACENT_BOOST
+    } else {
+        VERB_MATCH_BOOST
+    }
+}
+
 fn tokenize(text: &str) -> Vec<String> {
     let lower = text.to_lowercase().replace('_', " ");
     get_token_re()
@@ -88,6 +161,7 @@ pub fn rank_tools(
         .replace_all(trimmed, "issue ticket")
         .to_string();
     let task_tokens = tokenize(&rewritten);
+    let intent = verb_intent(&task_tokens);
     let unique_task: HashSet<String> = task_tokens.into_iter().collect();
     if catalog.is_empty() {
         return Ok(Ranking {
@@ -144,7 +218,7 @@ pub fn rank_tools(
                         idf(t.as_str()) * w
                     })
                     .sum();
-                number / (2.0 * sum_idf)
+                (number / (2.0 * sum_idf) * verb_factor(&intent, &nt, &dt)).min(1.0)
             };
             (e.name.clone(), e.domain.clone(), score)
         })
@@ -240,5 +314,37 @@ mod tests {
             }
             assert!(r.none >= 0.0 && r.none <= 1.0);
         }
+    }
+
+    #[test]
+    fn action_verb_ranks_matching_tool_name_first() {
+        let catalog = build_catalog([
+            (
+                "linear_document_get",
+                "Get a Linear document with Markdown and parent project or issue",
+            ),
+            (
+                "linear_issue_update",
+                "Update/close/reopen: assignee/parent/labels/priority/estimate/date/cycle/project",
+            ),
+            ("linear_issue_create", "Create a Linear issue in a team"),
+            ("linear_issue_delete", "Move a Linear issue to trash"),
+        ]);
+        let r = rank_tools(
+            "create a Linear issue with parent, project, labels",
+            &catalog,
+            5,
+        )
+        .unwrap();
+        assert_eq!(r.tools[0].name, "linear_issue_create");
+        let r = rank_tools(
+            "update the labels and project of a Linear issue",
+            &catalog,
+            5,
+        )
+        .unwrap();
+        assert_eq!(r.tools[0].name, "linear_issue_update");
+        let r = rank_tools("delete a Linear issue", &catalog, 5).unwrap();
+        assert_eq!(r.tools[0].name, "linear_issue_delete");
     }
 }

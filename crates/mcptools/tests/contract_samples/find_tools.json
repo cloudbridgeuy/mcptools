@@ -2,6 +2,7 @@
   "kind": "rank",
   "backend": "local",
   "fallback": "http_status",
+  "fallback_detail": "Jev ranking failed (http_status, HTTP 401); used local ranker",
   "none": 0.4758709275361789,
   "tools": [
     {

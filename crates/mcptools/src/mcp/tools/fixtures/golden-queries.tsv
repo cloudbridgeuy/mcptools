@@ -46,3 +46,10 @@ update the jira comment I just listed	jira_comment_update	required
 jira_comment_update	jira_comment_update	required
 pdf_toc	pdf_toc	required
 book a flight to Paris	NONE	required
+create a Linear issue with parent, project, labels	linear_issue_create	top1
+update a Linear issue labels and project	linear_issue_update	top1
+delete a Linear issue	linear_issue_delete	top1
+get a Linear issue	linear_issue_get	top1
+list Linear issues assigned to me	linear_issue_list	top1
+search jira for open bugs	jira_search	top1
+create a pull request in bitbucket	bitbucket_pr_create	top1
