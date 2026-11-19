@@ -267,6 +267,49 @@ pub fn diff(id: &str) -> Result<plan_store::DiffOutput> {
     Ok(output)
 }
 
+fn stored_meta(directory: &Path, id: &str) -> Result<PlanMeta> {
+    let meta: PlanMeta =
+        read_optional(&directory.join("meta.json"))?.ok_or_else(|| eyre!("unknown plan: {id}"))?;
+    plan_store::validate_meta(id, &meta).map_err(|error| eyre!(error))?;
+    Ok(meta)
+}
+
+pub fn needs_render(id: &str) -> Result<bool> {
+    plan_store::validate_id(id).map_err(|error| eyre!(error))?;
+    let directory = data_dir()?.join("diagrams").join(id);
+    let meta = stored_meta(&directory, id)?;
+    Ok(plan_store::should_render(
+        directory.join("latest.png").is_file(),
+        &meta,
+    ))
+}
+
+pub fn render(id: &str) -> Result<()> {
+    plan_store::validate_id(id).map_err(|error| eyre!(error))?;
+    let directory = data_dir()?.join("diagrams").join(id);
+    let meta = stored_meta(&directory, id)?;
+    let plan = std::fs::read(directory.join("plan.tldr"))
+        .wrap_err_with(|| format!("read plan.tldr for {id}"))?;
+    let png = crate::plan_render::render_png(&meta.token, meta.rev, plan)?;
+    let mut image = tempfile::NamedTempFile::new_in(&directory)?;
+    image.write_all(&png)?;
+    image.flush()?;
+    image.as_file().sync_all()?;
+    image.persist(directory.join("latest.png"))?;
+    let current = stored_meta(&directory, id)?;
+    if current.rev == meta.rev {
+        stage(
+            &directory,
+            &PlanMeta {
+                png_rev: Some(meta.rev),
+                ..current
+            },
+        )?
+        .persist(directory.join("meta.json"))?;
+    }
+    Ok(())
+}
+
 pub fn png(id: &str) -> Result<plan_store::PngOutput> {
     let data_dir = std::path::absolute(data_dir()?)?;
     let path = plan_store::latest_png_path(&data_dir, id).map_err(|error| eyre!(error))?;

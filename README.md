@@ -106,7 +106,7 @@ the link until `plan_url` reopens it.
 | `plan_url` | `{id, share_seconds?}` | `{url}` for an existing plan; opens or extends its share window. |
 | `plan_close` | `{id}` | `{closed: true}`; closes the share window without changing the token. Requires `allowWrites: true`. |
 | `plan_diff` | `{id}` | `{diff}` since the stored baseline, then replaces that baseline. Requires `allowWrites: true`, including direct calls, `call_tool`, and `execute`. A missing baseline starts at the current snapshot and returns an empty diff. |
-| `plan_png` | `{id}` | `{path}` to the existing `latest.png`, an absolute local path; does not render an image. Fails before a PNG has been saved. |
+| `plan_png` | `{id}` | `{path}` to `latest.png`, an absolute local path. Renders it headlessly (Chrome 156+) from the stored plan when missing or older than the plan revision; no Save, share, rev bump, or inbox report. |
 
 ### Server and phone flow
 
@@ -126,7 +126,7 @@ must use the same data directory. See [daemon configuration and troubleshooting]
    the writer's absolute `RALPH_INBOX` in separate `notify.json`; the daemon
    publishes a complete Report through a hidden temp file and rename. Each
    successful save advances the baseline, so a following `plan_diff` is empty.
-   Use `plan_png` for the saved image. Reopen with `plan_url` before another
+   Use `plan_png` for the board image. Reopen with `plan_url` before another
    save; unchanged saves also notify. Without a notify target, saves still
    succeed, advance the baseline, close the link, and log `no notify target`.
    Rejected saves never notify.

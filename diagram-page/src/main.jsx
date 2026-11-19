@@ -6,6 +6,16 @@ import 'tldraw/tldraw.css'
 
 const assetUrls = getAssetUrlsByImport()
 
+async function exportPng(editor) {
+  const { blob } = await editor.toImage([...editor.getCurrentPageShapeIds()], { format: 'png', background: true })
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(reader.result.split(',')[1])
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(blob)
+  })
+}
+
 function App() {
   const [editor, setEditor] = React.useState(null)
   const [revision, setRevision] = React.useState(null)
@@ -22,6 +32,7 @@ function App() {
       const store = Object.fromEntries(file.records.map(record => [record.id, record]))
       loadSnapshot(editor.store, { document: { store, schema: file.schema } })
       editor.zoomToFit()
+      window.exportPlanPng = () => exportPng(editor)
       setEditor(editor)
       setRevision(rev)
       setStatus({ state: 'ready', message: '' })
@@ -36,13 +47,7 @@ function App() {
     try {
       const document = editor.store.getStoreSnapshot('document')
       const snapshot = { tldrawFileFormatVersion: 1, schema: document.schema, records: Object.values(document.store) }
-      const { blob } = await editor.toImage([...editor.getCurrentPageShapeIds()], { format: 'png', background: true })
-      const png = await new Promise((resolve, reject) => {
-        const reader = new FileReader()
-        reader.onload = () => resolve(reader.result.split(',')[1])
-        reader.onerror = () => reject(reader.error)
-        reader.readAsDataURL(blob)
-      })
+      const png = await exportPng(editor)
       const response = await fetch(`${window.location.pathname}/save`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ rev: revision, snapshot, png }),

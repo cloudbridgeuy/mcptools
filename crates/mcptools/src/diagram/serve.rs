@@ -15,7 +15,7 @@ use include_dir::{include_dir, Dir};
 use mcptools_core::diagram_serve::{self, ResponseKind, Route};
 use mcptools_core::plan_store::{self, PlanMeta, SaveError};
 
-static PAGE: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../diagram-page/dist");
+pub(crate) static PAGE: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../diagram-page/dist");
 
 #[derive(Clone)]
 struct Config {

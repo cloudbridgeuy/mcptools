@@ -27,7 +27,7 @@ pub(super) fn launch_options() -> LaunchOptions<'static> {
     }
 }
 
-fn launch(deadline: Instant, timeout: u64) -> Result<Browser> {
+pub(crate) fn launch(deadline: Instant, timeout: u64) -> Result<Browser> {
     use mcptools_core::md::{parse_chrome_major, validate_chrome_major};
 
     let path = std::env::var_os("CHROME")

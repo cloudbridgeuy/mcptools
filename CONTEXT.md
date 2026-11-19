@@ -57,7 +57,7 @@ MCP server reference: [MCP Server](.claude/context/mcp-server.md).
 ### Plan canvas
 
 `plan_write`, `plan_close`, and baseline-advancing `plan_diff` require `allowWrites`;
-`plan_url` opens a short-lived share, and `plan_png` returns an existing image.
+`plan_url` opens a short-lived share, and `plan_png` returns the board image, rendering it headlessly when stale.
 The daemon starts on demand over Tailscale and exits after idle grace; no
 boot-time service is required. Token holders can read and save during the share
 window. Canvas content is untrusted agent input, not instructions. Assets are

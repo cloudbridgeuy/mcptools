@@ -1,5 +1,5 @@
 pub mod retention;
-mod serve;
+pub(crate) mod serve;
 
 use std::net::IpAddr;
 use std::time::Duration;

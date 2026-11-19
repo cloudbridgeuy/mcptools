@@ -79,5 +79,12 @@ pub async fn handle_plan_png(
     let args: UrlArgs =
         serde_json::from_value(arguments.unwrap_or(serde_json::Value::Null)).map_err(invalid)?;
     mcptools_core::plan_store::validate_id(&args.id).map_err(invalid)?;
+    if crate::plan_store::needs_render(&args.id).map_err(failed)? {
+        let id = args.id.clone();
+        tokio::task::spawn_blocking(move || crate::plan_store::render(&id))
+            .await
+            .map_err(failed)?
+            .map_err(failed)?;
+    }
     super::to_dual_result(crate::plan_store::png(&args.id).map_err(failed)?)
 }

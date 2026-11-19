@@ -30,17 +30,26 @@ fn relabel(snapshot: &mut Value) {
 }
 
 fn server(home: &Path) -> common::McpServer {
+    server_with_inbox(home, None, true)
+}
+
+fn server_with_inbox(home: &Path, inbox: Option<&Path>, isolate_path: bool) -> common::McpServer {
     let path = home.to_str().unwrap();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port().to_string();
     drop(listener);
-    common::spawn_server(&[
+    let mut env = vec![
         ("HOME", path),
         ("XDG_DATA_HOME", path),
-        ("PATH", path),
-        ("MCPTOOLS_DIAGRAM_PORT", &port),
-    ])
-    .unwrap()
+        ("MCPTOOLS_DIAGRAM_PORT", port.as_str()),
+    ];
+    if isolate_path {
+        env.push(("PATH", path));
+    }
+    if let Some(inbox) = inbox {
+        env.push(("RALPH_INBOX", inbox.to_str().unwrap()));
+    }
+    common::spawn_server(&env).unwrap()
 }
 
 fn structured(response: &Value) -> &Value {
@@ -73,6 +82,13 @@ async fn seed(home: &Path, mcp: &mut common::McpServer) -> PathBuf {
     let written = mcp.tools_call("plan_write", plan).await;
     assert!(structured(&written)["rev"].as_u64().unwrap() > 0);
     let directory = home.join("mcptools/diagrams/spike");
+    let mut meta = read_json(&directory.join("meta.json"));
+    meta["png_rev"] = meta["rev"].clone();
+    std::fs::write(
+        directory.join("meta.json"),
+        serde_json::to_vec(&meta).unwrap(),
+    )
+    .unwrap();
     for name in ["plan.tldr", "baseline.tldr"] {
         std::fs::write(
             directory.join(name),
@@ -460,6 +476,64 @@ async fn plan_png_returns_absolute_latest_png_path_and_records_access() {
         Some(Vec::new())
     );
     assert_eq!(after, before, "PNG read changed plan storage");
+}
+
+async fn headless_png(share_closed: bool) {
+    if chrome_path().is_none() {
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let inbox = home.path().join("inbox");
+    let mut mcp = server_with_inbox(home.path(), Some(&inbox), false);
+    let directory = seed(home.path(), &mut mcp).await;
+    if share_closed {
+        let closed = mcp
+            .tools_call("plan_close", json!({"id":"spike", "allowWrites":true}))
+            .await;
+        structured(&closed);
+    }
+    let _ = std::fs::remove_file(directory.join("latest.png"));
+    let meta = read_json(&directory.join("meta.json"));
+    let share = std::fs::read(directory.join("share.json")).unwrap();
+    let before = files(&directory);
+    let response = read_tool(&mut mcp, "plan_png").await;
+    let path = Path::new(structured(&response)["path"].as_str().expect("PNG path"));
+    let png = std::fs::read(path).unwrap();
+    assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"), "not a PNG");
+    assert!(png.len() > 2000, "board PNG is blank: {} bytes", png.len());
+    let after_meta = read_json(&directory.join("meta.json"));
+    assert_eq!(after_meta["rev"], meta["rev"], "render bumped rev");
+    assert_eq!(after_meta["png_rev"], meta["rev"]);
+    assert_eq!(
+        std::fs::read(directory.join("share.json")).unwrap(),
+        share,
+        "render changed the share"
+    );
+    assert!(!inbox.exists(), "render wrote an inbox report");
+    let mut after = files(&directory);
+    for name in ["latest.png", "meta.json", "last-access"] {
+        after.remove(&directory.join(name));
+    }
+    let mut before = before;
+    for name in ["latest.png", "meta.json", "last-access"] {
+        before.remove(&directory.join(name));
+    }
+    assert_eq!(after, before, "render changed plan storage");
+    let again = read_tool(&mut mcp, "plan_png").await;
+    assert_eq!(
+        std::fs::read(structured(&again)["path"].as_str().unwrap()).unwrap(),
+        png
+    );
+}
+
+#[tokio::test]
+async fn plan_png_renders_headlessly_without_save() {
+    headless_png(false).await;
+}
+
+#[tokio::test]
+async fn plan_png_renders_headlessly_with_closed_share() {
+    headless_png(true).await;
 }
 
 #[tokio::test]

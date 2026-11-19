@@ -207,8 +207,8 @@ After a save, ask the agent to reopen with `plan_url` before saving again.
 
 `plan_write` and `plan_url` start `mcptools diagram serve --tailscale` when the discovered endpoint is unavailable. The daemon uses the MCP data directory, port `MCPTOOLS_DIAGRAM_PORT` (default 5199), and writes `diagrams/daemon.log`. A failed start returns the URL with a warning. The server checks for open shares every `MCPTOOLS_DIAGRAM_IDLE_CHECK_SECONDS` (default 60) and exits when no shares have been open for `MCPTOOLS_DIAGRAM_IDLE_GRACE_SECONDS` (default 120). Retention runs at startup and while the server runs.
 
-No boot-time systemd or launchd service is required. `plan_close`, `plan_diff`,
-and `plan_png` do not start the daemon. An open share prevents idle shutdown;
+No boot-time systemd or launchd service is required. `plan_close` and `plan_diff`
+do not start the daemon; `plan_png` renders without the daemon. An open share prevents idle shutdown;
 an open browser tab alone does not. Idle grace restarts after shares close or
 expire; shutdown occurs on a subsequent check, not at an exact deadline.
 The readiness probe requests `/` without a proxy and expects 404 plus the
@@ -276,5 +276,5 @@ use; no production entitlement is established by this repository. See the
 | Save 409 | Another write changed the revision. Reload to get the current snapshot; reload discards unsaved edits. |
 | Save 400 or 413 | 400 means invalid save JSON, snapshot envelope, or PNG; 413 means the total JSON body, including base64 PNG, exceeds 10 MiB. Reduce canvas/image size before retrying. |
 | Save 500 or no inbox report | Inspect daemon logs and file permissions; verify the absolute inbox was set on the writer's `plan_write`. No notify target is a successful save with a log message. An I/O failure can leave mixed files; do not assume a failed save changed nothing. |
-| `plan_png` fails or diff is empty | PNG exists only after a browser save. Successful save already advances the baseline, so a later `plan_diff` is empty. Without a saved baseline, a save compares against the stored pre-save plan. |
+| `plan_png` fails or diff is empty | `plan_png` renders a missing or stale PNG with headless Chrome; failure means Chrome 156+ is unavailable. Successful save already advances the baseline, so a later `plan_diff` is empty. Without a saved baseline, a save compares against the stored pre-save plan. |
 | Retention does not run | Check `MCPTOOLS_DIAGRAM_TTL_SECONDS` and retention logs. Sweeps run immediately and hourly only while the daemon runs; malformed plans and unsafe layouts are skipped. |

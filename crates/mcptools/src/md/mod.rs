@@ -1,4 +1,4 @@
-mod browser;
+pub(crate) mod browser;
 pub(crate) use browser::Shutdown as BrowserShutdown;
 mod fetch;
 pub mod render;

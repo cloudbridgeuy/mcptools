@@ -527,6 +527,7 @@ pub fn parse(text: &str) -> Result<AppConfig, Error> {
             id: "config".into(),
             token: "0".repeat(32),
             rev: 1,
+            png_rev: None,
         };
         crate::plan_store::plan_url(&meta, Some(host), None).map_err(Error)?;
     }

@@ -53,6 +53,8 @@ pub struct PlanMeta {
     pub id: String,
     pub token: String,
     pub rev: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub png_rev: Option<u64>,
 }
 
 pub const SAVE_BODY_LIMIT: usize = 10 * 1024 * 1024;
@@ -112,13 +114,15 @@ pub fn parse_save(body: &[u8]) -> Result<SaveBody, SaveError> {
 }
 
 pub fn prepare_save(body: &SaveBody, png: &[u8], meta: &PlanMeta) -> Result<PlanMeta, SaveError> {
-    if !png.starts_with(b"\x89PNG\r\n\x1a\n") {
+    if !is_png(png) {
         return Err(SaveError::BadBody);
     }
     if body.rev != meta.rev {
         return Err(SaveError::StaleRevision);
     }
-    next_meta(&meta.id, Some(meta), [0; 16]).map_err(|_| SaveError::BadBody)
+    let mut next = next_meta(&meta.id, Some(meta), [0; 16]).map_err(|_| SaveError::BadBody)?;
+    next.png_rev = Some(next.rev);
+    Ok(next)
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -233,14 +237,24 @@ pub fn next_meta(
                 id: id.into(),
                 token: meta.token.clone(),
                 rev: meta.rev.checked_add(1).ok_or("plan revision overflow")?,
+                png_rev: meta.png_rev,
             })
         }
         None => Ok(PlanMeta {
             id: id.into(),
             token: format!("{:032x}", u128::from_be_bytes(token)),
             rev: 1,
+            png_rev: None,
         }),
     }
+}
+
+pub fn is_png(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+}
+
+pub fn should_render(png_exists: bool, meta: &PlanMeta) -> bool {
+    !png_exists || meta.png_rev.is_none_or(|rendered| rendered < meta.rev)
 }
 
 pub fn plan_url(meta: &PlanMeta, host: Option<&str>, port: Option<&str>) -> Result<String, String> {
@@ -341,6 +355,42 @@ pub fn prepare_write(
 
 #[cfg(test)]
 mod tests {
+    fn meta_at(rev: u64, png_rev: Option<u64>) -> PlanMeta {
+        PlanMeta {
+            id: "plan".into(),
+            token: "0".repeat(32),
+            rev,
+            png_rev,
+        }
+    }
+
+    #[test]
+    fn render_needed_when_png_missing() {
+        assert!(should_render(false, &meta_at(3, Some(3))));
+        assert!(should_render(false, &meta_at(1, None)));
+    }
+
+    #[test]
+    fn render_needed_when_png_older_than_rev() {
+        assert!(should_render(true, &meta_at(3, Some(2))));
+        assert!(should_render(true, &meta_at(1, None)));
+    }
+
+    #[test]
+    fn render_skipped_when_png_current() {
+        assert!(!should_render(true, &meta_at(3, Some(3))));
+    }
+
+    #[test]
+    fn save_marks_png_current() {
+        let body = SaveBody {
+            rev: 2,
+            snapshot: json!({}),
+            png: "x".into(),
+        };
+        let next = prepare_save(&body, b"\x89PNG\r\n\x1a\n", &meta_at(2, Some(1))).unwrap();
+        assert_eq!((next.rev, next.png_rev), (3, Some(3)));
+    }
     use super::*;
 
     #[test]

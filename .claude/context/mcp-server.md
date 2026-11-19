@@ -7,7 +7,7 @@ Configured upstream tools extend the catalog, not `tools/list`.
 `plan_write` stores a diagram (Write; requires `allowWrites: true`);
 `plan_url` reads its persisted URL (Read). `plan_diff` reads changes and advances
 the baseline (destructive Write; requires `allowWrites: true`). `plan_png`
-returns the latest saved PNG path (Read). See [Plan diagrams](diagram.md).
+returns the board PNG path, rendering headlessly when stale (Read). See [Plan diagrams](diagram.md).
 
 ## Transport Modes
 

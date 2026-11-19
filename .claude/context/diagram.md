@@ -31,10 +31,10 @@ Storage is `<data_dir>/diagrams/<id>/`. Files are:
 | File | Purpose |
 |------|---------|
 | `plan.tldr` | Current tldraw document snapshot. |
-| `meta.json` | Plan ID, persisted token, and revision. |
+| `meta.json` | Plan ID, persisted token, revision, and `png_rev`, the revision `latest.png` was rendered or saved from. |
 | `share.json` | Share-window expiry; missing or invalid means closed. |
 | `baseline.tldr` | Optional diff baseline, created by `plan_diff` or a successful save. |
-| `latest.png` | Optional image from the latest browser save; not rendered by `plan_write`. |
+| `latest.png` | Board image from the latest browser save or headless render; `plan_write` does not refresh it. |
 | `notify.json` | Optional absolute Ralph inbox captured by `plan_write`. |
 | `last-access` | Best-effort retention activity marker; not a share expiry. |
 
@@ -113,10 +113,17 @@ or invalid IDs fail without replacing the baseline. No metadata or current
 snapshot is changed. Diff formatting uses the existing pure core diff engine;
 baseline defaults and PNG path rules also live in pure core.
 
-`plan_png {id}` is Read and returns `{path}`, the absolute path of an existing
-`latest.png`. It does not render or change the image, but refreshes `last-access`
-on success. A missing PNG or
-a directory at that path fails. Relative data-directory configuration is made
+`plan_png {id}` is Read and returns `{path}`, the absolute path of `latest.png`.
+When the PNG is missing or `png_rev` is older than `rev` (pure core
+`should_render`), it renders the stored
+`plan.tldr` in headless Chrome (156+, `CHROME=<path>` selects a binary). The
+embedded page, its assets, and the plan are served to Chrome by request
+interception from a placeholder loopback origin, so the render needs no daemon
+and no open share, and does not open or close one. The page hook `window.exportPlanPng()`
+runs `editor.toImage`; the shell checks the PNG header, writes `latest.png`
+atomically, then records `png_rev`. Rendering does not bump `rev`, write an inbox
+report, or touch `share.json`. Unsaved edits in open tabs are ignored. A browser
+save also sets `png_rev`. `plan_png` fails if Chrome is unavailable. It refreshes `last-access` on success. A directory at the PNG path fails. Relative data-directory configuration is made
 absolute by the shell before the core builds the path.
 
 All six diff goldens, the baseline-advance/restart test, and the read-only PNG

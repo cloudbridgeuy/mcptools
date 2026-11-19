@@ -22,6 +22,7 @@ page to PNG and sends the document, PNG, and revision to the same-origin save
 route. There is no autosave. A successful save updates the revision. Errors are
 shown on the page. A conflict disables Save; reload to see the newer plan, which
 discards unsaved edits. Exports contain the current page, not all pages.
+After loading, the page sets `window.exportPlanPng()`, which returns the same PNG as base64 with no side effects; headless `plan_png` rendering calls it.
 
 ## SDK licensing and network access
 
