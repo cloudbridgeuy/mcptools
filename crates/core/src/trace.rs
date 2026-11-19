@@ -74,6 +74,8 @@ pub struct Attempt {
     pub child_id: String,
     pub sequence: usize,
     pub tool: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_name: Option<String>,
     pub upstream: String,
     #[serde(default, skip_serializing_if = "Value::is_null")]
     #[schemars(schema_with = "any_json_schema")]
@@ -206,9 +208,13 @@ pub fn render_trace(trace: &Trace) -> String {
     )];
     for attempt in &trace.attempts {
         lines.push(format!(
-            "  #{} {} upstream={} required={} decision={:?} outcome={:?} duration_us={} arg_bytes={} result_bytes={}",
+            "  #{} {}{} upstream={} required={} decision={:?} outcome={:?} duration_us={} arg_bytes={} result_bytes={}",
             attempt.sequence,
             attempt.tool,
+            attempt
+                .requested_name
+                .as_ref()
+                .map_or(String::new(), |name| format!(" (requested {name})")),
             attempt.upstream,
             attempt.required.label(),
             attempt.decision,
@@ -487,6 +493,7 @@ mod tests {
             child_id: child_id("a", sequence),
             sequence,
             tool: "jira_get".to_string(),
+            requested_name: None,
             upstream: "builtin".to_string(),
             arguments: json!({"key": "X-1"}),
             argument_bytes: 14,

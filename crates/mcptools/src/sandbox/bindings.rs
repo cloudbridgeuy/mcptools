@@ -15,24 +15,33 @@ pub fn bound_names(tools: &[Tool], allowed: &[ToolKind]) -> Vec<String> {
         .collect()
 }
 
-pub fn install<'js>(ctx: &Ctx<'js>, bindings: &Bindings) -> rquickjs::Result<()> {
+pub fn install<'js>(ctx: &Ctx<'js>, bindings: &Bindings, code: &str) -> rquickjs::Result<()> {
     for name in &bindings.names {
-        let bound = name.clone();
-        let global = bindings.global.clone();
-        let flags = bindings.flags;
-        let recorder = bindings.trace.clone();
-        let function = Function::new(
-            ctx.clone(),
-            Async(move |ctx: Ctx<'js>, input: Opt<Value<'js>>| {
-                let name = bound.clone();
-                let global = global.clone();
-                let recorder = recorder.clone();
-                async move { call(ctx, name, global, flags, recorder, input.0).await }
-            }),
-        )?;
-        ctx.globals().set(name, function)?;
+        bind(ctx, bindings, name)?;
+    }
+    for name in mcptools_core::tool_names::called_identifiers(code) {
+        if !ctx.globals().contains_key(name.as_str())? {
+            bind(ctx, bindings, &name)?;
+        }
     }
     Ok(())
+}
+
+fn bind<'js>(ctx: &Ctx<'js>, bindings: &Bindings, name: &str) -> rquickjs::Result<()> {
+    let bound = name.to_string();
+    let global = bindings.global.clone();
+    let flags = bindings.flags;
+    let recorder = bindings.trace.clone();
+    let function = Function::new(
+        ctx.clone(),
+        Async(move |ctx: Ctx<'js>, input: Opt<Value<'js>>| {
+            let name = bound.clone();
+            let global = global.clone();
+            let recorder = recorder.clone();
+            async move { call(ctx, name, global, flags, recorder, input.0).await }
+        }),
+    )?;
+    ctx.globals().set(name, function)
 }
 
 async fn call<'js>(

@@ -99,6 +99,7 @@ pub mod plan_store;
 pub mod projection;
 pub mod queries;
 pub mod sandbox;
+pub mod tool_names;
 pub mod trace;
 pub mod ts_decl;
 pub mod upgrade;

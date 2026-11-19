@@ -172,6 +172,7 @@ async fn eval(
     let context = AsyncContext::full(runtime).await.map_err(js_error)?;
     let buffer = logs.clone();
     let stop = stop.clone();
+    let installed_for = code.clone();
     context
         .with(move |ctx| -> Result<(), SandboxError> {
             let log = Func::from(move |ctx: Ctx, line: String| -> rquickjs::Result<()> {
@@ -193,7 +194,8 @@ async fn eval(
                 .map_err(|err| eval_error(&ctx, err))?;
             ctx.eval::<(), _>(PRELUDE)
                 .map_err(|err| eval_error(&ctx, err))?;
-            bindings::install(&ctx, &bindings).map_err(|err| eval_error(&ctx, err))?;
+            bindings::install(&ctx, &bindings, &installed_for)
+                .map_err(|err| eval_error(&ctx, err))?;
             Ok(())
         })
         .await?;

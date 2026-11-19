@@ -1,4 +1,5 @@
-use super::{is_meta_tool, JsonRpcError, Tool};
+use super::{is_meta_tool, JsonRpcError, Tool, ToolKind};
+use mcptools_core::tool_names::{self, CatalogEntry, Resolution};
 
 pub const HIDDEN_ALIASES: &[(&str, &str)] = &[("linear_issue_view", "linear_issue_get")];
 
@@ -32,6 +33,29 @@ pub fn resolve<'a>(name: &'a str, tools: &[Tool]) -> Result<&'a str, JsonRpcErro
         .iter()
         .find(|(alias, _)| *alias == name)
         .map_or(name, |(_, canonical)| *canonical))
+}
+
+pub fn resolve_name(name: &str, tools: &[Tool]) -> Result<String, JsonRpcError> {
+    let canonical = resolve(name, tools)?;
+    if tools.iter().any(|tool| tool.name == canonical) {
+        return Ok(canonical.to_string());
+    }
+    let catalog: Vec<CatalogEntry> = tools
+        .iter()
+        .filter(|tool| !matches!(tool.name.as_str(), "execute" | "call_tool"))
+        .map(|tool| CatalogEntry {
+            name: &tool.name,
+            read: tool.kind == ToolKind::Read,
+        })
+        .collect();
+    match tool_names::resolve(name, &catalog) {
+        Resolution::Resolved(resolved) => Ok(resolved),
+        Resolution::Suggest(candidates) => Err(JsonRpcError {
+            code: -32602,
+            message: tool_names::suggestion_message(name, &candidates),
+            data: None,
+        }),
+    }
 }
 
 pub fn extend_bindings(

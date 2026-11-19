@@ -119,6 +119,7 @@ mod tests {
             child_id: format!("{ID}-{sequence}"),
             sequence,
             tool: "jira_get".to_string(),
+            requested_name: None,
             upstream: "builtin".to_string(),
             arguments: json!({"key": "X-1"}),
             argument_bytes: 14,

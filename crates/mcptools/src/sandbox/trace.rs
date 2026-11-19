@@ -39,15 +39,16 @@ impl Dispatched {
 
 struct Target {
     tool: String,
+    requested_name: Option<String>,
     upstream: String,
     required: PermissionKind,
     operator_denied: bool,
 }
 
 impl Target {
-    fn resolve(name: &str, restrictions: &Mcp) -> Self {
+    fn resolve(name: &str, restrictions: &Mcp) -> Result<Self, JsonRpcError> {
         let tools = registered_tools();
-        let canonical = aliases::resolve(name, &tools).unwrap_or(name).to_string();
+        let canonical = aliases::resolve_name(name, &tools)?;
         let required = tools
             .iter()
             .find(|tool| tool.name == canonical)
@@ -58,12 +59,13 @@ impl Target {
             .and_then(|tool| crate::gateway::upstream_name(tool.upstream))
             .unwrap_or_else(|| BUILTIN_UPSTREAM.to_string());
         let effective = restrictions.effective_permission(&canonical, required);
-        Self {
+        Ok(Self {
+            requested_name: (canonical != name).then(|| name.to_string()),
             tool: canonical,
             upstream,
             required: effective.unwrap_or(required),
             operator_denied: effective.is_none(),
-        }
+        })
     }
 }
 
@@ -155,8 +157,18 @@ impl Recorder {
         flags: ServeFlags,
     ) -> Dispatched {
         let started = Instant::now();
+        let target = match Target::resolve(name, &self.restrictions) {
+            Ok(target) => target,
+            Err(error) => {
+                return Dispatched {
+                    trace_id: self.trace_id(),
+                    child_id: String::new(),
+                    outcome: Outcome::InvalidInput,
+                    result: Err(error),
+                }
+            }
+        };
         let sequence = self.next_sequence.fetch_add(1, Ordering::SeqCst);
-        let target = Target::resolve(name, &self.restrictions);
         let grants = self.locked().grants;
         let decision = if target.operator_denied {
             Decision::Denied
@@ -185,7 +197,7 @@ impl Recorder {
             }
             Decision::Allowed => {
                 let call = CallToolParams {
-                    name: name.to_string(),
+                    name: target.tool.clone(),
                     arguments: arguments.clone(),
                 };
                 let result = dispatch_tool_call(call, global, flags).await;
@@ -224,6 +236,7 @@ impl Recorder {
             child_id: child.clone(),
             sequence,
             tool: target.tool,
+            requested_name: target.requested_name,
             upstream: target.upstream,
             arguments: arguments.as_ref().map_or(Value::Null, redact_arguments),
             argument_bytes: arguments
@@ -341,6 +354,7 @@ mod tests {
             child_id: format!("{}-0", trace.trace_id),
             sequence: 0,
             tool: "jira_get".to_string(),
+            requested_name: None,
             upstream: "builtin".to_string(),
             arguments: serde_json::json!({"key": "SECRET-1"}),
             argument_bytes: 20,

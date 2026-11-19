@@ -146,6 +146,7 @@ mod tests {
                 child_id: format!("{}-0", id(n)),
                 sequence: 0,
                 tool: "jira_get".to_string(),
+                requested_name: None,
                 upstream: "builtin".to_string(),
                 arguments: serde_json::Value::Null,
                 argument_bytes: 3,

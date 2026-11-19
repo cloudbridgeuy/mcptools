@@ -3,7 +3,7 @@ use crate::sandbox;
 use mcptools_core::sandbox::execute_output;
 use mcptools_core::trace::{Grants, Origin};
 
-pub const DESCRIPTION: &str = r#"Runs JavaScript (code as a string) in a sandbox to chain many tool calls in one round trip; for a single call use call_tool, e.g. `await tools.mcptools.call_tool({ name: "linear_issue_list", input: { team: "GUZ" } })`. Inside the code string, each find_tools declaration is an async global named after the tool, e.g. `const r = await jira_search({ jql: "..." })`; one fresh sandbox per call. Those names are not bound in the outer Code Mode scope, which has only find_tools, execute and call_tool, so calling one there is a ReferenceError, not a TTL or expiry. console.log lines return as logs, and the final expression or top-level return value as result. Every tool is bound, but each call is checked against the run's grants: write tools need allowWrites, spend tools need allowSpend, and a refused call throws an error with kind "denied"."#;
+pub const DESCRIPTION: &str = r#"Runs JavaScript in a sandbox to chain many tool calls in one round trip; for a single call use call_tool, e.g. `await tools.mcptools.call_tool({ name: "linear_issue_list", input: { team: "GUZ" } })`. Inside the code string, each find_tools declaration is an async global named after the tool, e.g. `const r = await jira_search({ jql: "..." })`; one fresh sandbox per call. Not bound in the outer Code Mode scope (only find_tools, execute, call_tool): calling one there is a ReferenceError, not a TTL or expiry. console.log lines return as logs; the final expression or top-level return value is the result. Every tool is bound; each call is checked against the run's grants (write tools need allowWrites, spend tools allowSpend), and a refused call throws kind "denied". Typos run only a unique read match; write or spend matches throw did-you-mean."#;
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct ExecuteArgs {
@@ -385,15 +385,18 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn unknown_global_stays_plain() {
+    async fn unknown_global_throws_did_you_mean() {
         clear_offline_env();
         let global = global_with(&[]);
         let executed = call("execute", json!({"code": "no_such_tool_175({})"}), &global)
             .await
             .unwrap();
-        assert_eq!(
-            executed["structuredContent"]["error"]["message"],
-            json!("no_such_tool_175 is not defined")
+        let message = executed["structuredContent"]["error"]["message"]
+            .as_str()
+            .unwrap();
+        assert!(
+            message.starts_with("Unknown tool: no_such_tool_175; did you mean "),
+            "{message}"
         );
     }
 
@@ -463,5 +466,152 @@ mod tests {
         assert_eq!(attempts[0]["decision"], "denied");
         assert_eq!(attempts[0]["outcome"], "denied");
         assert_eq!(attempts[0]["required_permission"], "write");
+    }
+}
+
+#[cfg(test)]
+mod typo_tests {
+    use crate::mcp::tools::handle_tools_call;
+    use crate::mcp::{JsonRpcError, ServeFlags};
+    use serde_json::{json, Value};
+
+    fn global() -> crate::Global {
+        crate::Global {
+            verbose: false,
+            execute_timeout_secs: 30,
+            execute_memory_mb: 64,
+            execute_output_kb: 256,
+        }
+    }
+
+    async fn call(name: &str, arguments: Value) -> Result<Value, JsonRpcError> {
+        let flags = ServeFlags {
+            discovery: false,
+            code_mode: false,
+        };
+        handle_tools_call(
+            Some(json!({"name": name, "arguments": arguments})),
+            &global(),
+            flags,
+        )
+        .await
+    }
+
+    async fn run(code: &str, allow_writes: bool) -> Value {
+        let executed = call(
+            "execute",
+            json!({"code": code, "allowWrites": allow_writes}),
+        )
+        .await
+        .unwrap();
+        executed["structuredContent"].clone()
+    }
+
+    const CATCH: &str =
+        "try { await NAME({}); return null } catch (e) { return [e.kind, e.message] }";
+
+    fn catching(name: &str) -> String {
+        CATCH.replace("NAME", name)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn write_synonym_never_runs_even_with_allow_writes() {
+        let out = run(&catching("linear_ticket_destroy"), true).await;
+        assert_eq!(out["result"][0], "invalid_input");
+        let message = out["result"][1].as_str().unwrap();
+        assert!(
+            message.starts_with(
+                "Unknown tool: linear_ticket_destroy; did you mean linear_issue_delete"
+            ),
+            "{message}"
+        );
+        assert!(out.get("attempts").is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn read_synonym_auto_resolves_and_trace_records_requested_name() {
+        let out = run(&catching("linear_ticket_view"), false).await;
+        let canonical = call("linear_issue_get", json!({})).await.unwrap_err();
+        assert_eq!(out["result"][1], json!(canonical.message));
+        let id = out["traceId"].as_str().unwrap();
+        let trace = call("trace_get", json!({"traceId": id})).await.unwrap();
+        let attempt = &trace["structuredContent"]["attempts"][0];
+        assert_eq!(attempt["tool"], "linear_issue_get");
+        assert_eq!(attempt["requested_name"], "linear_ticket_view");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn nonsense_name_throws_did_you_mean_not_reference_error() {
+        let out = run(&catching("zzzz_qqqq_wwww"), false).await;
+        let message = out["result"][1].as_str().unwrap();
+        assert!(
+            message.starts_with("Unknown tool: zzzz_qqqq_wwww; did you mean "),
+            "{message}"
+        );
+        assert_eq!(message.matches(", ").count(), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn local_declarations_shadow_unresolved_names() {
+        let out = run(
+            "const my_helper = (x) => x + 1; function other_fn() { return 5 } return [my_helper(1), other_fn()]",
+            false,
+        )
+        .await;
+        assert_eq!(out["result"], json!([2, 5]));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn top_level_tools_call_and_call_tool_share_resolution() {
+        for request in [
+            ("linear_ticket_destroy", json!({})),
+            (
+                "call_tool",
+                json!({"name": "linear_ticket_destroy", "allowWrites": true}),
+            ),
+        ] {
+            let error = call(request.0, request.1).await.unwrap_err();
+            assert_eq!(error.code, -32602);
+            assert!(
+                error.message.starts_with(
+                    "Unknown tool: linear_ticket_destroy; did you mean linear_issue_delete"
+                ),
+                "{}",
+                error.message
+            );
+        }
+        let canonical = call("linear_issue_get", json!({})).await.unwrap_err();
+        for request in [
+            ("linear_ticket_view", json!({})),
+            (
+                "call_tool",
+                json!({"name": "linear_ticket_view", "input": {}}),
+            ),
+        ] {
+            let error = call(request.0, request.1).await.unwrap_err();
+            assert_eq!(error.message, canonical.message);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn missing_field_with_one_unknown_key_names_expected_field() {
+        let error = call("trace_get", json!({"id": "x"})).await.unwrap_err();
+        assert!(
+            error.message.contains("did you mean traceId?"),
+            "{}",
+            error.message
+        );
+        let error = call("linear_issue_get", json!({"identifier": "GUZ-1"}))
+            .await
+            .unwrap_err();
+        assert!(
+            error.message.contains("did you mean id?"),
+            "{}",
+            error.message
+        );
+        let error = call("trace_get", json!({"id": "x", "other": 1}))
+            .await
+            .unwrap_err();
+        assert!(!error.message.contains("did you mean"), "{}", error.message);
     }
 }

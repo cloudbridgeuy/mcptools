@@ -1406,7 +1406,9 @@ pub async fn handle_tools_call(
 ) -> Result<serde_json::Value, JsonRpcError> {
     let mut params = parse_call_tool_params(params)?;
     let tools = registered_tools();
-    let name = aliases::resolve(&params.name, &tools)?;
+    let name = aliases::resolve_name(&params.name, &tools)?;
+    params.name = name.clone();
+    let name = name.as_str();
     if is_meta_tool(name) {
         return dispatch_tool_call(params, global, flags).await;
     }
@@ -1469,6 +1471,47 @@ fn invalid_tool_name(name: &str) -> JsonRpcError {
 }
 
 pub fn dispatch_tool_call(
+    params: CallToolParams,
+    global: &crate::Global,
+    flags: ServeFlags,
+) -> futures::future::BoxFuture<'_, Result<serde_json::Value, JsonRpcError>> {
+    Box::pin(async move {
+        let requested = params.name.clone();
+        let input = params.arguments.clone();
+        dispatch_named_call(params, global, flags)
+            .await
+            .map_err(|error| hint_missing_field(error, &requested, input.as_ref()))
+    })
+}
+
+fn hint_missing_field(
+    mut error: JsonRpcError,
+    name: &str,
+    input: Option<&serde_json::Value>,
+) -> JsonRpcError {
+    if error.code != -32602 {
+        return error;
+    }
+    let tools = registered_tools();
+    let Ok(name) = aliases::resolve(name, &tools) else {
+        return error;
+    };
+    let Some(tool) = tools.iter().find(|tool| tool.name == name) else {
+        return error;
+    };
+    let properties: Vec<&str> = tool.input_schema["properties"]
+        .as_object()
+        .map_or_else(Vec::new, |map| map.keys().map(String::as_str).collect());
+    let hint = input.and_then(|input| {
+        mcptools_core::tool_names::missing_field_hint(&error.message, input, &properties)
+    });
+    if let Some(hint) = hint {
+        error.message = format!("{}; {hint}", error.message);
+    }
+    error
+}
+
+fn dispatch_named_call(
     params: CallToolParams,
     global: &crate::Global,
     flags: ServeFlags,

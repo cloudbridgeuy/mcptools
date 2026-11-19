@@ -8,6 +8,7 @@
       "child_id": "9f2c0a41d7b84e53a1c6f0e28b3d5a77-0",
       "sequence": 0,
       "tool": "jira_get",
+      "requested_name": "jira_ticket_view",
       "upstream": "builtin",
       "arguments": {"key": "PROJ-1"},
       "argument_bytes": 19,

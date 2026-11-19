@@ -42,7 +42,8 @@ pub async fn handle_call_tool(
     let args: CallToolArgs = serde_json::from_value(arguments.unwrap_or(serde_json::Value::Null))
         .map_err(|e| invalid(format!("Invalid params: {e}")))?;
     let tools = registered_tools();
-    let name = aliases::resolve(&args.name, &tools)?;
+    let name = aliases::resolve_name(&args.name, &tools)?;
+    let name = name.as_str();
     if is_meta_tool(name) {
         return Err(invalid(format!(
             "{} cannot be called through call_tool",
@@ -60,7 +61,7 @@ pub async fn handle_call_tool(
         },
     );
     let dispatched =
-        Box::pin(recorder.dispatch("call_tool", name, args.input, global, flags)).await;
+        Box::pin(recorder.dispatch("call_tool", &args.name, args.input, global, flags)).await;
     let trace_id = recorder.persist().await;
     let mut envelope = match (dispatched.outcome, dispatched.result) {
         (Outcome::Denied, Err(error)) => denied(error.message),
@@ -164,7 +165,13 @@ mod tests {
             assert_eq!(call(json!({"name": name})).await.unwrap_err().code, -32602);
         }
         let error = call(json!({"name": "nope_tool"})).await.unwrap_err();
-        assert_eq!(error.message, "Unknown tool: nope_tool");
+        assert!(
+            error
+                .message
+                .starts_with("Unknown tool: nope_tool; did you mean "),
+            "{}",
+            error.message
+        );
     }
 
     fn stored_trace(result: &serde_json::Value) -> serde_json::Value {

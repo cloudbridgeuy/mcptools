@@ -304,7 +304,34 @@ and the inner `execute` sandbox. Resolution precedes dispatch and policy checks;
 permissions and policy errors use the canonical name. Aliases are absent from
 `tools/list`, `mcptools mcp catalog`, declarations, and `find_tools` results.
 Alias names cannot collide with registered tools; targets must be real,
-non-meta tools. No CLI aliases or general `view` → `get` rewrite exists.
+non-meta tools. No CLI aliases exist.
+
+### Typo-tolerant tool names
+
+A name that is neither a registered tool nor a hidden alias is resolved against
+the catalog by the pure functions in `crates/core/src/tool_names.rs`. Tokens
+split on `_` are normalised: verbs (`destroy`/`remove` → `delete`,
+`view`/`show`/`read`/`fetch` → `get`, `find` → `search`, `add`/`new` →
+`create`, `edit`/`modify` → `update`), nouns (`ticket` → `issue`, `pull_request`
+→ `pr`), then each catalog name is scored by edit distance or token overlap.
+A request auto-resolves only when the best match scores at least 0.85, leads
+the runner-up by 0.1, and is a read tool. Otherwise the call fails with
+`Unknown tool: <name>; did you mean a, b, c?` (best 1-3 candidates) and nothing
+runs, even with `allowWrites` or `allowSpend`.
+
+The same resolution applies to top-level `tools/call`, `call_tool({name})` and
+every call inside `execute`. In `execute`, identifiers called as plain
+functions (`snake_case` with an underscore, not a member call) that are not
+bound get a resolver global, so a misspelled name throws the did-you-mean
+`Error` (`kind: "invalid_input"`) instead of a `ReferenceError`; local
+declarations of the same name shadow it. Names built dynamically (`eval`,
+`globalThis[name]`) are not covered. Failed lookups record no attempt; a
+resolved call records `requested_name` (the name as typed) next to the canonical
+`tool`.
+
+Argument-name slips: when a call fails with `missing field \`X\`` and the input
+has exactly one key outside the tool's schema properties, the error appends
+`did you mean X? (got key)`. Arguments are never renamed.
 
 ### Atlassian
 
@@ -562,7 +589,8 @@ stored. Set `trace_payloads` to store redacted arguments and error text.
 
 | Attempt field | Description |
 |---------------|-------------|
-| `tool` | Canonical tool name (hidden aliases resolved) |
+| `tool` | Canonical tool name (hidden aliases and typo resolution applied) |
+| `requested_name` | Only when the typed name differed from `tool`: the name as requested |
 | `upstream` | `builtin`, or the gateway upstream prefix |
 | `arguments` | Only with `trace_payloads`; omitted otherwise. Arguments after redaction: `Bearer` tokens masked, and any value under a key containing `token`, `apikey`/`api_key`, `password`, `authorization` or `secret` (case-insensitive, `-` and `_` ignored) replaced by `[redacted]` |
 | `argument_bytes` | Compact JSON byte count of the arguments before redaction |
