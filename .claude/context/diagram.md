@@ -22,8 +22,9 @@ window and refreshes last-access, without changing plan content.
 it returns `{closed: true}` and writes an immediately closed window. Call it at
 turn end. Ralph turn-end integration is separate work (GUZ-1140).
 `plan_write` and `plan_url` use the same persisted token. `plan_write` updates
-retain existing node positions and the token, and increment `rev` from its initial value of 1. Revision
+retain existing node x/y and the token, and increment `rev` from its initial value of 1. Revision
 overflow or invalid stored metadata fails without replacing the plan.
+Box size comes from node text (`text_size` in `crates/core/src/diagram.rs`): width follows the longest line (wide chars count double) up to a max, then lines wrap and the box grows taller; minimum 260x80. Kept nodes resize in place and are pushed down on overlap. Column x follows the widest box of earlier layers. The size constants are estimates and need tuning by eye.
 
 Storage is `<data_dir>/diagrams/<id>/`. Files are:
 

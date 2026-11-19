@@ -115,7 +115,8 @@ fn updates_keep_existing_positions() {
     assert_eq!(positions.len(), 7);
     for (id, before) in existing {
         let after = positions.get(&id).expect("existing node retained");
-        assert_eq!((after.x, after.y), (before.x, before.y), "moved {id}");
+        assert_eq!(after.x, before.x, "moved {id}");
+        assert!(after.y >= before.y, "moved up {id}");
     }
     assert!(positions.contains_key("s7"));
 }

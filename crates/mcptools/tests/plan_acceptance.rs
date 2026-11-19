@@ -402,10 +402,14 @@ async fn write_and_url_share_persisted_token() {
     let updated_snapshot: Value =
         serde_json::from_slice(&std::fs::read(directory.join("plan.tldr")).unwrap()).unwrap();
     let positions = mcptools_core::plan_store::previous_positions;
-    assert_eq!(
-        positions(Some(&snapshot)).unwrap(),
-        positions(Some(&updated_snapshot)).unwrap()
-    );
+    let origins = |snapshot: &Value| -> Vec<_> {
+        positions(Some(snapshot))
+            .unwrap()
+            .into_iter()
+            .map(|(id, bounds)| (id, bounds.x, bounds.y))
+            .collect()
+    };
+    assert_eq!(origins(&snapshot), origins(&updated_snapshot));
     let before = files(home.path());
     let mut invalid = plan();
     invalid["nodes"][0]["text"] = json!("");

@@ -181,13 +181,78 @@ fn schema() -> Value {
     }})
 }
 
+const MIN_WIDTH: f64 = 260.0;
+const MIN_HEIGHT: f64 = 80.0;
+const MAX_WIDTH: f64 = 560.0;
+const CHAR_WIDTH: f64 = 11.0;
+const LINE_HEIGHT: f64 = 28.0;
+const PADDING_X: f64 = 40.0;
+const PADDING_Y: f64 = 40.0;
+const COLUMN_GAP: f64 = 80.0;
+const ROW_GAP: f64 = 60.0;
+
+fn char_units(c: char) -> usize {
+    match u32::from(c) {
+        0x1100..=0x115F
+        | 0x2E80..=0xA4CF
+        | 0xAC00..=0xD7A3
+        | 0xF900..=0xFAFF
+        | 0xFE30..=0xFE6F
+        | 0xFF00..=0xFF60
+        | 0xFFE0..=0xFFE6
+        | 0x1F300..=0x1FAFF
+        | 0x20000..=0x3FFFD => 2,
+        _ => 1,
+    }
+}
+
+pub fn text_size(text: &str) -> (f64, f64) {
+    let line_capacity = ((MAX_WIDTH - PADDING_X) / CHAR_WIDTH) as usize;
+    let mut widest = 0;
+    let mut rows = 0;
+    for line in text.lines() {
+        let units: usize = line.chars().map(char_units).sum();
+        widest = widest.max(units.min(line_capacity));
+        rows += units.div_ceil(line_capacity).max(1);
+    }
+    let width = (widest as f64 * CHAR_WIDTH + PADDING_X).clamp(MIN_WIDTH, MAX_WIDTH);
+    let height = (rows as f64 * LINE_HEIGHT + PADDING_Y).max(MIN_HEIGHT);
+    (width, height)
+}
+
+fn push_down(
+    mut bounds: Bounds,
+    positions: &BTreeMap<String, Bounds>,
+    id: &str,
+) -> Result<Bounds, String> {
+    loop {
+        let next_y = positions
+            .values()
+            .filter(|other| bounds_overlap(&bounds, other))
+            .map(|other| other.y + other.h + ROW_GAP)
+            .reduce(f64::max);
+        let Some(next_y) = next_y else {
+            return Ok(bounds);
+        };
+        if !next_y.is_finite() || next_y <= bounds.y || next_y + bounds.h <= next_y {
+            return Err(format!("layout coordinate overflow for node: {id}"));
+        }
+        bounds.y = next_y;
+    }
+}
+
 pub fn layout_plan(
     plan: &Value,
     existing: &BTreeMap<String, Bounds>,
 ) -> Result<BTreeMap<String, Bounds>, String> {
     let plan = parse_plan(plan)?;
     let layers = dependency_layers(&plan);
-    let mut positions = BTreeMap::new();
+    let sizes: BTreeMap<&str, (f64, f64)> = plan
+        .nodes
+        .iter()
+        .map(|node| (node.id.as_str(), text_size(&node.text)))
+        .collect();
+    let mut stored: BTreeMap<String, Bounds> = BTreeMap::new();
     for id in layers.keys() {
         if let Some(&bounds) = existing.get(*id) {
             if ![
@@ -207,41 +272,49 @@ pub fn layout_plan(
             {
                 return Err(format!("invalid bounds for node: {id}"));
             }
-            for (other_id, other) in &positions {
+            for (other_id, other) in &stored {
                 if bounds_overlap(&bounds, other) {
                     return Err(format!("existing nodes overlap: {other_id} and {id}"));
                 }
             }
-            positions.insert((*id).to_owned(), bounds);
+            stored.insert((*id).to_owned(), bounds);
         }
+    }
+    let layer_count = layers.values().max().map_or(0, |max| max + 1);
+    let mut column_widths = vec![0.0_f64; layer_count];
+    for (id, &layer) in &layers {
+        column_widths[layer] = column_widths[layer].max(sizes[id].0);
+    }
+    let mut column_x = Vec::with_capacity(layer_count);
+    let mut next_x = 0.0;
+    for width in &column_widths {
+        column_x.push(next_x);
+        next_x += width + COLUMN_GAP;
     }
     let mut ordered: Vec<_> = layers.into_iter().map(|(id, layer)| (layer, id)).collect();
     ordered.sort_unstable();
-    for (layer, id) in ordered {
-        if positions.contains_key(id) {
-            continue;
-        }
-        let mut bounds = Bounds {
-            x: layer as f64 * 340.0,
-            y: 0.0,
-            w: 260.0,
-            h: 80.0,
-        };
-        loop {
-            let next_y = positions
-                .values()
-                .filter(|other| bounds_overlap(&bounds, other))
-                .map(|other| other.y + other.h + 60.0)
-                .reduce(f64::max);
-            let Some(next_y) = next_y else {
-                break;
-            };
-            if !next_y.is_finite() || next_y <= bounds.y || next_y + bounds.h <= next_y {
-                return Err(format!("layout coordinate overflow for node: {id}"));
+    let mut positions = BTreeMap::new();
+    for keep_stored in [true, false] {
+        for &(layer, id) in &ordered {
+            if stored.contains_key(id) != keep_stored {
+                continue;
             }
-            bounds.y = next_y;
+            let (w, h) = sizes[id];
+            let origin = stored
+                .get(id)
+                .map_or((column_x[layer], 0.0), |bounds| (bounds.x, bounds.y));
+            let bounds = push_down(
+                Bounds {
+                    x: origin.0,
+                    y: origin.1,
+                    w,
+                    h,
+                },
+                &positions,
+                id,
+            )?;
+            positions.insert(id.to_owned(), bounds);
         }
-        positions.insert(id.to_owned(), bounds);
     }
     Ok(positions)
 }
@@ -418,7 +491,10 @@ mod tests {
         let positions = layout_plan(&input, &existing).unwrap();
         assert_eq!(positions.len(), 3);
         for id in ["a", "b"] {
-            assert_eq!(positions[id], existing[id]);
+            assert_eq!(
+                (positions[id].x, positions[id].y),
+                (existing[id].x, existing[id].y)
+            );
         }
         assert!(!positions.contains_key("removed"));
         assert_no_layout_overlap(&positions);
@@ -490,6 +566,71 @@ mod tests {
         assert!(layout_plan(&input, &existing)
             .unwrap_err()
             .contains("overlap"));
+    }
+
+    fn single(text: &str) -> Bounds {
+        let input = json!({"id":"p","nodes":[{"id":"a","text":text}],"edges":[]});
+        layout_plan(&input, &BTreeMap::new()).unwrap()["a"]
+    }
+
+    #[test]
+    fn long_single_line_widens_then_wraps_and_grows_taller() {
+        let medium = single(&"a".repeat(40));
+        assert!(medium.w > 260.0);
+        assert_eq!(medium.h, 80.0);
+        let long = single(&"a".repeat(400));
+        assert_eq!(long.w, single(&"a".repeat(4000)).w);
+        assert!(long.w >= medium.w);
+        assert!(long.h > 80.0);
+    }
+
+    #[test]
+    fn more_lines_make_the_box_taller() {
+        let few = single("a\nb\nc");
+        let many = single(&["line"; 10].join("\n"));
+        assert!(many.h > few.h);
+        assert!(few.h >= 80.0);
+    }
+
+    #[test]
+    fn wide_characters_count_double_width() {
+        assert_eq!(text_size(&"次".repeat(20)), text_size(&"a".repeat(40)));
+        assert!(text_size("café\n次").0 >= 260.0);
+        assert!(text_size(&"次".repeat(30)).0 > text_size(&"a".repeat(30)).0);
+    }
+
+    #[test]
+    fn kept_node_keeps_position_but_resizes_to_new_text() {
+        let input = json!({"id":"p","nodes":[{"id":"a","text":"a long text line that needs a wide box to fit nicely"}],"edges":[]});
+        let existing = BTreeMap::from([(
+            "a".into(),
+            Bounds {
+                x: 15.5,
+                y: 33.0,
+                w: 260.0,
+                h: 80.0,
+            },
+        )]);
+        let laid_out = layout_plan(&input, &existing).unwrap()["a"];
+        assert_eq!((laid_out.x, laid_out.y), (15.5, 33.0));
+        assert!(laid_out.w > 260.0);
+    }
+
+    #[test]
+    fn mixed_sizes_across_layers_never_overlap() {
+        let long = "word ".repeat(120);
+        let input = json!({"id":"p","nodes":[
+            {"id":"a","text":"short"},{"id":"b","text":long},
+            {"id":"c","text":"x".repeat(60)},{"id":"d","text":"1\n2\n3\n4\n5"},
+            {"id":"e","text":"次".repeat(50)},{"id":"f","text":"f"}
+        ],"edges":[{"from":"a","to":"b"},{"from":"a","to":"c"},{"from":"a","to":"d"},
+            {"from":"b","to":"e"},{"from":"c","to":"e"},{"from":"e","to":"f"}]});
+        let positions = layout_plan(&input, &BTreeMap::new()).unwrap();
+        assert_no_layout_overlap(&positions);
+        for (from, to) in [("a", "b"), ("b", "e"), ("c", "e"), ("e", "f")] {
+            assert!(positions[from].x + positions[from].w <= positions[to].x);
+        }
+        assert!(positions["b"].w > 260.0 && positions["b"].h > 80.0);
     }
 
     #[test]
