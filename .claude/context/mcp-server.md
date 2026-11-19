@@ -138,10 +138,10 @@ Add environment entries with `[gateway.upstreams.env]` below an upstream.
 Commands are executed directly, not through a shell. Relative paths use the
 mcptools working directory; use absolute paths for stable configuration.
 Tool calls use the upstream's `timeout_secs`, then `[gateway].timeout_secs`,
-then `[mcp].tool_timeout_secs`, then the built-in 30 seconds. Both gateway
+then `[mcp].tool_timeout_secs`, then the built-in 300 seconds. Both gateway
 settings accept integers from 1 through 3600; `config check` rejects zero, other
 types and values above 3600. The limit applies to stdio and HTTP upstreams.
-Startup and discovery use `[mcp].tool_timeout_secs` (else 30 seconds), not the
+Startup, discovery and `gateway status` use `[mcp].tool_timeout_secs` (else 30 seconds), not the
 gateway values.
 For example, set a shared default before the upstream tables:
 
@@ -211,7 +211,7 @@ and dependencies; it does not replace our custom lifecycle, cache or policy.
 The stdio client adds no SDK dependency; TOML configuration uses the `toml`
 crate. Supported protocol
 versions: 2024-11-05, 2025-03-26, 2025-06-18. Each request has a 4-MiB message
-cap; tool calls use the configured timeout (default 30 seconds), and discovery
+cap; tool calls use the configured timeout (default 300 seconds), and discovery
 has a fixed 30-second deadline and a 100-page cap. Calls to each
 upstream are serialized. Client `ping` is supported; other server-initiated
 requests receive method-not-found. No sampling, roots, elicitation or progress
@@ -516,7 +516,7 @@ globals inside its own sandbox. A missing gated tool rejects with a
 (e.g. `jira_update is a write tool; pass allowWrites: true to execute`); any
 other missing global keeps QuickJS's plain `<name> is not defined` message. A ReferenceError from calling a declared name outside execute means that name was never a host tool, not a TTL or an expired binding. That is separate from the in-sandbox gated-tool ReferenceError above.
 
-Limits come from the server flags `--execute-timeout-secs` (default 30),
+Limits come from the server flags `--execute-timeout-secs` (default 600),
 `--execute-memory-mb` (default 64), and `--execute-output-kb` (default 256).
 
 Timers: `setTimeout`, `setInterval`, `clearTimeout` and `clearInterval` are

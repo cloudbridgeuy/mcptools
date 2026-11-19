@@ -3,8 +3,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Built-in per-request timeout when neither the upstream nor `[gateway]` sets one.
-pub const DEFAULT_TIMEOUT_SECS: u64 = 30;
+pub const DEFAULT_STARTUP_TIMEOUT_SECS: u64 = 30;
+pub const DEFAULT_TIMEOUT_SECS: u64 = 300;
 const MAX_TIMEOUT_SECS: u64 = 3600;
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -542,11 +542,11 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn timeout_defaults_to_thirty_seconds() {
+    fn timeout_defaults_to_three_hundred_seconds() {
         let config = config(json!({"upstreams":[{"prefix":"a","command":"x"}]})).unwrap();
         assert_eq!(
             config.request_timeout_secs(&config.upstreams[0], DEFAULT_TIMEOUT_SECS),
-            30
+            300
         );
     }
 
@@ -573,7 +573,7 @@ mod tests {
     #[test]
     fn request_timeout_uses_upstream_then_gateway_then_builtin_default() {
         for (shared, upstream, expected) in [
-            (None, None, 30),
+            (None, None, 300),
             (Some(120), None, 120),
             (None, Some(600), 600),
             (Some(120), Some(600), 600),

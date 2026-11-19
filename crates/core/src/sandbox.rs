@@ -9,7 +9,7 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            timeout: Duration::from_secs(30),
+            timeout: Duration::from_secs(crate::config::DEFAULT_EXECUTE_TIMEOUT_SECS),
             memory_bytes: 64 * 1024 * 1024,
             output_bytes: 256 * 1024,
         }

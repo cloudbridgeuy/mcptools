@@ -41,7 +41,14 @@ pub struct Mcp {
     pub execute_output_kb: Option<u64>,
 }
 
+pub const DEFAULT_EXECUTE_TIMEOUT_SECS: u64 = 600;
+
 impl Mcp {
+    pub fn execute_timeout(&self) -> u64 {
+        self.execute_timeout_secs
+            .unwrap_or(DEFAULT_EXECUTE_TIMEOUT_SECS)
+    }
+
     /// Shared network timeout in seconds: the configured value, else the call site default.
     pub fn tool_timeout(configured: Option<u64>, default_secs: u64) -> u64 {
         configured.unwrap_or(default_secs)
@@ -923,6 +930,29 @@ mod runtime_config_regressions {
         assert!(Mcp::default().needs_file());
         assert_eq!(Mcp::tool_timeout(None, 10), 10);
         assert_eq!(Mcp::tool_timeout(Some(7), 10), 7);
+    }
+
+    #[test]
+    fn execute_timeout_defaults_to_six_hundred_seconds() {
+        assert_eq!(DEFAULT_EXECUTE_TIMEOUT_SECS, 600);
+        assert_eq!(Mcp::default().execute_timeout(), 600);
+    }
+
+    #[test]
+    fn execute_timeout_file_overrides_default_and_supplied_overrides_file() {
+        let file = Mcp {
+            execute_timeout_secs: Some(9),
+            ..Default::default()
+        };
+        let supplied = Mcp {
+            execute_timeout_secs: Some(4),
+            ..Default::default()
+        };
+        assert_eq!(
+            Mcp::default().with_fallback(file.clone()).execute_timeout(),
+            9
+        );
+        assert_eq!(supplied.with_fallback(file).execute_timeout(), 4);
     }
 
     #[test]

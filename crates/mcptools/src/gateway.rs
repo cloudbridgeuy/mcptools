@@ -7,6 +7,8 @@ mod status;
 mod github_tests;
 #[cfg(test)]
 mod login_tests;
+#[cfg(test)]
+mod timeout_tests;
 
 pub use oauth::{run, App};
 
@@ -27,15 +29,16 @@ static GITHUB_STATUS_BASE: OnceLock<String> = OnceLock::new();
 #[cfg(test)]
 static GITHUB_UPSTREAM_ORIGIN: OnceLock<String> = OnceLock::new();
 const MESSAGE_LIMIT: u64 = 4 * 1024 * 1024;
-/// Fallback when neither the upstream nor `[gateway]` sets `timeout_secs`;
-/// also bounds startup and discovery.
-fn request_timeout() -> Duration {
+fn startup_timeout() -> Duration {
+    crate::tool_timeout(gateway::DEFAULT_STARTUP_TIMEOUT_SECS)
+}
+
+fn call_timeout() -> Duration {
     crate::tool_timeout(gateway::DEFAULT_TIMEOUT_SECS)
 }
 
-/// Per-call timeout: upstream `timeout_secs`, else `[gateway].timeout_secs`, else the default.
-fn upstream_timeout(config: &gateway::Config, upstream: &Upstream) -> Duration {
-    Duration::from_secs(config.request_timeout_secs(upstream, request_timeout().as_secs()))
+fn upstream_timeout(config: &gateway::Config, upstream: &Upstream, default: Duration) -> Duration {
+    Duration::from_secs(config.request_timeout_secs(upstream, default.as_secs()))
 }
 
 struct Gateway {
@@ -94,10 +97,10 @@ async fn reconnect(name: &str) -> Result<()> {
     if let Some(stale) = slot.take() {
         stale.stop().await;
     }
-    let mut client = tokio::time::timeout(request_timeout(), Client::start(upstream))
+    let mut client = tokio::time::timeout(startup_timeout(), Client::start(upstream))
         .await
         .map_err(|_| eyre!("Upstream connection timed out"))??;
-    let tools = match tokio::time::timeout(request_timeout(), client.discover()).await {
+    let tools = match tokio::time::timeout(startup_timeout(), client.discover()).await {
         Ok(Ok(tools)) => tools,
         _ => {
             client.stop().await;
@@ -160,7 +163,7 @@ async fn initialize_from(path: &Path) -> Result<()> {
     let mut outcomes = Vec::new();
     let mut clients = Vec::new();
     for upstream in &config.upstreams {
-        let started = tokio::time::timeout(request_timeout(), Client::start(upstream)).await;
+        let started = tokio::time::timeout(startup_timeout(), Client::start(upstream)).await;
         let mut client = match started {
             Ok(Ok(client)) => client,
             Ok(Err(error)) if error.downcast_ref::<gateway::Error>().is_some() => {
@@ -174,7 +177,7 @@ async fn initialize_from(path: &Path) -> Result<()> {
                 continue;
             }
         };
-        match tokio::time::timeout(request_timeout(), client.discover()).await {
+        match tokio::time::timeout(startup_timeout(), client.discover()).await {
             Ok(Ok(tools)) => {
                 outcomes.push(Ok(tools));
                 clients.push(Mutex::new(Some(client)));
@@ -274,7 +277,7 @@ pub async fn call(name: &str, arguments: Option<Value>) -> Result<Value> {
         .request(
             "tools/call",
             json!({"name": tool.original_name, "arguments": arguments}),
-            upstream_timeout(&gateway.config, upstream),
+            upstream_timeout(&gateway.config, upstream, call_timeout()),
         )
         .await;
     if result.is_ok() {
@@ -315,7 +318,7 @@ impl Client {
                 .as_ref()
                 .map_or_else(|| json!({}), |cursor| json!({"cursor": cursor}));
             let result = self
-                .request("tools/list", params, request_timeout())
+                .request("tools/list", params, startup_timeout())
                 .await?;
             let page: Vec<UpstreamTool> = serde_json::from_value(result["tools"].clone())
                 .map_err(|_| eyre!("Invalid upstream tools/list"))?;
@@ -410,7 +413,7 @@ impl StdioClient {
                     "capabilities": {},
                     "clientInfo": {"name": "mcptools", "version": env!("MCPTOOLS_VERSION")}
                 }),
-                request_timeout(),
+                startup_timeout(),
             )
             .await?;
         if !matches!(
@@ -646,7 +649,11 @@ pub async fn github_status(owner: &str, repo: &str, sha: &str) -> Result<Value> 
         .ok_or_else(|| eyre!("GitHub upstream requires an Authorization: Bearer header"))?;
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(upstream_timeout(&gateway.config, upstream))
+        .timeout(upstream_timeout(
+            &gateway.config,
+            upstream,
+            startup_timeout(),
+        ))
         .build()?;
     #[cfg(test)]
     let base = GITHUB_STATUS_BASE

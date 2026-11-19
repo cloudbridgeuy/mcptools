@@ -28,7 +28,7 @@ fn classify(error: &color_eyre::eyre::Report) -> Probe {
 }
 
 async fn probe(upstream: &Upstream) -> Probe {
-    match tokio::time::timeout(super::request_timeout(), super::Client::start(upstream)).await {
+    match tokio::time::timeout(super::startup_timeout(), super::Client::start(upstream)).await {
         Ok(Ok(client)) => {
             client.stop().await;
             Probe::Initialized

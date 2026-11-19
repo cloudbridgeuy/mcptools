@@ -79,7 +79,7 @@ pub struct Global {
         long,
         env = "MCPTOOLS_EXECUTE_TIMEOUT_SECS",
         global = true,
-        default_value_t = 30,
+        default_value_t = mcptools_core::config::DEFAULT_EXECUTE_TIMEOUT_SECS,
         value_name = "SECS",
         value_parser = clap::value_parser!(u64).range(1..)
     )]
@@ -170,6 +170,9 @@ fn main() -> Result<()> {
         .mut_subcommand("images", |images| images.args(hidden))
         .get_matches();
     let mut app = App::from_arg_matches(&matches)?;
+    if let Some(secs) = app.tool_timeout.tool_timeout_secs {
+        let _ = TOOL_TIMEOUT_SECS.set(secs);
+    }
     let defaulted =
         |name| matches.value_source(name) == Some(clap::parser::ValueSource::DefaultValue);
     if let SubCommands::MCP(ref mut mcp) = app.command {
@@ -200,7 +203,7 @@ fn main() -> Result<()> {
         }
         mcp.flags.discovery = resolved.discovery.unwrap_or(false);
         mcp.flags.code_mode = resolved.code_mode.unwrap_or(false);
-        app.global.execute_timeout_secs = resolved.execute_timeout_secs.unwrap_or(30);
+        app.global.execute_timeout_secs = resolved.execute_timeout();
         app.global.execute_memory_mb = resolved.execute_memory_mb.unwrap_or(64);
         app.global.execute_output_kb = resolved.execute_output_kb.unwrap_or(256);
     }
