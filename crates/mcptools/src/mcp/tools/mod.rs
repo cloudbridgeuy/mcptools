@@ -591,7 +591,7 @@ pub fn builtin_tools() -> Vec<Tool> {
         Tool {
             output_schema: schema::output_schema_for::<work_status::SnapshotSaveOutput>(),
             name: "work_status_snapshot_save".to_string(),
-            description: "Build the work_status report and save its item stages and flags as a named snapshot under the mcptools state directory (work-status/). name is 1-64 characters of A-Z, a-z, 0-9, _ or -; paths are rejected. Overwrites a snapshot of the same name. Pass the name as snapshot to work_status to see changes.".to_string(),
+            description: "Build the work_status report and save its item stages and flags as a named snapshot under the mcptools state directory (work-status/). name is 1-64 characters of A-Z, a-z, 0-9, _ or -; paths are rejected. Overwrites a snapshot of the same name. A degraded report (any sourceErrors, github status error, or an item with stage unknown) is refused with an error and the existing snapshot is kept; pass force: true to save it anyway (output degraded is then true, with degradedReasons). Pass the name as snapshot to work_status to see changes.".to_string(),
             input_schema: schema::input_schema_for::<work_status::SnapshotSaveArgs>(),
             summary: "Save a named work_status snapshot",
             kind: ToolKind::Write,

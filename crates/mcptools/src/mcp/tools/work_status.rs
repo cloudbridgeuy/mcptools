@@ -3,9 +3,9 @@ use mcptools_core::github as core_github;
 use mcptools_core::work_status::pr_keys_from_search;
 use mcptools_core::work_status::NaiveDate;
 use mcptools_core::work_status::{
-    as_of_from_unix_secs, author_search_args, build_report, jira_ticket, linear_ticket,
-    parse_as_of, snapshot_of, view_requests, GithubPr, PrInput, PrKey, Report, ReportInput,
-    Snapshot, SnapshotName, SourceError, TicketInput,
+    as_of_from_unix_secs, author_search_args, build_report, check_saveable, jira_ticket,
+    linear_ticket, parse_as_of, snapshot_of, view_requests, GithubPr, PrInput, PrKey, Report,
+    ReportInput, Snapshot, SnapshotName, SourceError, TicketInput,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -80,6 +80,8 @@ pub struct Args {
 #[serde(rename_all = "camelCase")]
 pub struct SnapshotSaveArgs {
     name: String,
+    #[serde(default)]
+    force: bool,
     #[serde(flatten)]
     query: Query,
 }
@@ -91,6 +93,10 @@ pub struct SnapshotSaveOutput {
     path: String,
     items: usize,
     source_errors: Vec<SourceError>,
+    #[serde(default)]
+    degraded: bool,
+    #[serde(default)]
+    degraded_reasons: Vec<String>,
 }
 
 fn invalid(message: impl ToString) -> JsonRpcError {
@@ -399,13 +405,35 @@ pub async fn handle_work_status_snapshot_save(
     let args: SnapshotSaveArgs = parse(arguments)?;
     SnapshotName::parse(&args.name).map_err(invalid)?;
     let report = report(&args.query, None, global).await?;
-    let snapshot = snapshot_of(&report);
-    let path = save_snapshot(&snapshot_dir()?, &args.name, &snapshot)?;
-    super::to_dual_result(SnapshotSaveOutput {
-        name: args.name,
+    let output = save_report(&snapshot_dir()?, &args.name, &report, args.force)?;
+    super::to_dual_result(output)
+}
+
+pub fn save_report(
+    dir: &Path,
+    name: &str,
+    report: &Report,
+    force: bool,
+) -> Result<SnapshotSaveOutput, JsonRpcError> {
+    let degraded_reasons = match check_saveable(report) {
+        Ok(()) => Vec::new(),
+        Err(reasons) if force => reasons,
+        Err(reasons) => {
+            return Err(invalid(format!(
+                "Snapshot {name} not saved: report is degraded ({}). The existing snapshot was kept. Pass force: true to save anyway.",
+                reasons.join("; ")
+            )))
+        }
+    };
+    let snapshot = snapshot_of(report);
+    let path = save_snapshot(dir, name, &snapshot)?;
+    Ok(SnapshotSaveOutput {
+        name: name.to_owned(),
         path: path.display().to_string(),
         items: snapshot.items.len(),
-        source_errors: report.source_errors,
+        source_errors: report.source_errors.clone(),
+        degraded: !degraded_reasons.is_empty(),
+        degraded_reasons,
     })
 }
 
@@ -446,6 +474,108 @@ mod tests {
             .map(|(repo, n)| json!({"number":n,"repository_url":format!("https://api.github.com/repos/{repo}")}))
             .collect();
         json!({"total_count":items.len(),"items":items})
+    }
+
+    fn report_with(source_errors: Vec<SourceError>, stage: Stage) -> Report {
+        let mut report = build_report(ReportInput {
+            tickets: vec![TicketInput {
+                source: Source::Linear,
+                key: "GUZ-9".into(),
+                url: "u".into(),
+                title: "T".into(),
+                status: "Todo".into(),
+                closed: false,
+                updated: "2026-11-10".into(),
+                pr_refs: Vec::new(),
+            }],
+            prs: Vec::new(),
+            source_errors,
+            as_of: NaiveDate::from_ymd_opt(2026, 11, 10).unwrap(),
+            stale_days: 7,
+            snapshot: None,
+        });
+        report.items[0].stage = stage;
+        report
+    }
+
+    fn degraded_report() -> Report {
+        report_with(
+            vec![SourceError {
+                source: "linear".into(),
+                scope: None,
+                message: "boom".into(),
+            }],
+            Stage::NoPr,
+        )
+    }
+
+    fn seeded(dir: &Path) -> Vec<u8> {
+        save_snapshot(dir, "daily", &snapshot()).unwrap();
+        std::fs::read(dir.join("daily.json")).unwrap()
+    }
+
+    #[test]
+    fn degraded_save_keeps_existing_snapshot_byte_identical() {
+        let root = tempfile::tempdir().unwrap();
+        let before = seeded(root.path());
+        let error = save_report(root.path(), "daily", &degraded_report(), false).unwrap_err();
+        assert!(error.message.contains("linear"), "{}", error.message);
+        assert!(error.message.contains("kept"), "{}", error.message);
+        assert_eq!(
+            std::fs::read(root.path().join("daily.json")).unwrap(),
+            before
+        );
+        assert_eq!(entries(root.path()), ["daily.json"]);
+    }
+
+    #[test]
+    fn unknown_stage_save_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let before = seeded(root.path());
+        let report = report_with(Vec::new(), Stage::Unknown);
+        assert!(save_report(root.path(), "daily", &report, false).is_err());
+        assert_eq!(
+            std::fs::read(root.path().join("daily.json")).unwrap(),
+            before
+        );
+    }
+
+    #[test]
+    fn forced_degraded_save_overwrites_and_says_degraded() {
+        let root = tempfile::tempdir().unwrap();
+        let before = seeded(root.path());
+        let output = save_report(root.path(), "daily", &degraded_report(), true).unwrap();
+        assert!(output.degraded);
+        assert!(!output.degraded_reasons.is_empty());
+        assert_ne!(
+            std::fs::read(root.path().join("daily.json")).unwrap(),
+            before
+        );
+    }
+
+    #[test]
+    fn healthy_save_overwrites_and_is_not_degraded() {
+        let root = tempfile::tempdir().unwrap();
+        let before = seeded(root.path());
+        let report = report_with(Vec::new(), Stage::NoPr);
+        let output = save_report(root.path(), "daily", &report, false).unwrap();
+        assert!(!output.degraded);
+        assert!(output.degraded_reasons.is_empty());
+        assert_ne!(
+            std::fs::read(root.path().join("daily.json")).unwrap(),
+            before
+        );
+    }
+
+    #[test]
+    fn snapshot_save_schema_exposes_force() {
+        let tools = super::super::registered_tools();
+        let tool = tools
+            .iter()
+            .find(|t| t.name == "work_status_snapshot_save")
+            .unwrap();
+        assert_eq!(tool.input_schema["properties"]["force"]["type"], "boolean");
+        assert!(tool.description.contains("force"));
     }
 
     #[tokio::test]

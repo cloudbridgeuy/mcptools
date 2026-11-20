@@ -583,6 +583,41 @@ fn matches_ticket(ticket: &TicketInput, pr: &PrInput) -> bool {
             .any(|k| k.eq_ignore_ascii_case(&ticket.key))
 }
 
+pub fn check_saveable(report: &Report) -> Result<(), Vec<String>> {
+    let mut reasons: Vec<String> = report
+        .source_errors
+        .iter()
+        .map(|e| match &e.scope {
+            Some(scope) => format!("source {} ({scope}) failed: {}", e.source, e.message),
+            None => format!("source {} failed: {}", e.source, e.message),
+        })
+        .collect();
+    if report.github.status == GithubState::Error {
+        reasons.push(format!(
+            "github status is error: {}",
+            report.github.message.as_deref().unwrap_or("no message")
+        ));
+    }
+    let unknown: Vec<&str> = report
+        .items
+        .iter()
+        .filter(|item| item.stage == Stage::Unknown)
+        .map(|item| item.key.as_str())
+        .collect();
+    if !unknown.is_empty() {
+        reasons.push(format!(
+            "{} item(s) with stage unknown: {}",
+            unknown.len(),
+            unknown.join(", ")
+        ));
+    }
+    if reasons.is_empty() {
+        Ok(())
+    } else {
+        Err(reasons)
+    }
+}
+
 pub fn snapshot_of(report: &Report) -> Snapshot {
     Snapshot {
         version: 1,
@@ -1098,5 +1133,72 @@ mod author_search_tests {
                 ("b/y".to_owned(), json!({"repo":"b/y","numbers":[7]})),
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod saveable_tests {
+    use super::*;
+
+    fn ticket() -> TicketInput {
+        TicketInput {
+            source: Source::Linear,
+            key: "GUZ-1".into(),
+            url: "https://linear.app/x/issue/GUZ-1".into(),
+            title: "T".into(),
+            status: "In Progress".into(),
+            closed: false,
+            updated: "2026-11-10".into(),
+            pr_refs: Vec::new(),
+        }
+    }
+
+    fn report_with(source_errors: Vec<SourceError>) -> Report {
+        build_report(ReportInput {
+            tickets: vec![ticket()],
+            prs: Vec::new(),
+            source_errors,
+            as_of: NaiveDate::from_ymd_opt(2026, 11, 10).unwrap(),
+            stale_days: 7,
+            snapshot: None,
+        })
+    }
+
+    fn error(source: &str) -> SourceError {
+        SourceError {
+            source: source.into(),
+            scope: None,
+            message: "boom".into(),
+        }
+    }
+
+    #[test]
+    fn healthy_report_is_saveable() {
+        assert_eq!(check_saveable(&report_with(Vec::new())), Ok(()));
+    }
+
+    #[test]
+    fn ticket_source_error_is_refused() {
+        let reasons = check_saveable(&report_with(vec![error("linear")])).unwrap_err();
+        assert!(reasons.iter().any(|r| r.contains("linear")), "{reasons:?}");
+    }
+
+    #[test]
+    fn github_error_status_is_refused() {
+        let mut report = report_with(Vec::new());
+        report.github = GithubStatus {
+            status: GithubState::Error,
+            message: Some("down".into()),
+        };
+        let reasons = check_saveable(&report).unwrap_err();
+        assert!(reasons.iter().any(|r| r.contains("down")), "{reasons:?}");
+    }
+
+    #[test]
+    fn unknown_stage_item_is_refused() {
+        let mut report = report_with(Vec::new());
+        report.items[0].stage = Stage::Unknown;
+        let reasons = check_saveable(&report).unwrap_err();
+        assert!(reasons.iter().any(|r| r.contains("GUZ-1")), "{reasons:?}");
     }
 }

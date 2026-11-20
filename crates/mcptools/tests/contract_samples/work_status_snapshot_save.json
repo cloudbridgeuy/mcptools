@@ -8,5 +8,7 @@
       "scope": "org/repo",
       "message": "missing scope"
     }
-  ]
+  ],
+  "degraded": true,
+  "degradedReasons": ["source github (org/repo) failed: missing scope"]
 }
