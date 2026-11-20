@@ -56,6 +56,9 @@ pub enum FindToolsOutput {
         #[serde(skip_serializing_if = "Option::is_none")]
         fallback_detail: Option<String>,
         usage: String,
+        #[schemars(skip)]
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        notices: Vec<String>,
     },
     Domain {
         domain: String,
@@ -64,6 +67,9 @@ pub enum FindToolsOutput {
     },
     Domains {
         domains: Vec<String>,
+        #[schemars(skip)]
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        notices: Vec<String>,
     },
 }
 
@@ -317,10 +323,30 @@ async fn query_with_verbose(
     code_mode: bool,
     verbose: bool,
 ) -> Result<FindToolsOutput, QueryError> {
+    query_with(
+        args,
+        code_mode,
+        verbose,
+        crate::gateway::auth_notices().await,
+    )
+    .await
+}
+
+async fn query_with(
+    args: FindToolsArgs,
+    code_mode: bool,
+    verbose: bool,
+    notices: Vec<String>,
+) -> Result<FindToolsOutput, QueryError> {
     let domains = list_domain_names();
-    let sel = decide(args, &domains)?;
+    let sel = decide(args, &domains).map_err(|error| match error {
+        QueryError::UnknownDomain(domain, valid) if !notices.is_empty() => {
+            QueryError::UnknownDomain(domain, format!("{valid}; {}", notices.join(" ")))
+        }
+        other => other,
+    })?;
     match sel {
-        Selector::ListDomains => Ok(FindToolsOutput::Domains { domains }),
+        Selector::ListDomains => Ok(FindToolsOutput::Domains { domains, notices }),
         Selector::Domain(d) => {
             let tools = list_domain(&d);
             let usage = usage_for(code_mode);
@@ -342,6 +368,7 @@ async fn query_with_verbose(
                 fallback: inner.fallback,
                 fallback_detail: inner.fallback_detail,
                 usage,
+                notices,
             })
         }
     }
@@ -518,9 +545,63 @@ mod find_tools_tests {
             fallback: inner.fallback,
             fallback_detail: inner.fallback_detail,
             usage: inner.usage,
+            notices: vec![],
         })
         .unwrap();
         assert_eq!(mcp_result["structuredContent"], shell_value);
+    }
+
+    fn notice() -> Vec<String> {
+        vec!["upstream remote needs login".to_owned()]
+    }
+
+    fn args(task: Option<&str>, list: bool) -> FindToolsArgs {
+        FindToolsArgs {
+            task: task.map(str::to_owned),
+            k: None,
+            domain: None,
+            list_domains: list.then_some(true),
+        }
+    }
+
+    #[tokio::test]
+    async fn list_domains_carries_auth_notices() {
+        let out = query_with(args(None, true), false, false, notice())
+            .await
+            .unwrap();
+        let FindToolsOutput::Domains { notices, .. } = out else {
+            panic!("expected domains");
+        };
+        assert_eq!(notices, notice());
+    }
+
+    #[tokio::test]
+    async fn rank_carries_auth_notices() {
+        let out = query_with(args(Some("close GUZ-22"), false), false, false, notice())
+            .await
+            .unwrap();
+        let FindToolsOutput::Rank { notices, .. } = out else {
+            panic!("expected rank");
+        };
+        assert_eq!(notices, notice());
+    }
+
+    #[tokio::test]
+    async fn unknown_domain_error_carries_auth_notices() {
+        let mut selector = args(None, false);
+        selector.domain = Some("remote".to_owned());
+        let error = query_with(selector, false, false, notice())
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("upstream remote needs login"));
+    }
+
+    #[tokio::test]
+    async fn clean_output_omits_notices_key() {
+        let out = query_with(args(None, true), false, false, vec![])
+            .await
+            .unwrap();
+        assert!(serde_json::to_value(out).unwrap().get("notices").is_none());
     }
 
     fn test_flags(code_mode: bool) -> super::super::ServeFlags {

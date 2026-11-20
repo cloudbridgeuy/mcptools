@@ -262,7 +262,7 @@ mcptools mcp catalog # Print the compact tool catalog (domain, name, summary)
 mcptools mcp declarations [NAME...] # Print TypeScript declarations for named tools (all tools without names)
 ```
 
-Call find_tools (task, --domain, or --list-domains). A domain list is how you prove a tool is absent. Read the declaration, call by name; same-domain follow-ups need no second find_tools. See [.claude/context/mcp-server.md#agent-loop](.claude/context/mcp-server.md#agent-loop) for the full loop.
+Call find_tools (task, --domain, or --list-domains). A domain list is how you prove a tool is absent. Read the declaration, call by name; same-domain follow-ups need no second find_tools. See [.claude/context/mcp-server.md#agent-loop](.claude/context/mcp-server.md#agent-loop) for the full loop. Upstream auth expired (call fails with "OAuth authentication failed", or `find_tools` returns `notices`): call `gateway_status`, then `gateway_login {name}` with `allowWrites`; the user approves in the browser; no restart.
 
 ## Setup Guides
 

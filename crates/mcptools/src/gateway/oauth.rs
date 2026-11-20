@@ -136,11 +136,9 @@ pub struct LoginRequired(String);
 
 impl std::fmt::Display for LoginRequired {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            formatter,
-            "OAuth authentication failed for {0}; run mcptools gateway login {0}",
-            self.0
-        )
+        formatter.write_str(&mcptools_core::gateway_status::login_required_message(
+            &self.0,
+        ))
     }
 }
 

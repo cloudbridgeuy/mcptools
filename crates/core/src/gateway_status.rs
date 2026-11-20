@@ -197,6 +197,36 @@ pub fn row(upstream: &Upstream, state: State) -> Row {
     }
 }
 
+pub fn login_hint(name: &str) -> String {
+    format!(
+        "call gateway_status, then gateway_login {{\"name\":\"{name}\"}} with allowWrites; the user approves in the browser; no restart needed. Fallback: run mcptools gateway login {name}"
+    )
+}
+
+pub fn login_required_message(name: &str) -> String {
+    format!(
+        "OAuth authentication failed for {name}; {}",
+        login_hint(name)
+    )
+}
+
+pub fn auth_notices(rows: &[Row], with_tools: &[String]) -> Vec<String> {
+    rows.iter()
+        .filter(|row| row.auth == AuthKind::Oauth)
+        .filter(|row| {
+            !matches!(row.state.as_str(), "ok" | "refreshable") || !with_tools.contains(&row.name)
+        })
+        .map(|row| {
+            format!(
+                "upstream {} is skipped or not logged in ({}); its tools are not absent: {}",
+                row.name,
+                row.state,
+                login_hint(&row.name)
+            )
+        })
+        .collect()
+}
+
 pub fn all_ok(rows: &[Row]) -> bool {
     rows.iter().all(|row| row.state == "ok")
 }
@@ -286,4 +316,64 @@ pub fn login_succeeded(results: &[(String, LoginResult)]) -> bool {
     results
         .iter()
         .all(|(_, result)| !matches!(result, LoginResult::Failed(_)))
+}
+
+#[cfg(test)]
+mod auth_message_tests {
+    use super::*;
+
+    fn row(name: &str, auth: AuthKind, state: &str) -> Row {
+        Row {
+            name: name.to_owned(),
+            transport: Transport::Http,
+            auth,
+            state: state.to_owned(),
+            reason: None,
+        }
+    }
+
+    #[test]
+    fn login_required_message_names_mcp_route_before_cli() {
+        let message = login_required_message("remote");
+        let mcp = message.find("gateway_status").unwrap();
+        let login = message.find("gateway_login").unwrap();
+        let cli = message.find("mcptools gateway login remote").unwrap();
+        assert!(message.starts_with("OAuth authentication failed for remote; "));
+        assert!(mcp < login && login < cli);
+        assert!(message.contains("allowWrites"));
+        assert!(message.contains("browser"));
+        assert!(message.contains("no restart"));
+    }
+
+    #[test]
+    fn login_hint_names_upstream_in_both_routes() {
+        let hint = login_hint("broken");
+        assert!(hint.contains("gateway_login {\"name\":\"broken\"}"));
+        assert!(hint.contains("run mcptools gateway login broken"));
+    }
+
+    #[test]
+    fn notices_flag_not_logged_in_expired_and_toolless_oauth_upstreams() {
+        let rows = [
+            row("a", AuthKind::Oauth, "not_logged_in"),
+            row("b", AuthKind::Oauth, "expired"),
+            row("c", AuthKind::Oauth, "ok"),
+            row("d", AuthKind::Oauth, "refreshable"),
+            row("e", AuthKind::Header, "ok"),
+        ];
+        let with_tools = vec!["b".to_owned(), "d".to_owned(), "e".to_owned()];
+        let notices = auth_notices(&rows, &with_tools);
+        assert_eq!(notices.len(), 3, "{notices:?}");
+        for (notice, name) in notices.iter().zip(["a", "b", "c"]) {
+            assert!(notice.contains(&format!("upstream {name}")), "{notice}");
+            assert!(notice.contains("gateway_login"), "{notice}");
+            assert!(notice.contains("not absent"), "{notice}");
+        }
+    }
+
+    #[test]
+    fn notices_empty_when_every_oauth_upstream_is_healthy() {
+        let rows = [row("c", AuthKind::Oauth, "ok")];
+        assert!(auth_notices(&rows, &["c".to_owned()]).is_empty());
+    }
 }

@@ -125,7 +125,7 @@ pub fn startup_catalog(
                     StartupFailure::Headers(reason) => reason,
                 };
                 let hint = if upstream.auth.as_deref() == Some("oauth") {
-                    format!("; run mcptools gateway login {}", upstream.prefix)
+                    format!("; {}", crate::gateway_status::login_hint(&upstream.prefix))
                 } else {
                     String::new()
                 };
@@ -615,6 +615,12 @@ mod tests {
             assert!(catalog.cacheable.is_none());
             assert_eq!(catalog.warnings.len(), 1);
             assert!(catalog.warnings[0].contains("run mcptools gateway login broken"));
+            let warning = &catalog.warnings[0];
+            assert!(
+                warning.find("gateway_login {\"name\":\"broken\"}").unwrap()
+                    < warning.find("run mcptools gateway login broken").unwrap()
+            );
+            assert!(warning.contains("allowWrites") && warning.contains("no restart"));
             assert!(!catalog.warnings[0].contains("secret-value"));
         }
     }

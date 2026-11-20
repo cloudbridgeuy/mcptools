@@ -89,6 +89,19 @@ pub async fn login(name: &str) -> Result<mcptools_core::gateway_login::LoginOutp
     login::start(name).await
 }
 
+pub async fn auth_notices() -> Vec<String> {
+    let Some(gateway) = GATEWAY.get() else {
+        return Vec::new();
+    };
+    let with_tools: Vec<String> = gateway
+        .tools()
+        .iter()
+        .filter_map(|tool| upstream_name(tool.upstream))
+        .collect();
+    let rows = status::collect(&gateway.config, false).await;
+    mcptools_core::gateway_status::auth_notices(&rows, &with_tools)
+}
+
 async fn reconnect(name: &str) -> Result<()> {
     let gateway = GATEWAY
         .get()

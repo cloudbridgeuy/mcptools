@@ -673,6 +673,7 @@ Direct `tools/call` extracts and removes `allowWrites` and `allowSpend` before t
 4. For a same-domain follow-up (e.g. `jira_comment_list` then `jira_comment_update`), call the follow-up tool directly; do not call `find_tools` again.
 5. `find_tools` is advisory: it never dispatches a tool, and Jev is consulted only inside `find_tools` itself, never in front of or around any other tool call.
 6. In discovery mode, call the tool through `call_tool({ name, input })`; it is listed beside `find_tools`.
+7. Upstream auth expired: an upstream call fails with "OAuth authentication failed for NAME", or `find_tools` returns a `notices` entry (or an unknown-domain error lists one) for an upstream that is skipped or not logged in. Its tools are not absent. Call `gateway_status`, then `gateway_login {name}` with `allowWrites: true`; the user approves in the browser; no harness restart. Fallback: `mcptools gateway login NAME`.
 
 ## Discovery mode
 
