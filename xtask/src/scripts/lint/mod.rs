@@ -82,8 +82,8 @@ const CHECKS: &[Check] = &[
     Check {
         id: CheckId::Machete,
         name: "cargo machete",
-        program: "cargo-machete",
-        args: &[],
+        program: "cargo",
+        args: &["machete"],
         optional: true,
     },
     Check {
