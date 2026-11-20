@@ -19,16 +19,24 @@ fn identity(pid: u32) -> Option<ProcessIdentity> {
             "-o",
             "lstart=",
             "-o",
+            "stat=",
+            "-o",
             "command=",
         ])
         .output()
         .unwrap();
     let line = String::from_utf8(output.stdout).unwrap();
     let line = line.trim_start();
+    let started = line.get(..24)?.trim().to_owned();
+    let rest = line.get(24..)?.trim_start();
+    let (state, command) = rest.split_once(char::is_whitespace)?;
+    if state.starts_with('Z') {
+        return None;
+    }
     Some(ProcessIdentity {
         pid,
-        started: line.get(..24)?.trim().to_owned(),
-        command: line.get(24..)?.trim().to_owned(),
+        started,
+        command: command.trim().to_owned(),
     })
 }
 
@@ -278,4 +286,29 @@ async fn reaper_is_hidden_from_help_and_mcp_tools() {
     assert!(response["result"]["tools"].is_array(), "{response}");
     assert!(!response.to_string().contains("chrome_reaper"));
     assert!(!response.to_string().contains("chrome-reaper"));
+}
+
+#[test]
+fn unreaped_killed_process_is_not_alive() {
+    let mut child = Command::new("sleep").arg("60").spawn().unwrap();
+    let pid = child.id();
+    child.kill().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let output = Command::new("ps")
+            .args(["-p", &pid.to_string(), "-o", "stat="])
+            .output()
+            .unwrap();
+        if String::from_utf8_lossy(&output.stdout)
+            .trim()
+            .starts_with('Z')
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{pid} never became a zombie");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let alive = identity(pid);
+    let _ = child.wait();
+    assert!(alive.is_none(), "zombie {pid} counted as alive: {alive:?}");
 }
