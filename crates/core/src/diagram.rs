@@ -187,7 +187,7 @@ const MAX_WIDTH: f64 = 560.0;
 const CHAR_WIDTH: f64 = 11.0;
 const LINE_HEIGHT: f64 = 28.0;
 const PADDING_X: f64 = 40.0;
-const PADDING_Y: f64 = 40.0;
+const PADDING_Y: f64 = 52.0;
 const COLUMN_GAP: f64 = 80.0;
 const ROW_GAP: f64 = 60.0;
 
@@ -597,6 +597,20 @@ mod tests {
         assert_eq!(text_size(&"次".repeat(20)), text_size(&"a".repeat(40)));
         assert!(text_size("café\n次").0 >= 260.0);
         assert!(text_size(&"次".repeat(30)).0 > text_size(&"a".repeat(30)).0);
+    }
+
+    #[test]
+    fn multi_line_labels_keep_vertical_padding_of_single_line() {
+        let single_padding = text_size("one").1 - LINE_HEIGHT;
+        for rows in [3, 4] {
+            let label = vec!["line"; rows].join("\n");
+            let padding = text_size(&label).1 - rows as f64 * LINE_HEIGHT;
+            assert!(
+                padding >= single_padding,
+                "{rows} rows: {padding} < {single_padding}"
+            );
+        }
+        assert_eq!(text_size("one").1, MIN_HEIGHT);
     }
 
     #[test]

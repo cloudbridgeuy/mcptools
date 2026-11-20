@@ -221,7 +221,7 @@ pub fn builtin_tools() -> Vec<Tool> {
         },
         Tool {
             name: "plan_png".into(),
-            description: "Return {path}, the absolute path of the latest saved plan PNG. Read-only: does not render or write an image. Missing PNG files fail.".into(),
+            description: "Return {path}, the absolute path of the latest plan PNG. If the PNG is missing or older than the board, renders it in headless Chrome 156+ (~3-5 s) and writes latest.png.".into(),
             summary: "Get the absolute path of the latest saved plan PNG",
             kind: ToolKind::Read,
             destructive: false,
@@ -1920,6 +1920,16 @@ mod catalog_tests {
     #[test]
     fn registry_tool_count_matches_expected() {
         assert_eq!(super::registered_tools().len(), 120);
+    }
+
+    #[test]
+    fn plan_png_description_mentions_rendering() {
+        let tool = super::registered_tools()
+            .into_iter()
+            .find(|tool| tool.name == "plan_png")
+            .unwrap();
+        assert!(tool.description.contains("renders"), "{}", tool.description);
+        assert!(!tool.description.contains("does not render"));
     }
 
     const FIND_TOOLS_BUDGET_CHARS: usize = 2400;
