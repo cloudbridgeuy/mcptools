@@ -1,6 +1,7 @@
 use crate::prelude::*;
 use mcptools_core::chrome::{
-    orphaned_and_ours, recorded_chrome_matches, ChromeRecord, ProcessIdentity,
+    is_running, orphaned_and_ours, parse_process_line, recorded_chrome_matches, ChromeRecord,
+    ProcessEntry, ProcessIdentity,
 };
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -25,28 +26,13 @@ fn directory() -> Result<PathBuf> {
 }
 
 pub(crate) fn inspect(pid: u32) -> Result<Option<ProcessIdentity>> {
-    Ok(inspect_with_parent(pid)?.map(|(process, _)| process))
-}
-
-fn inspect_with_parent(pid: u32) -> Result<Option<(ProcessIdentity, u32)>> {
     if pid <= 1 {
         return Ok(None);
     }
     let output = Command::new("ps")
         .env("LC_ALL", "C")
-        .args([
-            "-ww",
-            "-p",
-            &pid.to_string(),
-            "-o",
-            "ppid=",
-            "-o",
-            "lstart=",
-            "-o",
-            "stat=",
-            "-o",
-            "command=",
-        ])
+        .args(["-ww", "-p", &pid.to_string()])
+        .args(PROCESS_COLUMNS)
         .output()?;
     if !output.status.success() {
         if output.status.code() == Some(1) && output.stdout.is_empty() {
@@ -54,35 +40,29 @@ fn inspect_with_parent(pid: u32) -> Result<Option<(ProcessIdentity, u32)>> {
         }
         return Err(eyre!("Cannot inspect process {pid}"));
     }
-    let output = String::from_utf8(output.stdout)?;
-    let (parent, line) = output
-        .trim_start()
-        .split_once(char::is_whitespace)
-        .ok_or_else(|| eyre!("Missing process parent"))?;
-    let parent = parent.parse()?;
-    let line = line.trim_start();
-    let started = line
-        .get(..24)
-        .ok_or_else(|| eyre!("Missing process start time"))?
-        .trim();
-    let rest = line
-        .get(24..)
-        .ok_or_else(|| eyre!("Missing process command"))?
-        .trim_start();
-    let (state, command) = rest
-        .split_once(char::is_whitespace)
-        .ok_or_else(|| eyre!("Missing process state"))?;
-    if state.starts_with('Z') {
-        return Ok(None);
+    let entry = parse_process_line(&String::from_utf8(output.stdout)?)
+        .filter(|entry| entry.identity.pid == pid)
+        .ok_or_else(|| eyre!("Cannot parse process {pid}"))?;
+    Ok((!entry.zombie).then_some(entry.identity))
+}
+
+const PROCESS_COLUMNS: [&str; 10] = [
+    "-o", "pid=", "-o", "ppid=", "-o", "lstart=", "-o", "stat=", "-o", "command=",
+];
+
+fn snapshot() -> Result<Vec<ProcessEntry>> {
+    let output = Command::new("ps")
+        .env("LC_ALL", "C")
+        .arg("-axww")
+        .args(PROCESS_COLUMNS)
+        .output()?;
+    if !output.status.success() {
+        return Err(eyre!("Cannot list processes"));
     }
-    Ok(Some((
-        ProcessIdentity {
-            pid,
-            started: started.into(),
-            command: command.trim().into(),
-        },
-        parent,
-    )))
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(parse_process_line)
+        .collect())
 }
 
 fn chrome_process(record: &ChromeRecord) -> Result<Option<ProcessIdentity>> {
@@ -207,38 +187,32 @@ pub(crate) fn signal(process: &ProcessIdentity, name: &str) -> Result<()> {
 }
 
 pub(crate) fn process_tree(chrome: &ProcessIdentity) -> Result<Vec<ProcessIdentity>> {
-    let output = Command::new("ps")
-        .args(["-ax", "-o", "pid=", "-o", "ppid="])
-        .output()?;
-    if !output.status.success() {
-        return Err(eyre!("Cannot inspect Chrome descendants"));
-    }
-    let edges: Vec<(u32, u32)> = String::from_utf8(output.stdout)?
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.split_whitespace();
-            Some((fields.next()?.parse().ok()?, fields.next()?.parse().ok()?))
-        })
+    Ok(mcptools_core::chrome::process_tree(chrome, &snapshot()?))
+}
+
+fn signal_running(processes: &[ProcessIdentity], name: &str) -> Result<()> {
+    let table = snapshot()?;
+    let targets: Vec<String> = processes
+        .iter()
+        .rev()
+        .filter(|process| is_running(&table, process))
+        .map(|process| process.pid.to_string())
         .collect();
-    let mut processes = vec![chrome.clone()];
-    let mut index = 0;
-    while index < processes.len() {
-        let parent = processes[index].clone();
-        if inspect(parent.pid)?.as_ref() == Some(&parent) {
-            for (pid, _) in edges.iter().filter(|(_, ppid)| *ppid == parent.pid) {
-                if let Some((child, parent_pid)) = inspect_with_parent(*pid)? {
-                    if parent_pid == parent.pid
-                        && inspect(parent.pid)?.as_ref() == Some(&parent)
-                        && !processes.iter().any(|process| process.pid == child.pid)
-                    {
-                        processes.push(child);
-                    }
-                }
-            }
-        }
-        index += 1;
+    if targets.is_empty() {
+        return Ok(());
     }
-    Ok(processes)
+    if !Command::new("kill")
+        .arg(name)
+        .args(&targets)
+        .output()?
+        .status
+        .success()
+    {
+        for process in processes.iter().rev() {
+            signal(process, name)?;
+        }
+    }
+    Ok(())
 }
 
 fn terminate_tree(record: &ChromeRecord, chrome: &ProcessIdentity) -> Result<()> {
@@ -255,14 +229,9 @@ fn terminate_tree(record: &ChromeRecord, chrome: &ProcessIdentity) -> Result<()>
     while Instant::now() < deadline && inspect(chrome.pid)?.as_ref() == Some(chrome) {
         std::thread::sleep(Duration::from_millis(25));
     }
-    for process in processes.iter().rev() {
-        signal(process, "-TERM")?;
-    }
+    signal_running(&processes, "-TERM")?;
     std::thread::sleep(Duration::from_millis(100));
-    for process in processes.iter().rev() {
-        signal(process, "-KILL")?;
-    }
-    Ok(())
+    signal_running(&processes, "-KILL")
 }
 
 fn remove_record(path: &Path, record: &ChromeRecord) -> Result<()> {

@@ -81,7 +81,7 @@ fn wait_gone(pid: u32) {
     }
 }
 
-async fn sigkill_reaps_chrome(test: &str, stop_chrome: bool) {
+async fn sigkill_reaps_chrome(test: &str, stop_chrome: bool, ps_delay: Option<&str>) {
     use std::os::unix::fs::PermissionsExt;
     let Some(binary) = chrome(test) else {
         return;
@@ -91,6 +91,19 @@ async fn sigkill_reaps_chrome(test: &str, stop_chrome: bool) {
     let wrapper = data.path().join("chrome");
     std::fs::write(&wrapper, "#!/bin/sh\nif [ \"$1\" != \"--version\" ]; then echo $$ > \"$MD_BROWSER_LAUNCH_LOG\"; fi\nexec \"$MD_BROWSER_BINARY\" \"$@\"\n").unwrap();
     std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut path = std::env::var("PATH").unwrap();
+    if let Some(delay) = ps_delay {
+        let bin = data.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let ps = bin.join("ps");
+        std::fs::write(
+            &ps,
+            format!("#!/bin/sh\nsleep {delay}\nexec /bin/ps \"$@\"\n"),
+        )
+        .unwrap();
+        std::fs::set_permissions(&ps, std::fs::Permissions::from_mode(0o700)).unwrap();
+        path = format!("{}:{path}", bin.display());
+    }
     let stub = MockServer::start().await;
     Mock::given(wiremock::matchers::method("GET"))
         .respond_with(
@@ -103,6 +116,7 @@ async fn sigkill_reaps_chrome(test: &str, stop_chrome: bool) {
         ("CHROME", wrapper.to_str().unwrap()),
         ("MD_BROWSER_BINARY", binary.to_str().unwrap()),
         ("MD_BROWSER_LAUNCH_LOG", pidfile.to_str().unwrap()),
+        ("PATH", &path),
     ])
     .unwrap();
     let result = server
@@ -161,7 +175,7 @@ async fn sigkill_reaps_chrome(test: &str, stop_chrome: bool) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sigkill_reaps_chrome_within_three_seconds() {
-    sigkill_reaps_chrome("sigkill_reaps_chrome_within_three_seconds", false).await;
+    sigkill_reaps_chrome("sigkill_reaps_chrome_within_three_seconds", false, None).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -169,6 +183,17 @@ async fn sigkill_escalates_for_stopped_chrome_within_three_seconds() {
     sigkill_reaps_chrome(
         "sigkill_escalates_for_stopped_chrome_within_three_seconds",
         true,
+        None,
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sigkill_escalates_for_stopped_chrome_within_three_seconds_when_ps_is_slow() {
+    sigkill_reaps_chrome(
+        "sigkill_escalates_for_stopped_chrome_within_three_seconds_when_ps_is_slow",
+        true,
+        Some("0.05"),
     )
     .await;
 }

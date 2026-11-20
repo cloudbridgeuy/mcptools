@@ -50,9 +50,110 @@ pub fn recorded_chrome_matches(record: &ChromeRecord, chrome: Option<&ProcessIde
             .is_none_or(|recorded| recorded == chrome)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProcessEntry {
+    pub identity: ProcessIdentity,
+    pub parent: u32,
+    pub zombie: bool,
+}
+
+pub fn parse_process_line(line: &str) -> Option<ProcessEntry> {
+    let (pid, rest) = line.trim_start().split_once(char::is_whitespace)?;
+    let (parent, rest) = rest.trim_start().split_once(char::is_whitespace)?;
+    let rest = rest.trim_start();
+    let started = rest.get(..24)?.trim();
+    let (state, command) = rest
+        .get(24..)?
+        .trim_start()
+        .split_once(char::is_whitespace)?;
+    Some(ProcessEntry {
+        identity: ProcessIdentity {
+            pid: pid.parse().ok()?,
+            started: started.into(),
+            command: command.trim().into(),
+        },
+        parent: parent.parse().ok()?,
+        zombie: state.starts_with('Z'),
+    })
+}
+
+pub fn is_running(table: &[ProcessEntry], process: &ProcessIdentity) -> bool {
+    table
+        .iter()
+        .any(|entry| !entry.zombie && &entry.identity == process)
+}
+
+pub fn process_tree(root: &ProcessIdentity, table: &[ProcessEntry]) -> Vec<ProcessIdentity> {
+    let mut processes = vec![root.clone()];
+    if !is_running(table, root) {
+        return processes;
+    }
+    let mut index = 0;
+    while index < processes.len() {
+        let parent = processes[index].pid;
+        for entry in table {
+            if entry.parent == parent
+                && !entry.zombie
+                && !processes
+                    .iter()
+                    .any(|process| process.pid == entry.identity.pid)
+            {
+                processes.push(entry.identity.clone());
+            }
+        }
+        index += 1;
+    }
+    processes
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn entry(pid: u32, parent: u32, state: &str) -> ProcessEntry {
+        parse_process_line(&format!(
+            "{pid:>6} {parent:>6} Fri Nov 20 16:31:53 2026     {state}   chrome --flag {pid}"
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn process_line_parses_identity_parent_and_zombie_state() {
+        let parsed = entry(42, 7, "Ss");
+        assert_eq!(parsed.identity.pid, 42);
+        assert_eq!(parsed.parent, 7);
+        assert_eq!(parsed.identity.started, "Fri Nov 20 16:31:53 2026");
+        assert_eq!(parsed.identity.command, "chrome --flag 42");
+        assert!(!parsed.zombie);
+        assert!(entry(42, 7, "Z").zombie);
+        assert_eq!(parse_process_line(""), None);
+        assert_eq!(parse_process_line("42 7 short"), None);
+    }
+
+    #[test]
+    fn process_tree_walks_running_descendants_from_one_snapshot() {
+        let table = vec![
+            entry(10, 1, "S"),
+            entry(11, 10, "S"),
+            entry(12, 11, "S"),
+            entry(13, 10, "Z"),
+            entry(14, 1, "S"),
+        ];
+        let pids: Vec<u32> = process_tree(&table[0].identity, &table)
+            .iter()
+            .map(|process| process.pid)
+            .collect();
+        assert_eq!(pids, [10, 11, 12]);
+        assert!(!is_running(&table, &table[3].identity));
+    }
+
+    #[test]
+    fn process_tree_of_reused_root_pid_has_no_descendants() {
+        let table = vec![entry(10, 1, "S"), entry(11, 10, "S")];
+        let mut root = table[0].identity.clone();
+        root.started = "Thu Nov 19 10:00:00 2026".into();
+        assert_eq!(process_tree(&root, &table), [root]);
+    }
 
     fn record() -> ChromeRecord {
         ChromeRecord {
