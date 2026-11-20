@@ -89,6 +89,16 @@ pub struct Global {
 
     #[clap(
         long,
+        env = "MCPTOOLS_EXECUTE_MAX_TIMEOUT_SECS",
+        global = true,
+        default_value_t = mcptools_core::config::DEFAULT_EXECUTE_MAX_TIMEOUT_SECS,
+        value_name = "SECS",
+        value_parser = clap::value_parser!(u64).range(1..)
+    )]
+    pub execute_max_timeout_secs: u64,
+
+    #[clap(
+        long,
         env = "MCPTOOLS_EXECUTE_MEMORY_MB",
         global = true,
         default_value_t = 64,
@@ -109,9 +119,12 @@ pub struct Global {
 }
 
 impl Global {
-    pub fn sandbox_limits(&self) -> Limits {
+    pub fn sandbox_limits(&self, requested_timeout_secs: Option<u64>) -> Limits {
+        let timeout_secs = requested_timeout_secs
+            .unwrap_or(self.execute_timeout_secs)
+            .min(self.execute_max_timeout_secs);
         Limits {
-            timeout: Duration::from_secs(self.execute_timeout_secs),
+            timeout: Duration::from_secs(timeout_secs),
             memory_bytes: (self.execute_memory_mb * 1024 * 1024) as usize,
             output_bytes: (self.execute_output_kb * 1024) as usize,
         }
@@ -191,6 +204,8 @@ fn main() -> Result<()> {
             .then_some(mcp.flags.code_mode),
             execute_timeout_secs: (!defaulted("execute_timeout_secs"))
                 .then_some(app.global.execute_timeout_secs),
+            execute_max_timeout_secs: (!defaulted("execute_max_timeout_secs"))
+                .then_some(app.global.execute_max_timeout_secs),
             tool_timeout_secs: app.tool_timeout.tool_timeout_secs,
             execute_memory_mb: (!defaulted("execute_memory_mb"))
                 .then_some(app.global.execute_memory_mb),
@@ -210,6 +225,7 @@ fn main() -> Result<()> {
         mcp.flags.discovery = resolved.discovery.unwrap_or(false);
         mcp.flags.code_mode = resolved.code_mode.unwrap_or(false);
         app.global.execute_timeout_secs = resolved.execute_timeout();
+        app.global.execute_max_timeout_secs = resolved.execute_max_timeout();
         app.global.execute_memory_mb = resolved.execute_memory_mb.unwrap_or(64);
         app.global.execute_output_kb = resolved.execute_output_kb.unwrap_or(256);
     }
@@ -311,7 +327,7 @@ mod tests {
         ])
         .unwrap();
 
-        let limits = global.sandbox_limits();
+        let limits = global.sandbox_limits(None);
         assert_eq!(limits.timeout, Duration::from_secs(5));
         assert_eq!(limits.memory_bytes, 2 * 1024 * 1024);
         assert_eq!(limits.output_bytes, 3 * 1024);
@@ -321,7 +337,7 @@ mod tests {
     fn sandbox_limits_without_flags_are_default() {
         let limits = Global::try_parse_from(["mcptools"])
             .unwrap()
-            .sandbox_limits();
+            .sandbox_limits(None);
         let default = Limits::default();
         assert_eq!(limits.timeout, default.timeout);
         assert_eq!(limits.memory_bytes, default.memory_bytes);

@@ -52,6 +52,8 @@ pub struct InitializeResult {
     pub capabilities: ServerCapabilities,
     #[serde(rename = "serverInfo")]
     pub server_info: ServerInfo,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -146,7 +148,9 @@ pub fn to_dual_result_projected(
     to_dual_result(projected)
 }
 
-pub fn handle_initialize() -> Result<serde_json::Value, JsonRpcError> {
+pub const CODE_MODE_INSTRUCTIONS: &str = "Plan the whole task first, then write one script and run it with execute; do not chain single call_tool calls. Poll or wait inside the script with setTimeout (timeoutSecs raises the limit). Use find_tools for tool names and shapes. Read errors to self-correct: did-you-mean names the right tool, denied needs allowWrites or allowSpend.";
+
+pub fn handle_initialize(flags: ServeFlags) -> Result<serde_json::Value, JsonRpcError> {
     let result = InitializeResult {
         protocol_version: "2025-06-18".to_string(),
         capabilities: ServerCapabilities {
@@ -157,6 +161,7 @@ pub fn handle_initialize() -> Result<serde_json::Value, JsonRpcError> {
             name: "mcptools".to_string(),
             version: env!("MCPTOOLS_VERSION").to_string(),
         },
+        instructions: flags.code_mode.then(|| CODE_MODE_INSTRUCTIONS.to_string()),
     };
 
     serde_json::to_value(result).map_err(|e| JsonRpcError {
@@ -2387,6 +2392,7 @@ mod declaration_tests {
         let global = crate::Global {
             verbose: false,
             execute_timeout_secs: 30,
+            execute_max_timeout_secs: 1800,
             execute_memory_mb: 64,
             execute_output_kb: 256,
         };

@@ -66,7 +66,7 @@ Unknown sections and keys fail validation. CLI flags and per-call arguments over
 | `[general].verbose` | `MCPTOOLS_VERBOSE` |
 | `[mcp].discovery`, `code_mode` | `MCPTOOLS_DISCOVERY`, `MCPTOOLS_CODE_MODE` |
 | `[mcp].tool_timeout_secs` | `MCPTOOLS_TOOL_TIMEOUT_SECS` |
-| `[mcp].execute_timeout_secs`, `execute_memory_mb`, `execute_output_kb` | `MCPTOOLS_EXECUTE_TIMEOUT_SECS`, `MCPTOOLS_EXECUTE_MEMORY_MB`, `MCPTOOLS_EXECUTE_OUTPUT_KB` |
+| `[mcp].execute_timeout_secs`, `execute_max_timeout_secs`, `execute_memory_mb`, `execute_output_kb` | `MCPTOOLS_EXECUTE_TIMEOUT_SECS`, `MCPTOOLS_EXECUTE_MAX_TIMEOUT_SECS`, `MCPTOOLS_EXECUTE_MEMORY_MB`, `MCPTOOLS_EXECUTE_OUTPUT_KB` |
 | `[mcp].deny_tools`, `tool_classes` | None (file only) |
 | `[diagram].host`, `port`, `share_seconds`, `ttl_seconds`, `idle_check_seconds`, `idle_grace_seconds` | Corresponding `MCPTOOLS_DIAGRAM_*` variables |
 | `[md].timeout` | `MD_TIMEOUT` |
@@ -506,7 +506,7 @@ Jev also reads `[jev]` fields `provider`, `endpoint`, `model`, and `api_key` fro
 
 | Tool | Description |
 |------|-------------|
-| `execute` | Run JavaScript in a sandbox that binds the tools `find_tools` returns |
+| `execute` | Default runner: one JavaScript script in a sandbox that binds the tools `find_tools` returns; supports `setTimeout`/`setInterval` for polling and optional `timeoutSecs` |
 
 Inputs:
 
@@ -640,7 +640,7 @@ warning goes to stderr and the saved file records `export_error`.
 
 Error names:
 
-- `TimeoutError` — the run exceeded `--execute-timeout-secs`
+- `TimeoutError` — the run exceeded `--execute-timeout-secs` (default 600), or the per-call `timeoutSecs` capped by `--execute-max-timeout-secs` (default 1800)
 - `OutputLimitError` — the logs and result exceeded `--execute-output-kb`
 - JavaScript error names pass through unchanged (`TypeError`, `Error`, and so
   on); memory exhaustion surfaces as `InternalError`
@@ -829,3 +829,7 @@ is denied by operator configuration. `tool_classes` forces a class (`write` or
 `spend`) for a tool; a class can only tighten, never lower, the built-in class.
 Names are the canonical bound names (gateway tools use the prefixed name). The
 file is read on each `execute` and `call_tool` run.
+
+## Server instructions
+
+In code mode, `initialize` returns short `instructions`: plan the task, write one `execute` script, poll with `setTimeout`, and use did-you-mean and denied errors to self-correct. Other modes send none.

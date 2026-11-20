@@ -3,7 +3,7 @@ use crate::sandbox;
 use mcptools_core::sandbox::execute_output;
 use mcptools_core::trace::{Grants, Origin};
 
-pub const DESCRIPTION: &str = r#"Runs JavaScript in a sandbox to chain many tool calls in one round trip; for a single call use call_tool, e.g. `await tools.mcptools.call_tool({ name: "linear_issue_list", input: { team: "GUZ" } })`. Inside the code string, each find_tools declaration is an async global named after the tool, e.g. `const r = await jira_search({ jql: "..." })`; one fresh sandbox per call. Not bound in the outer Code Mode scope (only find_tools, execute, call_tool): calling one there is a ReferenceError, not a TTL or expiry. console.log lines return as logs; the final expression or top-level return value is the result. Every tool is bound; each call is checked against the run's grants (write tools need allowWrites, spend tools allowSpend), and a refused call throws kind "denied". Typos run only a unique read match; write or spend matches throw did-you-mean."#;
+pub const DESCRIPTION: &str = r#"Default tool runner: one JavaScript script does the whole task. Use it for anything beyond a single call: chaining, loops, and waiting or polling (`await new Promise(r => setTimeout(r, 20000))`) instead of repeated calls and shell sleeps. Each find_tools declaration is an async global named after the tool, e.g. `await jira_search({ jql: "..." })`; one fresh sandbox per call. console.log lines return as logs; the final expression or top-level return is the result. timeoutSecs raises the run limit up to the server cap. Write tools need allowWrites, spend tools allowSpend; a refusal throws kind "denied". Typos run only a unique read match; write or spend matches throw did-you-mean."#;
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct ExecuteArgs {
@@ -15,6 +15,9 @@ pub struct ExecuteArgs {
     #[serde(rename = "allowSpend", default)]
     #[schemars(description = "Permits spend tools to run.")]
     pub allow_spend: bool,
+    #[serde(rename = "timeoutSecs", default)]
+    #[schemars(description = "Run limit in seconds (min 1), capped by the server maximum.")]
+    pub timeout_secs: Option<u64>,
 }
 
 pub async fn handle_execute(
@@ -28,6 +31,13 @@ pub async fn handle_execute(
             message: format!("Invalid params: {e}"),
             data: None,
         })?;
+    if args.timeout_secs == Some(0) {
+        return Err(JsonRpcError {
+            code: -32602,
+            message: "Invalid params: timeoutSecs must be at least 1".into(),
+            data: None,
+        });
+    }
     let tools = registered_tools();
     let names = aliases::extend_bindings(
         sandbox::bindings::bound_names(&tools, &[ToolKind::Read, ToolKind::Write, ToolKind::Spend]),
@@ -42,7 +52,7 @@ pub async fn handle_execute(
     );
     let run = sandbox::run(
         &args.code,
-        global.sandbox_limits(),
+        global.sandbox_limits(args.timeout_secs),
         sandbox::Bindings {
             names,
             global: global.clone(),
@@ -467,6 +477,61 @@ mod tests {
         assert_eq!(attempts[0]["outcome"], "denied");
         assert_eq!(attempts[0]["required_permission"], "write");
     }
+
+    #[test]
+    fn description_makes_execute_the_default_and_mentions_waiting() {
+        assert!(!DESCRIPTION.contains("for a single call use call_tool"));
+        assert!(DESCRIPTION.contains("setTimeout"));
+        assert!(DESCRIPTION.contains("timeoutSecs"));
+        assert!(DESCRIPTION.to_lowercase().contains("default"));
+        assert!(super::super::call_tool::DESCRIPTION.contains("one-off"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn timeout_secs_overrides_default_timeout() {
+        let global = global_with(&["--execute-timeout-secs", "30"]);
+        let executed = call(
+            "execute",
+            json!({"code": "await new Promise(r => setTimeout(r, 4000)); 1", "timeoutSecs": 1}),
+            &global,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            executed["structuredContent"]["error"]["name"],
+            json!("TimeoutError")
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn timeout_secs_is_capped_by_max_timeout() {
+        let global = global_with(&[
+            "--execute-timeout-secs",
+            "30",
+            "--execute-max-timeout-secs",
+            "1",
+        ]);
+        let executed = call(
+            "execute",
+            json!({"code": "await new Promise(r => setTimeout(r, 4000)); 1", "timeoutSecs": 20}),
+            &global,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            executed["structuredContent"]["error"]["name"],
+            json!("TimeoutError")
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn timeout_secs_zero_is_invalid() {
+        let global = global_with(&[]);
+        let error = call("execute", json!({"code": "1", "timeoutSecs": 0}), &global)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, -32602);
+    }
 }
 
 #[cfg(test)]
@@ -479,6 +544,7 @@ mod typo_tests {
         crate::Global {
             verbose: false,
             execute_timeout_secs: 30,
+            execute_max_timeout_secs: 1800,
             execute_memory_mb: 64,
             execute_output_kb: 256,
         }

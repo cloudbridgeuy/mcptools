@@ -1052,6 +1052,7 @@ mod tests {
         let global = crate::Global {
             verbose: false,
             execute_timeout_secs: 30,
+            execute_max_timeout_secs: 1800,
             execute_memory_mb: 64,
             execute_output_kb: 256,
         };
@@ -1148,6 +1149,7 @@ mod tests {
         let global = crate::Global {
             verbose: false,
             execute_timeout_secs: 30,
+            execute_max_timeout_secs: 1800,
             execute_memory_mb: 64,
             execute_output_kb: 256,
         };
@@ -1226,6 +1228,7 @@ mod tests {
         let global = crate::Global {
             verbose: false,
             execute_timeout_secs: 30,
+            execute_max_timeout_secs: 1800,
             execute_memory_mb: 64,
             execute_output_kb: 256,
         };
@@ -1301,6 +1304,7 @@ mod tests {
         let global = crate::Global {
             verbose: false,
             execute_timeout_secs: 30,
+            execute_max_timeout_secs: 1800,
             execute_memory_mb: 64,
             execute_output_kb: 256,
         };
@@ -1375,6 +1379,7 @@ mod tests {
         let global = crate::Global {
             verbose: false,
             execute_timeout_secs: 30,
+            execute_max_timeout_secs: 1800,
             execute_memory_mb: 64,
             execute_output_kb: 256,
         };
@@ -1466,6 +1471,7 @@ mod tests {
         let global = crate::Global {
             verbose: false,
             execute_timeout_secs: 30,
+            execute_max_timeout_secs: 1800,
             execute_memory_mb: 64,
             execute_output_kb: 256,
         };
@@ -1570,6 +1576,7 @@ mod tests {
         let global = crate::Global {
             verbose: false,
             execute_timeout_secs: 30,
+            execute_max_timeout_secs: 1800,
             execute_memory_mb: 64,
             execute_output_kb: 256,
         };
@@ -1687,6 +1694,7 @@ mod tests {
         let global = crate::Global {
             verbose: false,
             execute_timeout_secs: 30,
+            execute_max_timeout_secs: 1800,
             execute_memory_mb: 64,
             execute_output_kb: 256,
         };
@@ -1791,6 +1799,7 @@ mod tests {
         let global = crate::Global {
             verbose: false,
             execute_timeout_secs: 30,
+            execute_max_timeout_secs: 1800,
             execute_memory_mb: 64,
             execute_output_kb: 256,
         };
@@ -1890,6 +1899,7 @@ mod tests {
         let global = crate::Global {
             verbose: false,
             execute_timeout_secs: 30,
+            execute_max_timeout_secs: 1800,
             execute_memory_mb: 64,
             execute_output_kb: 256,
         };
@@ -2070,6 +2080,7 @@ mod tests {
         let global = crate::Global {
             verbose: false,
             execute_timeout_secs: 30,
+            execute_max_timeout_secs: 1800,
             execute_memory_mb: 64,
             execute_output_kb: 256,
         };
@@ -2187,6 +2198,7 @@ mod tests {
         let global = crate::Global {
             verbose: false,
             execute_timeout_secs: 30,
+            execute_max_timeout_secs: 1800,
             execute_memory_mb: 64,
             execute_output_kb: 256,
         };
@@ -2226,6 +2238,7 @@ mod tests {
         let global = crate::Global {
             verbose: false,
             execute_timeout_secs: 30,
+            execute_max_timeout_secs: 1800,
             execute_memory_mb: 64,
             execute_output_kb: 256,
         };
@@ -2317,6 +2330,7 @@ mod tests {
         let global = crate::Global {
             verbose: false,
             execute_timeout_secs: 30,
+            execute_max_timeout_secs: 1800,
             execute_memory_mb: 64,
             execute_output_kb: 256,
         };
@@ -2398,6 +2412,7 @@ mod tests {
         let global = crate::Global {
             verbose: false,
             execute_timeout_secs: 30,
+            execute_max_timeout_secs: 1800,
             execute_memory_mb: 64,
             execute_output_kb: 256,
         };
@@ -2471,6 +2486,7 @@ mod tests {
         let global = crate::Global {
             verbose: false,
             execute_timeout_secs: 30,
+            execute_max_timeout_secs: 1800,
             execute_memory_mb: 64,
             execute_output_kb: 256,
         };
@@ -2495,6 +2511,7 @@ mod tests {
         let global = crate::Global {
             verbose: false,
             execute_timeout_secs: 30,
+            execute_max_timeout_secs: 1800,
             execute_memory_mb: 64,
             execute_output_kb: 256,
         };

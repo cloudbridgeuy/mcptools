@@ -26,6 +26,7 @@ mod tests {
         let global = crate::Global {
             verbose: false,
             execute_timeout_secs: 30,
+            execute_max_timeout_secs: 1800,
             execute_memory_mb: 64,
             execute_output_kb: 256,
         };
@@ -34,6 +35,42 @@ mod tests {
             code_mode: false,
         };
         serde_json::to_value(handle_request(&message.to_string(), &global, flags).await).unwrap()
+    }
+
+    async fn initialize_with(flags: ServeFlags) -> serde_json::Value {
+        let global = crate::Global {
+            verbose: false,
+            execute_timeout_secs: 30,
+            execute_max_timeout_secs: 1800,
+            execute_memory_mb: 64,
+            execute_output_kb: 256,
+        };
+        let message = serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}});
+        serde_json::to_value(handle_request(&message.to_string(), &global, flags).await).unwrap()
+    }
+
+    #[tokio::test]
+    async fn initialize_sends_instructions_in_code_mode() {
+        let response = initialize_with(ServeFlags {
+            discovery: false,
+            code_mode: true,
+        })
+        .await;
+        let text = response["result"]["instructions"].as_str().unwrap();
+        assert!(text.contains("execute"));
+        assert!(text.contains("one script"));
+        assert!(text.contains("did-you-mean"));
+        assert!(text.contains("denied"));
+    }
+
+    #[tokio::test]
+    async fn initialize_omits_instructions_outside_code_mode() {
+        let response = initialize_with(ServeFlags {
+            discovery: false,
+            code_mode: false,
+        })
+        .await;
+        assert!(response["result"].get("instructions").is_none());
     }
 
     #[tokio::test]
@@ -167,7 +204,7 @@ pub async fn handle_request(
     };
 
     let result = match request.method.as_str() {
-        "initialize" => tools::handle_initialize(),
+        "initialize" => tools::handle_initialize(flags),
         "tools/list" => tools::handle_tools_list(flags),
         "tools/call" => tools::handle_tools_call(request.params, global, flags).await,
         "resources/list" => resources::handle_resources_list(),

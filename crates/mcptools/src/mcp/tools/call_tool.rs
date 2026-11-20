@@ -2,7 +2,7 @@ use super::{aliases, is_meta_tool, registered_tools, JsonRpcError, ServeFlags};
 use crate::sandbox::trace::Recorder;
 use mcptools_core::trace::{Grants, Origin, Outcome};
 
-pub const DESCRIPTION: &str = r#"Calls one catalog tool by name and returns its result unchanged, e.g. `await tools.mcptools.call_tool({ name: "linear_issue_list", input: { team: "GUZ" } })`. Use find_tools to look up names and input shapes. Write tools need allowWrites: true, spend tools need allowSpend: true."#;
+pub const DESCRIPTION: &str = r#"For a one-off call only: calls one catalog tool by name, e.g. `await tools.mcptools.call_tool({ name: "linear_issue_list", input: { team: "GUZ" } })`. For two or more calls, loops, or waiting, use execute. Use find_tools to look up names and input shapes. Write tools need allowWrites: true, spend tools need allowSpend: true."#;
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct CallToolArgs {
@@ -84,6 +84,7 @@ mod tests {
         crate::Global {
             verbose: false,
             execute_timeout_secs: 30,
+            execute_max_timeout_secs: 1800,
             execute_memory_mb: 64,
             execute_output_kb: 256,
         }

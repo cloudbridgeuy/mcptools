@@ -37,6 +37,7 @@ pub struct Mcp {
     pub discovery: Option<bool>,
     pub code_mode: Option<bool>,
     pub execute_timeout_secs: Option<u64>,
+    pub execute_max_timeout_secs: Option<u64>,
     pub tool_timeout_secs: Option<u64>,
     pub execute_memory_mb: Option<u64>,
     pub execute_output_kb: Option<u64>,
@@ -94,11 +95,17 @@ impl TraceSettings {
 }
 
 pub const DEFAULT_EXECUTE_TIMEOUT_SECS: u64 = 600;
+pub const DEFAULT_EXECUTE_MAX_TIMEOUT_SECS: u64 = 1800;
 
 impl Mcp {
     pub fn execute_timeout(&self) -> u64 {
         self.execute_timeout_secs
             .unwrap_or(DEFAULT_EXECUTE_TIMEOUT_SECS)
+    }
+
+    pub fn execute_max_timeout(&self) -> u64 {
+        self.execute_max_timeout_secs
+            .unwrap_or(DEFAULT_EXECUTE_MAX_TIMEOUT_SECS)
     }
 
     /// Shared network timeout in seconds: the configured value, else the call site default.
@@ -111,6 +118,9 @@ impl Mcp {
             discovery: self.discovery.or(file.discovery),
             code_mode: self.code_mode.or(file.code_mode),
             execute_timeout_secs: self.execute_timeout_secs.or(file.execute_timeout_secs),
+            execute_max_timeout_secs: self
+                .execute_max_timeout_secs
+                .or(file.execute_max_timeout_secs),
             tool_timeout_secs: self.tool_timeout_secs.or(file.tool_timeout_secs),
             execute_memory_mb: self.execute_memory_mb.or(file.execute_memory_mb),
             execute_output_kb: self.execute_output_kb.or(file.execute_output_kb),
@@ -146,6 +156,7 @@ impl Mcp {
         self.discovery.is_none()
             || self.code_mode.is_none()
             || self.execute_timeout_secs.is_none()
+            || self.execute_max_timeout_secs.is_none()
             || self.tool_timeout_secs.is_none()
             || self.execute_memory_mb.is_none()
             || self.execute_output_kb.is_none()
@@ -464,6 +475,11 @@ pub fn parse(text: &str) -> Result<AppConfig, Error> {
         (
             "mcp.execute_timeout_secs",
             config.mcp.execute_timeout_secs,
+            u64::MAX,
+        ),
+        (
+            "mcp.execute_max_timeout_secs",
+            config.mcp.execute_max_timeout_secs,
             u64::MAX,
         ),
         (
@@ -1029,6 +1045,17 @@ mod runtime_config_regressions {
     fn execute_timeout_defaults_to_six_hundred_seconds() {
         assert_eq!(DEFAULT_EXECUTE_TIMEOUT_SECS, 600);
         assert_eq!(Mcp::default().execute_timeout(), 600);
+    }
+
+    #[test]
+    fn execute_max_timeout_parses_and_defaults() {
+        let parsed = parse("[mcp]\nexecute_max_timeout_secs = 90").unwrap();
+        assert_eq!(parsed.mcp.execute_max_timeout(), 90);
+        assert_eq!(
+            Mcp::default().execute_max_timeout(),
+            DEFAULT_EXECUTE_MAX_TIMEOUT_SECS
+        );
+        assert!(parse("[mcp]\nexecute_max_timeout_secs = 0").is_err());
     }
 
     #[test]
