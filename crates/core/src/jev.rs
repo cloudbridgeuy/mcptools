@@ -134,14 +134,15 @@ pub fn gateway_config_with_file(
 
 pub const MAX_JEV_CRITERIA: usize = 255;
 pub const MAX_JEV_BATCH_TOOLS: usize = MAX_JEV_CRITERIA - 1;
+pub const MAX_ERROR_BODY_BYTES: usize = 500;
 
 pub fn build_request(
     task: &str,
-    catalog: &[crate::catalog::CatalogEntry],
+    batch: &[crate::catalog::CatalogEntry],
     model: &str,
 ) -> serde_json::Value {
     let mut criteria = serde_json::Map::new();
-    for entry in catalog {
+    for entry in batch {
         criteria.insert(entry.name.clone(), json!(entry.summary.clone()));
     }
     criteria.insert("none".to_string(), json!("No listed tool can do this task"));
@@ -158,19 +159,47 @@ pub fn build_request(
     })
 }
 
-/// Builds independent JEV questions with at most 254 tools plus the `none` choice.
-///
-/// The classifier limit is 255 criteria, and every batch includes `none` so it can
-/// express that none of that batch's tools are relevant.
 pub fn build_requests(
     task: &str,
     catalog: &[crate::catalog::CatalogEntry],
     model: &str,
 ) -> Vec<serde_json::Value> {
+    if catalog.is_empty() {
+        return vec![build_request(task, catalog, model)];
+    }
     catalog
         .chunks(MAX_JEV_BATCH_TOOLS)
         .map(|batch| build_request(task, batch, model))
         .collect()
+}
+
+pub fn merge_rankings(
+    rankings: impl IntoIterator<Item = crate::find_tools::Ranking>,
+) -> crate::find_tools::Ranking {
+    let rankings: Vec<_> = rankings.into_iter().collect();
+    let none = rankings.iter().map(|r| r.none).fold(1.0, f64::min);
+    let mut tools: Vec<crate::find_tools::RankedTool> = vec![];
+    for tool in rankings.into_iter().flat_map(|r| r.tools) {
+        match tools.iter_mut().find(|t| t.name == tool.name) {
+            Some(seen) if seen.score < tool.score => *seen = tool,
+            Some(_) => {}
+            None => tools.push(tool),
+        }
+    }
+    tools.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    crate::find_tools::Ranking { none, tools }
+}
+
+pub fn truncate_body(body: &str, max_bytes: usize) -> String {
+    let mut end = body.len().min(max_bytes);
+    while !body.is_char_boundary(end) {
+        end -= 1;
+    }
+    body[..end].to_string()
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -226,29 +255,6 @@ pub fn parse_ranking(
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     Ok(crate::find_tools::Ranking { none, tools })
-}
-
-/// Merges independently classified catalog batches.
-///
-/// A `none` probability applies only to its batch. The global value is the minimum:
-/// if any batch has a credible matching tool, the whole catalog cannot confidently
-/// be considered a no-match. Tool probabilities remain batch-local estimates, so
-/// cross-batch score ordering is advisory rather than calibrated.
-pub fn merge_rankings(
-    rankings: impl IntoIterator<Item = crate::find_tools::Ranking>,
-) -> crate::find_tools::Ranking {
-    let mut none = 1.0_f64;
-    let mut tools = vec![];
-    for ranking in rankings {
-        none = none.min(ranking.none);
-        tools.extend(ranking.tools);
-    }
-    tools.sort_by(|a, b| {
-        b.score
-            .partial_cmp(&a.score)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    crate::find_tools::Ranking { none, tools }
 }
 
 pub const MIN_PROBABILITY: f64 = 0.05;
@@ -389,15 +395,110 @@ mod tests {
     }
 
     #[test]
-    fn build_request_criteria_equals_catalog_plus_none() {
+    fn build_requests_criteria_equals_catalog_plus_none() {
         let cat = build_catalog([("jira_update", "update jira"), ("foo_bar", "foo")]);
-        let v = build_request("do", &cat, "m");
-        let crit = &v["questions"]["tool"]["criteria"];
+        let reqs = build_requests("do", &cat, "m");
+        assert_eq!(reqs.len(), 1);
+        let crit = &reqs[0]["questions"]["tool"]["criteria"];
         let obj = crit.as_object().unwrap();
         assert_eq!(obj.len(), 3);
         assert_eq!(obj.get("jira_update").unwrap(), "update jira");
         assert_eq!(obj.get("foo_bar").unwrap(), "foo");
         assert_eq!(obj.get("none").unwrap(), "No listed tool can do this task");
+    }
+
+    fn numbered_catalog(n: usize) -> Vec<crate::catalog::CatalogEntry> {
+        let names: Vec<String> = (0..n).map(|i| format!("t{i}_x")).collect();
+        build_catalog(names.iter().map(|n| (n.as_str(), "s")))
+    }
+
+    #[test]
+    fn build_requests_splits_large_catalog_within_the_choice_limit() {
+        let cat = numbered_catalog(430);
+        let reqs = build_requests("do", &cat, "m");
+        assert_eq!(reqs.len(), 2);
+        let mut seen = std::collections::HashSet::new();
+        for r in &reqs {
+            let crit = r["questions"]["tool"]["criteria"].as_object().unwrap();
+            assert!(crit.len() <= 255);
+            assert!(crit.contains_key("none"));
+            assert_eq!(r["state"], "do");
+            assert_eq!(r["model"], "m");
+            for k in crit.keys().filter(|k| *k != "none") {
+                assert!(seen.insert(k.clone()), "{k} sent twice");
+            }
+        }
+        assert_eq!(seen.len(), 430);
+    }
+
+    #[test]
+    fn build_requests_keeps_254_tools_in_one_request() {
+        assert_eq!(build_requests("do", &numbered_catalog(254), "m").len(), 1);
+        assert_eq!(build_requests("do", &numbered_catalog(255), "m").len(), 2);
+    }
+
+    #[test]
+    fn build_requests_for_empty_catalog_sends_one_none_only_request() {
+        let reqs = build_requests("do", &[], "m");
+        assert_eq!(reqs.len(), 1);
+        assert_eq!(
+            reqs[0]["questions"]["tool"]["criteria"]
+                .as_object()
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    fn ranking(none: f64, tools: &[(&str, f64)]) -> crate::find_tools::Ranking {
+        crate::find_tools::Ranking {
+            none,
+            tools: tools
+                .iter()
+                .map(|(n, s)| crate::find_tools::RankedTool {
+                    name: n.to_string(),
+                    domain: "d".into(),
+                    score: *s,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn merge_rankings_sorts_across_batches_and_takes_min_none() {
+        let merged = merge_rankings(vec![
+            ranking(0.3, &[("a", 0.2), ("b", 0.1)]),
+            ranking(0.1, &[("c", 0.6), ("d", 0.05)]),
+        ]);
+        let names: Vec<_> = merged.tools.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, vec!["c", "a", "b", "d"]);
+        assert_eq!(merged.none, 0.1);
+    }
+
+    #[test]
+    fn merge_rankings_keeps_highest_score_for_a_repeated_tool() {
+        let merged = merge_rankings(vec![
+            ranking(0.5, &[("a", 0.2)]),
+            ranking(0.4, &[("a", 0.7)]),
+        ]);
+        assert_eq!(merged.tools.len(), 1);
+        assert_eq!(merged.tools[0].score, 0.7);
+    }
+
+    #[test]
+    fn merge_rankings_of_nothing_is_all_none() {
+        let merged = merge_rankings(vec![]);
+        assert_eq!(merged.none, 1.0);
+        assert!(merged.tools.is_empty());
+    }
+
+    #[test]
+    fn truncate_body_caps_bytes_on_a_char_boundary() {
+        let body = "é".repeat(400);
+        let cut = truncate_body(&body, MAX_ERROR_BODY_BYTES);
+        assert!(cut.len() <= MAX_ERROR_BODY_BYTES);
+        assert!(body.starts_with(&cut));
+        assert_eq!(truncate_body("short", MAX_ERROR_BODY_BYTES), "short");
     }
 
     #[test]

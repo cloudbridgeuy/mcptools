@@ -486,6 +486,9 @@ After a successful callback the server reconnects that upstream in process: it s
 - Jev backend contrast: scores are verbatim classifier probabilities, kept at or above 0.05 with at most 3 tools returned, so extremes like 1.0 or 0 are normal.
 - Jev sends catalogs larger than 254 tools as concurrent batches of at most 254 tools plus `none`. Scores are sorted across batches, though those independent probabilities are advisory rather than calibrated against each other. The returned `none` is the minimum batch `none`: one batch with a credible match means the complete catalog is not confidently a no-match. Any failed or malformed batch falls back to local ranking for the whole call; `fallbackDetail`, when the failure is HTTP, contains `HTTP <status>: <body>` with at most 500 response-body bytes.
 - Jev enables with a provider and API key from the file or environment (see table).
+- Jev batching: a `choice` question accepts at most 255 criteria, so the catalog is split into batches of at most 254 tools, each plus `none`, and the batches are sent concurrently within one 3 s timeout. Merge rule: the final `none` is the minimum `none` over batches, and tools are merged by descending score. Probabilities from different batches are not strictly comparable, because each batch is normalised on its own.
+- Partial failure: if any batch fails (unreachable, HTTP status, bad body), the whole call falls back to the local ranker; mixed Jev and local scores are never combined.
+- On an HTTP failure, `fallback` is `http_status` and `fallback_detail` carries the status and the response body truncated to 500 bytes (for example `HTTP 422: ...`). The same line goes to stderr. The API key is redacted from the body and never logged.
 
 **Jev environment variables**
 

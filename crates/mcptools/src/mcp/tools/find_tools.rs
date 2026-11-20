@@ -79,11 +79,6 @@ enum Selector {
     Task { task: String, k: Option<usize> },
 }
 
-enum BatchError {
-    Gateway(crate::jev::JevError),
-    InvalidResponse,
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum QueryError {
     #[error("set exactly one of task, domain, listDomains")]
@@ -115,15 +110,26 @@ pub struct FindToolsArgs {
     pub list_domains: Option<bool>,
 }
 
-fn fallback_detail(reason: FallbackReason, status: Option<u16>) -> String {
+#[derive(Debug, Clone, PartialEq)]
+struct HttpFailure {
+    status: u16,
+    body: String,
+}
+
+fn fallback_detail(reason: FallbackReason, http: Option<&HttpFailure>) -> String {
     let reason = match reason {
         FallbackReason::Unreachable => "unreachable",
         FallbackReason::HttpStatus => "http_status",
         FallbackReason::InvalidResponse => "invalid_response",
         FallbackReason::InvalidConfig => "invalid_config",
     };
-    match status {
-        Some(code) => format!("Jev ranking failed ({reason}, HTTP {code}); used local ranker"),
+    match http {
+        Some(HttpFailure { status, body }) if body.is_empty() => {
+            format!("Jev ranking failed ({reason}, HTTP {status}); used local ranker")
+        }
+        Some(HttpFailure { status, body }) => {
+            format!("Jev ranking failed ({reason}, HTTP {status}: {body}); used local ranker")
+        }
         None => format!("Jev ranking failed ({reason}); used local ranker"),
     }
 }
@@ -131,7 +137,7 @@ fn fallback_detail(reason: FallbackReason, status: Option<u16>) -> String {
 fn attach_schemas(
     ranking: mcptools_core::find_tools::Ranking,
     backend: Backend,
-    fallback: Option<(FallbackReason, Option<u16>)>,
+    fallback: Option<(FallbackReason, Option<HttpFailure>)>,
 ) -> FoundTools {
     let registered = super::registered_tools();
     let tools: Vec<FoundTool> = ranking
@@ -153,8 +159,10 @@ fn attach_schemas(
         none: ranking.none,
         tools,
         backend,
-        fallback: fallback.map(|(reason, _)| reason),
-        fallback_detail: fallback.map(|(reason, status)| fallback_detail(reason, status)),
+        fallback: fallback.as_ref().map(|(reason, _)| *reason),
+        fallback_detail: fallback
+            .as_ref()
+            .map(|(reason, http)| fallback_detail(*reason, http.as_ref())),
         usage: mcptools_core::find_tools::USAGE.to_string(),
     }
 }
@@ -184,52 +192,38 @@ async fn find_tools_with_catalog(
     catalog: Vec<mcptools_core::catalog::CatalogEntry>,
 ) -> Result<FoundTools, mcptools_core::find_tools::FindToolsError> {
     let local = mcptools_core::find_tools::rank_tools(task, &catalog, k)?;
+    let fall_back = |reason, http| {
+        Ok(attach_schemas(
+            local.clone(),
+            Backend::Local,
+            Some((reason, http)),
+        ))
+    };
     match config {
         Ok(Some(cfg)) => {
-            let batches = catalog
-                .chunks(mcptools_core::jev::MAX_JEV_BATCH_TOOLS)
-                .collect::<Vec<_>>();
-            let requests = mcptools_core::jev::build_requests(task, &catalog, &cfg.model);
-            let responses = futures::future::join_all(
-                requests
-                    .iter()
-                    .map(|request| crate::jev::classify(&cfg, request)),
-            )
-            .await;
-            let parsed = responses
-                .into_iter()
-                .zip(batches)
-                .map(|(response, batch)| match response {
-                    Ok(text) => mcptools_core::jev::parse_ranking(&text, batch)
-                        .map_err(|_| BatchError::InvalidResponse),
-                    Err(error) => Err(BatchError::Gateway(error)),
-                })
-                .collect::<Result<Vec<_>, _>>();
-            // A partial batch response could make a relevant tool disappear, so any
-            // batch failure falls back to local ranking for the entire request.
-            match parsed {
-                Ok(rankings) => {
-                    let ranking = mcptools_core::jev::merge_rankings(rankings);
-                    let sel = mcptools_core::jev::select(ranking, k);
-                    Ok(attach_schemas(sel, Backend::Jev, None))
+            let bodies = mcptools_core::jev::build_requests(task, &catalog, &cfg.model);
+            match crate::jev::classify_all(&cfg, &bodies).await {
+                Ok(texts) => {
+                    let parsed: Result<Vec<_>, _> = texts
+                        .iter()
+                        .map(|t| mcptools_core::jev::parse_ranking(t, &catalog))
+                        .collect();
+                    match parsed {
+                        Ok(rankings) => {
+                            let merged = mcptools_core::jev::merge_rankings(rankings);
+                            let sel = mcptools_core::jev::select(merged, k);
+                            Ok(attach_schemas(sel, Backend::Jev, None))
+                        }
+                        Err(_) => fall_back(FallbackReason::InvalidResponse, None),
+                    }
                 }
-                Err(BatchError::Gateway(crate::jev::JevError::HttpStatus { status, .. })) => {
-                    Ok(attach_schemas(
-                        local,
-                        Backend::Local,
-                        Some((FallbackReason::HttpStatus, Some(status))),
-                    ))
+                Err(crate::jev::JevError::Unreachable) => {
+                    fall_back(FallbackReason::Unreachable, None)
                 }
-                Err(BatchError::Gateway(crate::jev::JevError::Unreachable)) => Ok(attach_schemas(
-                    local,
-                    Backend::Local,
-                    Some((FallbackReason::Unreachable, None)),
-                )),
-                Err(BatchError::InvalidResponse) => Ok(attach_schemas(
-                    local,
-                    Backend::Local,
-                    Some((FallbackReason::InvalidResponse, None)),
-                )),
+                Err(crate::jev::JevError::HttpStatus { status, body }) => fall_back(
+                    FallbackReason::HttpStatus,
+                    Some(HttpFailure { status, body }),
+                ),
             }
         }
         Ok(None) => Ok(attach_schemas(local, Backend::Local, None)),
@@ -816,6 +810,129 @@ mod find_tools_tests {
         assert_eq!(res.fallback, Some(FallbackReason::InvalidResponse));
     }
 
+    fn big_catalog() -> Vec<mcptools_core::catalog::CatalogEntry> {
+        let mut names: Vec<String> = vec!["jira_update".into(), "linear_issue_update".into()];
+        names.extend((0..428).map(|i| format!("filler{i}_x")));
+        mcptools_core::catalog::build_catalog(names.iter().map(|n| (n.as_str(), "s")))
+    }
+
+    fn stub_cfg(url: String) -> mcptools_core::jev::GatewayConfig {
+        mcptools_core::jev::GatewayConfig {
+            endpoint: url,
+            model: "test".into(),
+            api_key: mcptools_core::jev::Secret::new("k"),
+        }
+    }
+
+    #[tokio::test]
+    async fn large_catalog_is_batched_and_still_uses_jev() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let body = r#"{"answers":{"tool":{"probabilities":{"jira_update":0.71,"none":0.10}}}}"#;
+        let url = spawn_stub(vec![Stub::ok(body)], hits.clone()).await;
+        let res = find_tools_with_catalog(
+            Ok(Some(stub_cfg(url))),
+            "mark the ticket done",
+            5,
+            false,
+            big_catalog(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        assert_eq!(res.backend, Backend::Jev);
+        assert_eq!(res.fallback, None);
+        assert_eq!(res.tools[0].name, "jira_update");
+    }
+
+    #[tokio::test]
+    async fn rejected_batch_surfaces_status_and_body_in_detail() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let url = spawn_stub(
+            vec![Stub {
+                status: 422,
+                headers: vec![],
+                body: "too many criteria",
+                delay_ms: 0,
+            }],
+            hits.clone(),
+        )
+        .await;
+        let res = find_tools_with_catalog(
+            Ok(Some(stub_cfg(url))),
+            "close GUZ-22",
+            5,
+            false,
+            big_catalog(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        assert_eq!(res.backend, Backend::Local);
+        assert_eq!(res.fallback, Some(FallbackReason::HttpStatus));
+        let detail = res.fallback_detail.unwrap();
+        assert!(detail.contains("HTTP 422"), "{detail}");
+        assert!(detail.contains("too many criteria"), "{detail}");
+    }
+
+    #[tokio::test]
+    async fn one_failing_batch_falls_back_the_whole_call() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let ok = r#"{"answers":{"tool":{"probabilities":{"jira_update":0.71,"none":0.10}}}}"#;
+        let url = spawn_stub(
+            vec![
+                Stub::ok(ok),
+                Stub {
+                    status: 500,
+                    headers: vec![],
+                    body: "boom",
+                    delay_ms: 0,
+                },
+            ],
+            hits,
+        )
+        .await;
+        let res = find_tools_with_catalog(
+            Ok(Some(stub_cfg(url))),
+            "close GUZ-22",
+            5,
+            false,
+            big_catalog(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(res.backend, Backend::Local);
+        assert_eq!(res.fallback, Some(FallbackReason::HttpStatus));
+        assert!(res.fallback_detail.unwrap().contains("HTTP 500"));
+    }
+
+    #[tokio::test]
+    async fn error_body_is_truncated_and_key_is_redacted() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let long: &'static str =
+            Box::leak(format!("echo sentinel-key-q1 {}", "x".repeat(2000)).into_boxed_str());
+        let url = spawn_stub(
+            vec![Stub {
+                status: 422,
+                headers: vec![],
+                body: long,
+                delay_ms: 0,
+            }],
+            hits,
+        )
+        .await;
+        let cfg = mcptools_core::jev::GatewayConfig {
+            endpoint: url,
+            model: "test".into(),
+            api_key: mcptools_core::jev::Secret::new("sentinel-key-q1"),
+        };
+        let res = find_tools_with(Ok(Some(cfg)), "close GUZ-22", 5)
+            .await
+            .unwrap();
+        let detail = res.fallback_detail.unwrap();
+        assert!(!detail.contains("sentinel-key-q1"));
+        assert!(detail.len() < 700, "{}", detail.len());
+    }
+
     #[tokio::test]
     async fn fallback_on_closed_port_is_unreachable() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -902,7 +1019,9 @@ mod find_tools_tests {
         assert_eq!(result.fallback, Some(FallbackReason::HttpStatus));
         assert_eq!(
             result.fallback_detail.as_deref(),
-            Some("Jev ranking failed (http_status, HTTP 422); used local ranker")
+            Some(
+                "Jev ranking failed (http_status, HTTP 422: too many criteria); used local ranker"
+            )
         );
     }
 
@@ -1005,7 +1124,7 @@ mod find_tools_tests {
         let detail = res.fallback_detail.clone().unwrap();
         assert!(detail.contains("http_status"), "{detail}");
         assert!(detail.contains("401"), "{detail}");
-        assert!(!detail.contains("secret-body"));
+        assert!(detail.contains("secret-body"), "{detail}");
         let value = serde_json::to_value(&res).unwrap();
         assert_eq!(value["fallback_detail"], serde_json::json!(detail));
         let no_fallback = find_tools_with(Ok(None), "close GUZ-22", 5).await.unwrap();

@@ -15,18 +15,15 @@ pub const JEV_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 pub enum JevError {
     #[error("gateway unreachable")]
     Unreachable,
-    #[error("gateway returned HTTP {status}: {body}")]
+    #[error("gateway returned HTTP {status}")]
     HttpStatus { status: u16, body: String },
 }
 
-pub async fn classify(
+async fn classify_one(
+    client: &reqwest::Client,
     cfg: &mcptools_core::jev::GatewayConfig,
     body: &serde_json::Value,
 ) -> Result<String, JevError> {
-    let client = reqwest::Client::builder()
-        .timeout(JEV_TIMEOUT)
-        .build()
-        .map_err(|_| JevError::Unreachable)?;
     let resp = client
         .post(&cfg.endpoint)
         .bearer_auth(cfg.api_key.expose())
@@ -34,11 +31,31 @@ pub async fn classify(
         .send()
         .await
         .map_err(|_| JevError::Unreachable)?;
-    if !resp.status().is_success() {
-        let status = resp.status().as_u16();
-        let bytes = resp.bytes().await.map_err(|_| JevError::Unreachable)?;
-        let body = String::from_utf8_lossy(&bytes[..bytes.len().min(500)]).into_owned();
-        return Err(JevError::HttpStatus { status, body });
+    let status = resp.status();
+    if !status.is_success() {
+        let text = resp.text().await.unwrap_or_default();
+        let redacted = text.replace(cfg.api_key.expose(), "[redacted]");
+        let body =
+            mcptools_core::jev::truncate_body(&redacted, mcptools_core::jev::MAX_ERROR_BODY_BYTES);
+        eprintln!("jev: gateway returned HTTP {}: {body}", status.as_u16());
+        return Err(JevError::HttpStatus {
+            status: status.as_u16(),
+            body,
+        });
     }
     resp.text().await.map_err(|_| JevError::Unreachable)
+}
+
+pub async fn classify_all(
+    cfg: &mcptools_core::jev::GatewayConfig,
+    bodies: &[serde_json::Value],
+) -> Result<Vec<String>, JevError> {
+    let client = reqwest::Client::builder()
+        .timeout(JEV_TIMEOUT)
+        .build()
+        .map_err(|_| JevError::Unreachable)?;
+    futures::future::join_all(bodies.iter().map(|b| classify_one(&client, cfg, b)))
+        .await
+        .into_iter()
+        .collect()
 }
