@@ -906,6 +906,45 @@ mod find_tools_tests {
     }
 
     #[tokio::test]
+    async fn http_fallback_sanitizes_full_json_before_truncation() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let body: &'static str = Box::leak(
+            serde_json::json!({
+                "padding": "x".repeat(600),
+                "error": {"message": "Denied\nBearer token-secret and sk-abcdef123456 and configured-secret"}
+            })
+            .to_string()
+            .into_boxed_str(),
+        );
+        let url = spawn_stub(
+            vec![Stub {
+                status: 422,
+                headers: vec![],
+                body,
+                delay_ms: 0,
+            }],
+            hits,
+        )
+        .await;
+        let cfg = mcptools_core::jev::GatewayConfig {
+            endpoint: url,
+            model: "test".into(),
+            api_key: mcptools_core::jev::Secret::new("configured-secret"),
+        };
+        let res = find_tools_with(Ok(Some(cfg)), "close GUZ-22", 5)
+            .await
+            .unwrap();
+        assert_eq!(res.backend, Backend::Local);
+        assert_eq!(res.fallback, Some(FallbackReason::HttpStatus));
+        let detail = res.fallback_detail.unwrap();
+        assert!(detail.contains("[REDACTED]"), "{detail}");
+        assert_eq!(
+            detail.replace("[redacted]", "[REDACTED]"),
+            "Jev ranking failed (http_status, HTTP 422: Denied Bearer [REDACTED] and [REDACTED] and [REDACTED]); used local ranker"
+        );
+    }
+
+    #[tokio::test]
     async fn error_body_is_truncated_and_key_is_redacted() {
         let hits = Arc::new(AtomicUsize::new(0));
         let long: &'static str =

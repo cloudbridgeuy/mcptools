@@ -34,9 +34,7 @@ async fn classify_one(
     let status = resp.status();
     if !status.is_success() {
         let text = resp.text().await.unwrap_or_default();
-        let redacted = text.replace(cfg.api_key.expose(), "[redacted]");
-        let body =
-            mcptools_core::jev::truncate_body(&redacted, mcptools_core::jev::MAX_ERROR_BODY_BYTES);
+        let body = mcptools_core::jev::sanitize_error_body(&text, cfg.api_key.expose());
         eprintln!("jev: gateway returned HTTP {}: {body}", status.as_u16());
         return Err(JevError::HttpStatus {
             status: status.as_u16(),

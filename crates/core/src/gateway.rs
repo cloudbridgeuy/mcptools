@@ -211,9 +211,10 @@ fn is_credential_header(name: &str) -> bool {
         .any(|part| name.contains(part))
 }
 
-/// Header values that must be redacted from HTTP upstream results: full
-/// credential header values plus the bare credential after an auth scheme
-/// (`Bearer <credential>`), skipping candidates shorter than 8 characters.
+fn is_http_secret(value: &str) -> bool {
+    value.chars().take(HTTP_SECRET_MIN_CHARS).count() == HTTP_SECRET_MIN_CHARS
+}
+
 pub fn http_secrets(headers: &BTreeMap<String, String>) -> Vec<String> {
     let mut secrets = BTreeSet::new();
     for (name, value) in headers {
@@ -234,8 +235,74 @@ pub fn http_secrets(headers: &BTreeMap<String, String>) -> Vec<String> {
     }
     secrets
         .into_iter()
-        .filter(|secret| secret.chars().count() >= HTTP_SECRET_MIN_CHARS)
+        .filter(|secret| is_http_secret(secret))
         .collect()
+}
+
+pub fn redact_http_text(text: &str) -> String {
+    static HEADERS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"(?m)(?:^|[\s{,])(?P<key_quote>["']?)(?P<name>[A-Za-z][A-Za-z0-9_-]*)["']?[ \t]*:[ \t]*"#)
+            .expect("valid header pattern")
+    });
+    static BEARER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"(?i)\bBearer\s+([^\s,;"'\[\]}]+)"#).expect("valid bearer pattern")
+    });
+    let mut ranges = Vec::new();
+    let mut headers = HEADERS.captures_iter(text).peekable();
+    while let Some(header) = headers.next() {
+        if !is_credential_header(&header["name"]) {
+            continue;
+        }
+        let mut start = header.get(0).expect("matched header").end();
+        let quote = text[start..]
+            .chars()
+            .next()
+            .filter(|&c| c == '"' || c == '\'');
+        if quote.is_some() {
+            start += 1;
+        }
+        let limit = headers.peek().map_or(text.len(), |next| {
+            next.get(0).expect("matched header").start()
+        });
+        let value = &text[start..limit];
+        let end = value
+            .find(|c| {
+                c == '\r'
+                    || c == '\n'
+                    || match quote {
+                        Some(quote) => c == quote,
+                        None => {
+                            !header["key_quote"].is_empty() && matches!(c, '"' | '\'' | ',' | '}')
+                        }
+                    }
+            })
+            .unwrap_or(value.len());
+        let value = value[..end].trim_end();
+        if is_http_secret(value) {
+            ranges.push((start, start + value.len()));
+        }
+    }
+    for bearer in BEARER.captures_iter(text) {
+        let credential = bearer.get(1).expect("matched bearer credential");
+        if is_http_secret(credential.as_str()) {
+            ranges.push((credential.start(), credential.end()));
+        }
+    }
+    ranges.sort_unstable();
+    let mut result = String::with_capacity(text.len());
+    let mut cursor = 0;
+    for (start, end) in ranges {
+        if end <= cursor {
+            continue;
+        }
+        if start > cursor {
+            result.push_str(&text[cursor..start]);
+        }
+        result.push_str("[redacted]");
+        cursor = end;
+    }
+    result.push_str(&text[cursor..]);
+    result
 }
 
 pub fn http_result(value: Value, id: u64, secrets: &[String]) -> Result<Value, &'static str> {
@@ -746,6 +813,62 @@ mod tests {
                 secrets.contains(&expected.to_string()),
                 "{expected} {secrets:?}"
             );
+        }
+    }
+
+    #[test]
+    fn http_text_redacts_credential_spans_without_consuming_other_headers() {
+        for (input, expected) in [
+            (
+                "reason: denied x-api-key: header-api-secret",
+                "reason: denied x-api-key: [redacted]",
+            ),
+            (
+                "x-api-key: first-secret content-type: text/plain x-client-secret: second-secret",
+                "x-api-key: [redacted] content-type: text/plain x-client-secret: [redacted]",
+            ),
+            (
+                r#"{"reason":"denied","authorization":"Basic dXNlcjpwYXNz", bad"#,
+                r#"{"reason":"denied","authorization":"[redacted]", bad"#,
+            ),
+            (
+                "Cookie: session=abcdef123456; theme=dark\nreason: denied",
+                "Cookie: [redacted]\nreason: denied",
+            ),
+            (
+                r#"Authorization: Digest username="secret-user", nonce="secret-nonce""#,
+                "Authorization: [redacted]",
+            ),
+            (
+                r#"Cookie: session="secret-session", other=secret-other"#,
+                "Cookie: [redacted]",
+            ),
+            (
+                r#"{"x-api-key": header-secret, "reason":"denied"}"#,
+                r#"{"x-api-key": [redacted], "reason":"denied"}"#,
+            ),
+            (
+                "inline Bearer [REDACTED] and context",
+                "inline Bearer [REDACTED] and context",
+            ),
+            (
+                "inline Bearer\n\t embedded-secret and context",
+                "inline Bearer\n\t [redacted] and context",
+            ),
+            (
+                "inline Bearer short and context",
+                "inline Bearer short and context",
+            ),
+            (
+                "inline Bearer abcdefg and context",
+                "inline Bearer abcdefg and context",
+            ),
+            (
+                "inline Bearer abcdefgh and context",
+                "inline Bearer [redacted] and context",
+            ),
+        ] {
+            assert_eq!(redact_http_text(input), expected, "{input}");
         }
     }
 
