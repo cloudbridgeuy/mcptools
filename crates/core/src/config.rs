@@ -235,7 +235,7 @@ impl Images {
 
     pub fn needs_file(&self) -> bool {
         let backend_missing = match self.api.as_deref() {
-            Some("openai") => self.api_key.is_none() || self.base_url.is_none(),
+            Some("openai" | "gemini") => self.api_key.is_none() || self.base_url.is_none(),
             Some("chatgpt") => self.mainline.is_none(),
             None => return true,
             Some(_) => return false,
@@ -244,9 +244,13 @@ impl Images {
     }
 
     pub fn resolve(self, file: Self) -> Result<ResolvedImages, Error> {
-        use crate::images::{CHAT_MAINLINE_DEFAULT, DEFAULT_BASE_URL, DEFAULT_MODEL};
+        use crate::images::{
+            CHAT_MAINLINE_DEFAULT, DEFAULT_BASE_URL, DEFAULT_MODEL, GEMINI_BASE_URL,
+            GEMINI_DEFAULT_MODEL,
+        };
         let values = self.with_fallback(file);
-        let backend = match values.api.as_deref().unwrap_or("chatgpt") {
+        let api = values.api.as_deref().unwrap_or("chatgpt");
+        let backend = match api {
             "chatgpt" => ImageBackend::ChatGpt {
                 mainline: values
                     .mainline
@@ -263,11 +267,25 @@ impl Images {
                     })?,
                 base_url: values.base_url.unwrap_or_else(|| DEFAULT_BASE_URL.into()),
             },
-            _ => return Err(Error("images.api must be chatgpt or openai".into())),
+            "gemini" => ImageBackend::Gemini {
+                api_key: values
+                    .api_key
+                    .filter(|key| !key.trim().is_empty())
+                    .ok_or_else(|| {
+                        Error("Missing Gemini API key. Set GEMINI_API_KEY, GOOGLE_API_KEY, or [images].api_key.".into())
+                    })?,
+                base_url: values.base_url.unwrap_or_else(|| GEMINI_BASE_URL.into()),
+            },
+            _ => return Err(Error("images.api must be chatgpt, openai, or gemini".into())),
+        };
+        let default_model = if api == "gemini" {
+            GEMINI_DEFAULT_MODEL
+        } else {
+            DEFAULT_MODEL
         };
         Ok(ResolvedImages {
             backend,
-            model: values.model.unwrap_or_else(|| DEFAULT_MODEL.into()),
+            model: values.model.unwrap_or_else(|| default_model.into()),
             size: values.size.unwrap_or_else(|| "auto".into()),
             quality: values.quality.unwrap_or_else(|| "auto".into()),
         })
@@ -277,6 +295,7 @@ impl Images {
 pub enum ImageBackend {
     ChatGpt { mainline: String },
     OpenAi { api_key: String, base_url: String },
+    Gemini { api_key: String, base_url: String },
 }
 
 pub struct ResolvedImages {
@@ -451,16 +470,24 @@ pub fn parse(text: &str) -> Result<AppConfig, Error> {
         .images
         .api
         .as_deref()
-        .is_some_and(|value| !matches!(value, "openai" | "chatgpt"))
+        .is_some_and(|value| !matches!(value, "openai" | "chatgpt" | "gemini"))
     {
-        return Err(Error("images.api must be chatgpt or openai".into()));
+        return Err(Error(
+            "images.api must be chatgpt, openai, or gemini".into(),
+        ));
     }
-    if config
-        .images
-        .size
-        .as_deref()
-        .is_some_and(|value| crate::images::validate_size(value).is_err())
-    {
+    if config.images.size.as_deref().is_some_and(|value| {
+        if config.images.api.as_deref() == Some("gemini") {
+            let model = config
+                .images
+                .model
+                .as_deref()
+                .unwrap_or(crate::images::GEMINI_DEFAULT_MODEL);
+            crate::images::GeminiImageConfig::new(model, value, "auto", None).is_err()
+        } else {
+            crate::images::validate_size(value).is_err()
+        }
+    }) {
         return Err(Error("invalid images.size".into()));
     }
     if config

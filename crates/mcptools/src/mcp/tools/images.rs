@@ -1,5 +1,6 @@
 use super::JsonRpcError;
 use mcptools_core::config::{Images, ResolvedImages};
+use mcptools_core::images::VARY_PROMPT;
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -7,10 +8,13 @@ use serde::Deserialize;
 pub struct ImagesGenerateArgs {
     pub prompt: String,
     #[schemars(
-        description = "Image model (default: gpt-image-2.6-flare). gpt-image-2.6-flare and gpt-image-2.6-sunburst are supported via api=openai."
+        description = "Image model (default: gpt-image-2.6-flare). gpt-image-2.6-flare and gpt-image-2.6-sunburst are supported via api=openai. The default for api=gemini is gemini-nano-banana-2.1."
     )]
     pub model: Option<String>,
     pub size: Option<String>,
+    #[serde(rename = "aspectRatio")]
+    #[schemars(description = "Gemini output aspect ratio, for example 16:9.")]
+    pub aspect_ratio: Option<String>,
     #[schemars(
         description = "Quality: auto|low|medium|high|xhigh|max. For SVG, selects reference raster quality; auto omits the field."
     )]
@@ -37,6 +41,7 @@ pub struct ImagesGenerateArgs {
     pub n: Option<u8>,
     #[serde(default, rename = "outputDir")]
     pub output_dir: Option<String>,
+    #[schemars(description = "Image backend: chatgpt, openai, or gemini.")]
     pub api: Option<String>,
     #[serde(default, rename = "configDir")]
     pub config_dir: Option<String>,
@@ -58,10 +63,13 @@ pub struct ImagesEditArgs {
     )]
     pub markup: Option<String>,
     #[schemars(
-        description = "Image model (default: gpt-image-2.6-flare). gpt-image-2.6-flare and gpt-image-2.6-sunburst are supported via api=openai."
+        description = "Image model (default: gpt-image-2.6-flare). gpt-image-2.6-flare and gpt-image-2.6-sunburst are supported via api=openai. The default for api=gemini is gemini-nano-banana-2.1."
     )]
     pub model: Option<String>,
     pub size: Option<String>,
+    #[serde(rename = "aspectRatio")]
+    #[schemars(description = "Gemini output aspect ratio, for example 16:9.")]
+    pub aspect_ratio: Option<String>,
     pub quality: Option<String>,
     #[serde(default, rename = "outputFormat")]
     pub output_format: Option<String>,
@@ -79,6 +87,7 @@ pub struct ImagesEditArgs {
     pub n: Option<u8>,
     #[serde(default, rename = "outputDir")]
     pub output_dir: Option<String>,
+    #[schemars(description = "Image backend: chatgpt, openai, or gemini.")]
     pub api: Option<String>,
     #[serde(default, rename = "configDir")]
     pub config_dir: Option<String>,
@@ -95,10 +104,13 @@ pub struct ImagesVaryArgs {
     pub images: Vec<String>,
     pub prompt: Option<String>,
     #[schemars(
-        description = "Image model (default: gpt-image-2.6-flare). gpt-image-2.6-flare and gpt-image-2.6-sunburst are supported via api=openai."
+        description = "Image model (default: gpt-image-2.6-flare). gpt-image-2.6-flare and gpt-image-2.6-sunburst are supported via api=openai. The default for api=gemini is gemini-nano-banana-2.1."
     )]
     pub model: Option<String>,
     pub size: Option<String>,
+    #[serde(rename = "aspectRatio")]
+    #[schemars(description = "Gemini output aspect ratio, for example 16:9.")]
+    pub aspect_ratio: Option<String>,
     pub quality: Option<String>,
     #[serde(default, rename = "outputFormat")]
     pub output_format: Option<String>,
@@ -116,6 +128,7 @@ pub struct ImagesVaryArgs {
     pub n: Option<u8>,
     #[serde(default, rename = "outputDir")]
     pub output_dir: Option<String>,
+    #[schemars(description = "Image backend: chatgpt, openai, or gemini.")]
     pub api: Option<String>,
     #[serde(default, rename = "configDir")]
     pub config_dir: Option<String>,
@@ -162,30 +175,24 @@ fn resolved(
     size: Option<String>,
     quality: Option<String>,
 ) -> Result<ResolvedImages, JsonRpcError> {
-    let environment = |key| std::env::var(key).ok();
     let supplied = Images {
-        api: a.api.clone(),
+        api: a
+            .api
+            .clone()
+            .or_else(|| std::env::var("MCPTOOLS_IMAGES_API").ok()),
         api_key: a.api_key.clone(),
         base_url: a.base_url.clone(),
         mainline: a.mainline.clone(),
         model,
         size,
         quality,
-    }
-    .with_fallback(Images {
-        api: environment("MCPTOOLS_IMAGES_API"),
-        api_key: environment("OPENAI_API_KEY"),
-        base_url: environment("OPENAI_BASE_URL"),
-        mainline: environment("MCPTOOLS_IMAGES_MAINLINE"),
-        model: environment("OPENAI_IMAGES_MODEL"),
-        ..Images::default()
-    });
+    };
     if supplied
         .api
         .as_deref()
-        .is_some_and(|api| !matches!(api, "chatgpt" | "openai"))
+        .is_some_and(|api| !matches!(api, "chatgpt" | "openai" | "gemini"))
     {
-        return Err(invalid("api must be chatgpt or openai"));
+        return Err(invalid("api must be chatgpt, openai, or gemini"));
     }
     crate::images::settings(supplied).map_err(exec_err)
 }
@@ -215,6 +222,7 @@ pub async fn handle_images_generate(
         prompt: args.prompt,
         model: settings.model,
         size: settings.size,
+        aspect_ratio: args.aspect_ratio,
         quality: settings.quality,
         output_format: args.output_format.unwrap_or_else(|| "png".to_string()),
         output_compression: args.output_compression,
@@ -225,7 +233,9 @@ pub async fn handle_images_generate(
         moderation: args.moderation,
         n: args.n.unwrap_or(1),
     };
-    mcptools_core::images::validate_generate(&params).map_err(invalid)?;
+    if !matches!(backend, crate::images::Backend::Gemini { .. }) {
+        mcptools_core::images::validate_generate(&params).map_err(invalid)?;
+    }
     let saved = crate::images::generate_data(params, backend, None, out_dir(args.output_dir))
         .await
         .map_err(exec_err)?;
@@ -244,8 +254,6 @@ pub async fn handle_images_edit(
         args.complexity.as_deref(),
     )
     .map_err(invalid)?;
-    mcptools_core::images::validate_edit_format(args.output_format.as_deref().unwrap_or("png"))
-        .map_err(invalid)?;
     for image in &args.images {
         mcptools_core::images::validate_edit_filename(image).map_err(invalid)?;
     }
@@ -262,10 +270,15 @@ pub async fn handle_images_edit(
     let settings = resolved(&backend_args, args.model, args.size, args.quality)?;
     let backend = crate::images::backend_of(backend_args.config_dir.as_deref(), settings.backend)
         .map_err(exec_err)?;
+    if !matches!(backend, crate::images::Backend::Gemini { .. }) {
+        mcptools_core::images::validate_edit_format(args.output_format.as_deref().unwrap_or("png"))
+            .map_err(invalid)?;
+    }
     let params = mcptools_core::images::EditParams {
         prompt: args.prompt,
         model: settings.model,
         size: settings.size,
+        aspect_ratio: args.aspect_ratio,
         quality: settings.quality,
         output_format: args.output_format.unwrap_or_else(|| "png".to_string()),
         output_compression: args.output_compression,
@@ -303,8 +316,6 @@ pub async fn handle_images_vary(
         args.complexity.as_deref(),
     )
     .map_err(invalid)?;
-    mcptools_core::images::validate_edit_format(args.output_format.as_deref().unwrap_or("png"))
-        .map_err(invalid)?;
     for image in &args.images {
         mcptools_core::images::validate_edit_filename(image).map_err(invalid)?;
     }
@@ -318,21 +329,31 @@ pub async fn handle_images_vary(
     let settings = resolved(&backend_args, args.model, args.size, args.quality)?;
     let backend = crate::images::backend_of(backend_args.config_dir.as_deref(), settings.backend)
         .map_err(exec_err)?;
-    let saved = crate::images::vary_data(
+    if !matches!(backend, crate::images::Backend::Gemini { .. }) {
+        mcptools_core::images::validate_edit_format(args.output_format.as_deref().unwrap_or("png"))
+            .map_err(invalid)?;
+    }
+    let params = mcptools_core::images::EditParams {
+        prompt: args.prompt.unwrap_or_else(|| VARY_PROMPT.into()),
+        model: settings.model,
+        size: settings.size,
+        aspect_ratio: args.aspect_ratio,
+        quality: settings.quality,
+        output_format: args.output_format.unwrap_or_else(|| "png".into()),
+        output_compression: args.output_compression,
+        background: args.background.unwrap_or_else(|| "auto".into()),
+        moderation: args.moderation,
+        input_fidelity: args.input_fidelity,
+        n: args.n.unwrap_or(1),
+    };
+    let saved = crate::images::edit_data(
+        params,
         args.images
             .into_iter()
             .map(std::path::PathBuf::from)
             .collect(),
-        args.prompt,
-        settings.model,
-        settings.size,
-        settings.quality,
-        args.output_format.unwrap_or_else(|| "png".to_string()),
-        args.output_compression,
-        args.background.unwrap_or_else(|| "auto".to_string()),
-        args.moderation,
-        args.input_fidelity,
-        args.n.unwrap_or(1),
+        None,
+        None,
         backend,
         None,
         out_dir(args.output_dir),

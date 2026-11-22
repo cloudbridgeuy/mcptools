@@ -1,4 +1,5 @@
 pub mod auth;
+mod gemini;
 mod preview;
 
 use crate::open::maybe_open;
@@ -25,6 +26,7 @@ pub struct SavedOutput {
 pub enum Api {
     Chatgpt,
     Openai,
+    Gemini,
 }
 
 #[derive(Debug, clap::Args)]
@@ -33,7 +35,7 @@ pub struct BackendOpts {
         long,
         value_enum,
         env = "MCPTOOLS_IMAGES_API",
-        help = "Backend: chatgpt subscription or openai API; [images].api in config.toml"
+        help = "Backend for chatgpt subscriptions or openai and gemini API keys. Set [images].api in config.toml."
     )]
     pub api: Option<Api>,
     #[clap(
@@ -44,15 +46,12 @@ pub struct BackendOpts {
     pub config_dir: Option<String>,
     #[clap(
         long,
-        env = "OPENAI_API_KEY",
-        hide_env_values = true,
-        help = "OpenAI API key; [images].api_key in config.toml"
+        help = "API key override. Defaults to GEMINI_API_KEY or GOOGLE_API_KEY for Gemini, or OPENAI_API_KEY for OpenAI, then [images].api_key."
     )]
     pub api_key: Option<String>,
     #[clap(
         long,
-        env = "OPENAI_BASE_URL",
-        help = "OpenAI API base URL; [images].base_url in config.toml"
+        help = "API base URL override. Defaults to GEMINI_BASE_URL or OPENAI_BASE_URL for the selected backend, then [images].base_url."
     )]
     pub base_url: Option<String>,
     #[clap(
@@ -67,18 +66,19 @@ pub struct BackendOpts {
 pub struct OutOpts {
     #[clap(
         long,
-        env = "OPENAI_IMAGES_MODEL",
         help = images::model_help()
     )]
     pub model: Option<String>,
     #[clap(
         long,
-        help = "Size: auto, 1024x1024, 1536x1024, 1024x1536, or custom WIDTHxHEIGHT; edges 1-3840 and multiples of 16; [images].size in config.toml"
+        help = "Size: auto, 1024x1024, 1536x1024, 1024x1536, or custom WIDTHxHEIGHT with edges 1-3840 and multiples of 16. Gemini accepts auto, 1K, 2K, or 4K (512 on 3.1 Flash Image). Set [images].size in config.toml."
     )]
     pub size: Option<String>,
-    #[clap(long, help = images::values_help("Quality", images::QUALITIES, "; [images].quality in config.toml"))]
+    #[clap(long, help = images::values_help("Gemini aspect ratio", images::GEMINI_ASPECT_RATIOS, ""))]
+    pub aspect_ratio: Option<String>,
+    #[clap(long, help = images::values_help("Quality", images::QUALITIES, ". Gemini maps auto/low to 1K, medium/high to 2K, and xhigh/max to 4K when size is auto. Set [images].quality in config.toml."))]
     pub quality: Option<String>,
-    #[clap(long = "format", default_value = "png", help = images::values_help("Output format", images::FORMATS, "; GIF and SVG require --api openai and generation"))]
+    #[clap(long = "format", default_value = "png", help = images::values_help("Output format", images::FORMATS, ". GIF and SVG require --api openai and generation. Gemini saves the returned raster format."))]
     pub format: String,
     #[clap(long, help = "JPEG/WebP compression from 0 to 100")]
     pub compression: Option<u8>,
@@ -130,7 +130,7 @@ pub struct GenerateOptions {
         long,
         short = 'n',
         default_value_t = 1,
-        help = "Number of images, 1-10; subscription supports only 1"
+        help = "Number of images, 1-10. ChatGPT and Gemini support only 1."
     )]
     pub number: u8,
     #[clap(long, help = "GIF frame count, 2-64; default 9")]
@@ -176,7 +176,7 @@ pub struct EditOptions {
         long,
         short = 'n',
         default_value_t = 1,
-        help = "Number of images, 1-10; subscription supports only 1"
+        help = "Number of images, 1-10. ChatGPT and Gemini support only 1."
     )]
     pub number: u8,
     #[clap(flatten)]
@@ -206,7 +206,7 @@ pub struct VaryOptions {
         long,
         short = 'n',
         default_value_t = 1,
-        help = "Number of images, 1-10; subscription supports only 1"
+        help = "Number of images, 1-10. ChatGPT and Gemini support only 1."
     )]
     pub number: u8,
     #[clap(flatten)]
@@ -225,14 +225,43 @@ pub enum Backend {
         api_key: String,
         base_url: String,
     },
+    Gemini {
+        api_key: String,
+        base_url: String,
+    },
 }
 
 pub(crate) fn settings(supplied: Images) -> Result<ResolvedImages> {
-    let file = if supplied.needs_file() {
+    let env = |name| std::env::var(name).ok();
+    let supplied = supplied.with_fallback(Images {
+        api: env("MCPTOOLS_IMAGES_API"),
+        mainline: env("MCPTOOLS_IMAGES_MAINLINE"),
+        ..Images::default()
+    });
+    let mut file = if supplied.api.is_none() {
         crate::config::optional()?.unwrap_or_default().images
     } else {
         Images::default()
     };
+    let supplied = match supplied.api.as_deref().or(file.api.as_deref()) {
+        Some("gemini") => supplied.with_fallback(Images {
+            api_key: ["GEMINI_API_KEY", "GOOGLE_API_KEY"]
+                .into_iter()
+                .filter_map(env)
+                .find(|key| !key.trim().is_empty()),
+            base_url: env("GEMINI_BASE_URL"),
+            ..Images::default()
+        }),
+        _ => supplied.with_fallback(Images {
+            api_key: env("OPENAI_API_KEY"),
+            base_url: env("OPENAI_BASE_URL"),
+            model: env("OPENAI_IMAGES_MODEL"),
+            ..Images::default()
+        }),
+    };
+    if supplied.api.is_some() && supplied.needs_file() {
+        file = crate::config::optional()?.unwrap_or_default().images;
+    }
     Ok(supplied.resolve(file)?)
 }
 
@@ -260,6 +289,7 @@ pub(crate) fn backend_of(config_dir: Option<&str>, settings: ImageBackend) -> Re
             })
         }
         ImageBackend::OpenAi { api_key, base_url } => Ok(Backend::OpenAi { api_key, base_url }),
+        ImageBackend::Gemini { api_key, base_url } => Ok(Backend::Gemini { api_key, base_url }),
     }
 }
 
@@ -269,6 +299,7 @@ fn prepare(out: &OutOpts, backend: &BackendOpts) -> Result<ResolvedImages> {
             match api {
                 Api::Chatgpt => "chatgpt",
                 Api::Openai => "openai",
+                Api::Gemini => "gemini",
             }
             .into()
         }),
@@ -328,6 +359,9 @@ fn print_saved(saved: &SavedOutput, json: bool) -> Result<()> {
 }
 
 fn validate_out(o: &OutOpts, settings: &ResolvedImages, number: u8) -> Result<()> {
+    if matches!(settings.backend, ImageBackend::Gemini { .. }) {
+        return Ok(());
+    }
     images::validate_size(&settings.size).map_err(|e| eyre!(e))?;
     images::validate_quality(&settings.quality).map_err(|e| eyre!(e))?;
     images::validate_format(&o.format).map_err(|e| eyre!(e))?;
@@ -364,6 +398,7 @@ fn gen_params(
         prompt,
         model: settings.model.clone(),
         size: settings.size.clone(),
+        aspect_ratio: o.aspect_ratio.clone(),
         quality: settings.quality.clone(),
         output_format: o.format.clone(),
         output_compression: o.compression,
@@ -387,6 +422,7 @@ fn edit_params(
         prompt,
         model: settings.model.clone(),
         size: settings.size.clone(),
+        aspect_ratio: o.aspect_ratio.clone(),
         quality: settings.quality.clone(),
         output_format: o.format.clone(),
         output_compression: o.compression,
@@ -416,7 +452,6 @@ async fn generate_cli(o: GenerateOptions) -> Result<SavedOutput> {
     params.frame_count = o.frames;
     params.frame_duration_ms = o.frame_ms;
     params.complexity = o.complexity;
-    images::validate_generate(&params).map_err(|e| eyre!(e))?;
     let backend = backend_of(o.backend.config_dir.as_deref(), settings.backend)?;
     if matches!(backend, Backend::ChatGpt { .. }) && o.number != 1 {
         return Err(eyre!("--api chatgpt generates one image per call; drop -n"));
@@ -430,9 +465,9 @@ async fn generate_cli(o: GenerateOptions) -> Result<SavedOutput> {
 async fn edit_cli(o: EditOptions) -> Result<SavedOutput> {
     let settings = prepare(&o.out, &o.backend)?;
     validate_out(&o.out, &settings, o.number)?;
-    validate_fidelity(&o.input_fidelity)?;
-    images::validate_edit_format(&o.out.format).map_err(|e| eyre!(e))?;
-    images::validate_image_count(o.images.len()).map_err(|e| eyre!(e))?;
+    if !matches!(settings.backend, ImageBackend::Gemini { .. }) {
+        validate_fidelity(&o.input_fidelity)?;
+    }
     let params = edit_params(o.prompt, o.number, o.input_fidelity, &o.out, &settings);
     let backend = backend_of(o.backend.config_dir.as_deref(), settings.backend)?;
     if matches!(backend, Backend::ChatGpt { .. }) && o.number != 1 {
@@ -456,26 +491,26 @@ async fn edit_cli(o: EditOptions) -> Result<SavedOutput> {
 async fn vary_cli(o: VaryOptions) -> Result<SavedOutput> {
     let settings = prepare(&o.out, &o.backend)?;
     validate_out(&o.out, &settings, o.number)?;
-    validate_fidelity(&o.input_fidelity)?;
-    images::validate_edit_format(&o.out.format).map_err(|e| eyre!(e))?;
-    images::validate_image_count(o.images.len()).map_err(|e| eyre!(e))?;
+    if !matches!(settings.backend, ImageBackend::Gemini { .. }) {
+        validate_fidelity(&o.input_fidelity)?;
+    }
+    let params = edit_params(
+        o.prompt.unwrap_or_else(|| VARY_PROMPT.into()),
+        o.number,
+        o.input_fidelity,
+        &o.out,
+        &settings,
+    );
     let backend = backend_of(o.backend.config_dir.as_deref(), settings.backend)?;
     if matches!(backend, Backend::ChatGpt { .. }) && o.number != 1 {
         return Err(eyre!("--api chatgpt generates one image per call; drop -n"));
     }
     let spinner = start_spinner("Creating variation...");
-    let result = vary_data(
+    let result = edit_data(
+        params,
         o.images,
-        o.prompt,
-        settings.model,
-        settings.size,
-        settings.quality,
-        o.out.format.clone(),
-        o.out.compression,
-        o.out.background.clone(),
-        o.out.moderation.clone(),
-        o.input_fidelity,
-        o.number,
+        None,
+        None,
         backend,
         o.out.output,
         o.out.output_dir,
@@ -626,19 +661,21 @@ async fn post_openai_edit(
         .map_err(|e| eyre!("Failed to parse image response: {e}"))
 }
 
-async fn read_data_url(path: &std::path::Path) -> Result<String> {
+async fn read_reference(path: &std::path::Path) -> Result<(&'static str, String)> {
     use base64::Engine;
     let bytes = tokio::fs::read(path)
         .await
         .map_err(|e| eyre!("Failed to read '{}': {e}", path.display()))?;
-    let name = path
-        .file_name()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| "image.png".to_string());
-    Ok(images::data_url(
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    Ok((
         images::mime_for_filename(&name),
-        &base64::engine::general_purpose::STANDARD.encode(&bytes),
+        base64::engine::general_purpose::STANDARD.encode(&bytes),
     ))
+}
+
+async fn read_data_url(path: &std::path::Path) -> Result<String> {
+    let (mime, data) = read_reference(path).await?;
+    Ok(images::data_url(mime, &data))
 }
 
 async fn post_responses(
@@ -678,7 +715,7 @@ async fn post_responses(
         .map_err(|e| eyre!(images::redact_error_body(&e, &tokens.access_token)))
 }
 
-async fn save_subscription_image(
+fn save_single_image(
     b64: &str,
     model: String,
     size: String,
@@ -710,10 +747,47 @@ pub async fn generate_data(
     output: Option<std::path::PathBuf>,
     output_dir: std::path::PathBuf,
 ) -> Result<SavedOutput> {
-    images::validate_generate(&params).map_err(|e| eyre!(e))?;
-    images::validate_generate_backend(&params, matches!(backend, Backend::OpenAi { .. }))
-        .map_err(|e| eyre!(e))?;
+    if !matches!(backend, Backend::Gemini { .. }) {
+        images::validate_generate(&params).map_err(|e| eyre!(e))?;
+        images::validate_generate_backend(&params, matches!(backend, Backend::OpenAi { .. }))
+            .map_err(|e| eyre!(e))?;
+    }
     match backend {
+        Backend::Gemini { api_key, base_url } => {
+            images::validate_gemini_output(
+                &params.output_format,
+                params.output_compression,
+                params.n,
+                &params.background,
+                params.moderation.as_deref(),
+            )
+            .map_err(|e| eyre!(e))?;
+            if params.frame_count.is_some()
+                || params.frame_duration_ms.is_some()
+                || params.complexity.is_some()
+            {
+                return Err(eyre!("Gemini does not support frame or complexity options"));
+            }
+            let config = images::GeminiImageConfig::new(
+                &params.model,
+                &params.size,
+                &params.quality,
+                params.aspect_ratio.as_deref(),
+            )
+            .map_err(|e| eyre!(e))?;
+            let size = config.size();
+            let body = images::build_gemini_body(&params.prompt, &[], config);
+            let (b64, format) = gemini::post(&base_url, &api_key, &params.model, body).await?;
+            save_single_image(
+                &b64,
+                params.model,
+                size.into(),
+                params.quality,
+                format.into(),
+                output,
+                output_dir,
+            )
+        }
         Backend::OpenAi { api_key, base_url } => {
             if output.is_some() && params.n != 1 {
                 return Err(eyre!("--output requires -n 1"));
@@ -767,7 +841,7 @@ pub async fn generate_data(
             let tokens = auth::ensure_valid(&config_dir, legacy_dir.as_deref()).await?;
             let client = reqwest::Client::new();
             let b64 = post_responses(&client, CODEX_RESPONSES_URL, &tokens, &body).await?;
-            save_subscription_image(
+            save_single_image(
                 &b64,
                 params.model,
                 params.size,
@@ -776,7 +850,6 @@ pub async fn generate_data(
                 output,
                 output_dir,
             )
-            .await
         }
     }
 }
@@ -791,12 +864,17 @@ pub async fn edit_data(
     output_dir: std::path::PathBuf,
 ) -> Result<SavedOutput> {
     images::validate_image_count(image_paths.len()).map_err(|e| eyre!(e))?;
-    images::validate_edit_format(&params.output_format).map_err(|e| eyre!(e))?;
+    if !matches!(backend, Backend::Gemini { .. }) {
+        images::validate_edit_format(&params.output_format).map_err(|e| eyre!(e))?;
+        if params.aspect_ratio.is_some() {
+            return Err(eyre!("aspect ratio requires api=gemini"));
+        }
+    }
     for path in image_paths.iter().chain(mask_path.iter()) {
         images::validate_edit_filename(&path.to_string_lossy()).map_err(|e| eyre!(e))?;
     }
     let validated = if let Some(path) = &markup_path {
-        if matches!(backend, Backend::ChatGpt { .. }) {
+        if !matches!(backend, Backend::OpenAi { .. }) {
             return Err(eyre!("markup requires --api openai"));
         }
         use tokio::io::AsyncReadExt;
@@ -817,6 +895,54 @@ pub async fn edit_data(
         None
     };
     match backend {
+        Backend::Gemini { api_key, base_url } => {
+            if mask_path.is_some() {
+                return Err(eyre!("Gemini does not support masks"));
+            }
+            if image_paths.len() > images::GEMINI_MAX_INPUT_IMAGES {
+                return Err(eyre!(
+                    "Gemini accepts at most {} reference images",
+                    images::GEMINI_MAX_INPUT_IMAGES
+                ));
+            }
+            if params.input_fidelity.is_some() {
+                return Err(eyre!("Gemini does not support input fidelity options"));
+            }
+            images::validate_gemini_output(
+                &params.output_format,
+                params.output_compression,
+                params.n,
+                &params.background,
+                params.moderation.as_deref(),
+            )
+            .map_err(|e| eyre!(e))?;
+            let config = images::GeminiImageConfig::new(
+                &params.model,
+                &params.size,
+                &params.quality,
+                params.aspect_ratio.as_deref(),
+            )
+            .map_err(|e| eyre!(e))?;
+            let mut references = Vec::with_capacity(image_paths.len());
+            for path in &image_paths {
+                if images::mime_for_filename(&path.to_string_lossy()) == "image/gif" {
+                    return Err(eyre!("Gemini does not support GIF references"));
+                }
+                references.push(read_reference(path).await?);
+            }
+            let size = config.size();
+            let body = images::build_gemini_body(&params.prompt, &references, config);
+            let (b64, format) = gemini::post(&base_url, &api_key, &params.model, body).await?;
+            save_single_image(
+                &b64,
+                params.model,
+                size.into(),
+                params.quality,
+                format.into(),
+                output,
+                output_dir,
+            )
+        }
         Backend::OpenAi { api_key, base_url } => {
             if output.is_some() && params.n != 1 {
                 return Err(eyre!("--output requires -n 1"));
@@ -902,7 +1028,7 @@ pub async fn edit_data(
             let tokens = auth::ensure_valid(&config_dir, legacy_dir.as_deref()).await?;
             let client = reqwest::Client::new();
             let b64 = post_responses(&client, CODEX_RESPONSES_URL, &tokens, &body).await?;
-            save_subscription_image(
+            save_single_image(
                 &b64,
                 params.model,
                 params.size,
@@ -911,41 +1037,8 @@ pub async fn edit_data(
                 output,
                 output_dir,
             )
-            .await
         }
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub async fn vary_data(
-    image_paths: Vec<std::path::PathBuf>,
-    prompt: Option<String>,
-    model: String,
-    size: String,
-    quality: String,
-    output_format: String,
-    output_compression: Option<u8>,
-    background: String,
-    moderation: Option<String>,
-    input_fidelity: Option<String>,
-    n: u8,
-    backend: Backend,
-    output: Option<std::path::PathBuf>,
-    output_dir: std::path::PathBuf,
-) -> Result<SavedOutput> {
-    let params = EditParams {
-        prompt: prompt.unwrap_or_else(|| VARY_PROMPT.to_string()),
-        model,
-        size,
-        quality,
-        output_format,
-        output_compression,
-        background,
-        moderation,
-        input_fidelity,
-        n,
-    };
-    edit_data(params, image_paths, None, None, backend, output, output_dir).await
 }
 
 #[cfg(test)]

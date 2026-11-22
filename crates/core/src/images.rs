@@ -2,6 +2,20 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_MODEL: &str = "gpt-image-2.6-flare";
+pub const GEMINI_DEFAULT_MODEL: &str = "gemini-nano-banana-2.1";
+pub const GEMINI_MODELS: &[&str] = &[
+    GEMINI_DEFAULT_MODEL,
+    "gemini-3.1-flash-image",
+    "gemini-3.1-flash-lite-image",
+    "gemini-3-pro-image",
+    "gemini-2.5-flash-image",
+];
+pub const GEMINI_ASPECT_RATIOS: &[&str] = &[
+    "1:1", "1:4", "1:8", "2:3", "3:2", "3:4", "4:1", "4:3", "4:5", "5:4", "8:1", "9:16", "16:9",
+    "21:9",
+];
+pub const GEMINI_BASE_URL: &str = "https://generativelanguage.googleapis.com";
+pub const GEMINI_MAX_INPUT_IMAGES: usize = 14;
 pub const QUALITIES: &[&str] = &["auto", "low", "medium", "high", "xhigh", "max"];
 pub const FORMATS: &[&str] = &["png", "jpeg", "webp", "gif", "svg"];
 pub const BACKGROUNDS: &[&str] = &["auto", "transparent", "opaque"];
@@ -10,11 +24,14 @@ pub const COMPLEXITIES: &[&str] = &["low", "medium", "high"];
 pub const FIDELITIES: &[&str] = &["low", "high"];
 
 pub fn about() -> String {
-    format!("Generate, edit, and vary images; default model {DEFAULT_MODEL}; gpt-image-2.6-sunburst also supported via --api openai")
+    format!("Generate, edit, and vary images; default model {DEFAULT_MODEL}; gpt-image-2.6-sunburst also supported via --api openai; Gemini default {GEMINI_DEFAULT_MODEL}")
 }
 
 pub fn model_help() -> String {
-    format!("Image model; default {DEFAULT_MODEL}; gpt-image-2.6-sunburst also supported via --api openai; [images].model in config.toml")
+    format!(
+        "Image model; default {DEFAULT_MODEL}; gpt-image-2.6-sunburst also supported via --api openai. Gemini models (first is default): {}. Set [images].model in config.toml.",
+        GEMINI_MODELS.join(", ")
+    )
 }
 
 pub fn values_help(label: &str, values: &[&str], suffix: &str) -> String {
@@ -39,6 +56,7 @@ pub struct GenerateParams {
     pub prompt: String,
     pub model: String,
     pub size: String,
+    pub aspect_ratio: Option<String>,
     pub quality: String,
     pub output_format: String,
     pub output_compression: Option<u8>,
@@ -55,6 +73,7 @@ pub struct EditParams {
     pub prompt: String,
     pub model: String,
     pub size: String,
+    pub aspect_ratio: Option<String>,
     pub quality: String,
     pub output_format: String,
     pub output_compression: Option<u8>,
@@ -225,7 +244,7 @@ pub fn data_url(mime: &str, b64: &str) -> String {
     format!("data:{mime};base64,{b64}")
 }
 
-pub fn mime_for_filename(name: &str) -> &str {
+pub fn mime_for_filename(name: &str) -> &'static str {
     let ext = name.rsplit('.').next().unwrap_or("").to_lowercase();
     match ext.as_str() {
         "jpg" | "jpeg" => "image/jpeg",
@@ -233,6 +252,154 @@ pub fn mime_for_filename(name: &str) -> &str {
         "gif" => "image/gif",
         _ => "image/png",
     }
+}
+
+pub struct GeminiImageConfig<'a> {
+    aspect_ratio: Option<&'a str>,
+    size: &'static str,
+    send_image_size: bool,
+}
+
+impl<'a> GeminiImageConfig<'a> {
+    pub fn new(
+        model: &str,
+        size: &str,
+        quality: &str,
+        aspect_ratio: Option<&'a str>,
+    ) -> Result<Self, String> {
+        validate_quality(quality)?;
+        if aspect_ratio.is_some_and(|ratio| !GEMINI_ASPECT_RATIOS.contains(&ratio)) {
+            return Err(values_help(
+                "Gemini aspect ratio must be one of",
+                GEMINI_ASPECT_RATIOS,
+                "",
+            ));
+        }
+        let size = match size {
+            "auto" => match quality {
+                "medium" | "high" => "2K",
+                "xhigh" | "max" => "4K",
+                _ => "1K",
+            },
+            "1K" => "1K",
+            "2K" => "2K",
+            "4K" => "4K",
+            "512" if model == "gemini-3.1-flash-image" => "512",
+            _ => return Err("Gemini image size must be auto, 1K, 2K, or 4K (512 on gemini-3.1-flash-image). Use --aspect-ratio to set the shape.".into()),
+        };
+        if matches!(
+            model,
+            "gemini-2.5-flash-image" | "gemini-3.1-flash-lite-image"
+        ) && size != "1K"
+        {
+            return Err("This Gemini model supports only 1K image size".into());
+        }
+        Ok(Self {
+            aspect_ratio,
+            size,
+            send_image_size: model != "gemini-2.5-flash-image",
+        })
+    }
+
+    pub fn size(&self) -> &'static str {
+        self.size
+    }
+}
+
+pub fn build_gemini_body(
+    prompt: &str,
+    references: &[(&str, String)],
+    config: GeminiImageConfig<'_>,
+) -> serde_json::Value {
+    use serde_json::{json, Map, Value};
+    let parts = std::iter::once(json!({"text": prompt}))
+        .chain(references.iter().map(
+            |(mime_type, data)| json!({"inline_data": {"mime_type": mime_type, "data": data}}),
+        ))
+        .collect::<Vec<_>>();
+    let mut body = json!({
+        "contents": [{"parts": parts}],
+        "generationConfig": {"responseModalities": ["TEXT", "IMAGE"]}
+    });
+    let mut image_config = Map::new();
+    if let Some(ratio) = config.aspect_ratio {
+        image_config.insert("aspectRatio".into(), json!(ratio));
+    }
+    if config.send_image_size {
+        image_config.insert("imageSize".into(), json!(config.size));
+    }
+    if !image_config.is_empty() {
+        body["generationConfig"]["imageConfig"] = Value::Object(image_config);
+    }
+    body
+}
+
+pub fn extract_gemini_image(response: &serde_json::Value) -> Result<(&str, &'static str), String> {
+    use serde_json::Value;
+    let candidate = &response["candidates"][0];
+    let blocked = response
+        .pointer("/promptFeedback/blockReason")
+        .and_then(Value::as_str)
+        .is_some_and(|reason| !matches!(reason, "" | "BLOCK_REASON_UNSPECIFIED"))
+        || matches!(
+            candidate["finishReason"].as_str(),
+            Some(
+                "SAFETY"
+                    | "IMAGE_SAFETY"
+                    | "BLOCKLIST"
+                    | "PROHIBITED_CONTENT"
+                    | "IMAGE_PROHIBITED_CONTENT"
+                    | "RECITATION"
+                    | "IMAGE_RECITATION"
+                    | "SPII"
+            )
+        );
+    if blocked {
+        return Err(
+            "Gemini safety filters blocked the request. Revise the prompt or reference images."
+                .into(),
+        );
+    }
+    candidate
+        .pointer("/content/parts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|part| part["thought"].as_bool() != Some(true))
+        .find_map(|part| {
+            let image = &part["inlineData"];
+            let format = match image["mimeType"].as_str() {
+                None | Some("image/png") => "png",
+                Some("image/jpeg") => "jpeg",
+                Some("image/webp") => "webp",
+                _ => return None,
+            };
+            let data = image["data"].as_str().filter(|data| !data.is_empty())?;
+            Some((data, format))
+        })
+        .ok_or_else(|| "Gemini returned no image part".into())
+}
+
+pub fn validate_gemini_output(
+    format: &str,
+    compression: Option<u8>,
+    n: u8,
+    background: &str,
+    moderation: Option<&str>,
+) -> Result<(), String> {
+    if n != 1 {
+        return Err("Gemini returns one image per call. Set -n to 1.".into());
+    }
+    if compression.is_some() {
+        return Err("Gemini does not support output compression".into());
+    }
+    if format != "png" {
+        return Err(format!("Gemini does not support `{format}` output selection. It saves the returned raster format."));
+    }
+    if background != "auto" || moderation.is_some() {
+        return Err("Gemini does not support background or moderation options".into());
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -435,6 +602,7 @@ pub fn default_generate_params(prompt: String) -> GenerateParams {
         prompt,
         model: DEFAULT_MODEL.to_string(),
         size: "auto".to_string(),
+        aspect_ratio: None,
         quality: "auto".to_string(),
         output_format: "png".to_string(),
         output_compression: None,
@@ -452,6 +620,7 @@ pub fn default_edit_params(prompt: String) -> EditParams {
         prompt,
         model: DEFAULT_MODEL.to_string(),
         size: "auto".to_string(),
+        aspect_ratio: None,
         quality: "auto".to_string(),
         output_format: "png".to_string(),
         output_compression: None,
@@ -527,6 +696,9 @@ pub fn validate_size(s: &str) -> Result<(), String> {
 }
 
 pub fn validate_generate(p: &GenerateParams) -> Result<(), String> {
+    if p.aspect_ratio.is_some() {
+        return Err("aspect ratio requires api=gemini".into());
+    }
     validate_size(&p.size)?;
     validate_quality(&p.quality)?;
     validate_format(&p.output_format)?;
@@ -1206,5 +1378,99 @@ mod markup_tests {
         assert!(validate_markup(&image, &large, false).is_ok());
         large.push(0);
         assert!(validate_markup(&image, &large, false).is_err());
+    }
+}
+
+#[cfg(test)]
+mod gemini_tests {
+    use super::{build_gemini_body, extract_gemini_image, GeminiImageConfig};
+    use serde_json::json;
+
+    #[test]
+    fn gemini_builds_request_with_inline_references() {
+        let config =
+            GeminiImageConfig::new("gemini-nano-banana-2.1", "auto", "high", Some("16:9")).unwrap();
+        assert_eq!(
+            build_gemini_body(
+                "paint the sky",
+                &[("image/jpeg", "dGVzdA==".to_string())],
+                config
+            ),
+            json!({
+                "contents": [{"parts": [
+                    {"text": "paint the sky"},
+                    {"inline_data": {"mime_type": "image/jpeg", "data": "dGVzdA=="}}
+                ]}],
+                "generationConfig": {
+                    "responseModalities": ["TEXT", "IMAGE"],
+                    "imageConfig": {"aspectRatio": "16:9", "imageSize": "2K"}
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn gemini_validates_model_sizes_and_ratios() {
+        let model = "gemini-nano-banana-2.1";
+        for (quality, size) in [
+            ("auto", "1K"),
+            ("low", "1K"),
+            ("medium", "2K"),
+            ("high", "2K"),
+            ("xhigh", "4K"),
+            ("max", "4K"),
+        ] {
+            assert_eq!(
+                GeminiImageConfig::new(model, "auto", quality, None)
+                    .unwrap()
+                    .size(),
+                size
+            );
+        }
+        assert_eq!(
+            GeminiImageConfig::new(model, "4K", "low", Some("1:8"))
+                .unwrap()
+                .size(),
+            "4K"
+        );
+        assert!(GeminiImageConfig::new(model, "auto", "auto", Some("2:5")).is_err());
+        assert!(GeminiImageConfig::new(model, "1024x1024", "auto", None).is_err());
+        assert!(GeminiImageConfig::new(model, "auto", "ultra", None).is_err());
+        assert!(GeminiImageConfig::new(model, "512", "auto", None).is_err());
+        assert!(GeminiImageConfig::new("gemini-3.1-flash-image", "512", "auto", None).is_ok());
+        assert!(GeminiImageConfig::new("gemini-3.1-flash-lite-image", "4K", "auto", None).is_err());
+        let older = GeminiImageConfig::new("gemini-2.5-flash-image", "1K", "auto", None).unwrap();
+        assert_eq!(
+            build_gemini_body("test", &[], older)["generationConfig"].get("imageConfig"),
+            None
+        );
+    }
+
+    #[test]
+    fn gemini_extracts_final_image_and_detects_blocked_or_empty_responses() {
+        let response = json!({"candidates": [{"content": {"parts": [
+            {"inlineData": {"data": "thought"}, "thought": true},
+            {"text": "result"},
+            {"inlineData": {"mimeType": "image/jpeg", "data": "aW1hZ2U="}}
+        ]}}]});
+        assert_eq!(
+            extract_gemini_image(&response).unwrap(),
+            ("aW1hZ2U=", "jpeg")
+        );
+        for blocked in [
+            json!({"promptFeedback": {"blockReason": "SAFETY"}}),
+            json!({"candidates": [{"finishReason": "IMAGE_SAFETY"}]}),
+        ] {
+            assert!(extract_gemini_image(&blocked)
+                .unwrap_err()
+                .contains("safety"));
+        }
+        let missing = json!({"candidates": [
+            {"content": {"parts": [{"text": "no image"}, {"inlineData": {"data": ""}}]}},
+            {"content": {"parts": [{"inlineData": {"data": "other candidate"}}]}}
+        ]});
+        assert!(extract_gemini_image(&missing)
+            .unwrap_err()
+            .contains("no image part"));
     }
 }

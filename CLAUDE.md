@@ -48,7 +48,7 @@ export ATLASSIAN_API_TOKEN="your-api-token"
 | Confluence | `CONFLUENCE_BASE_URL`, `CONFLUENCE_EMAIL`, `CONFLUENCE_API_TOKEN`, `CONFLUENCE_QUERY` | `ATLASSIAN_*` |
 | Bitbucket | `BITBUCKET_BASE_URL`, `BITBUCKET_USERNAME`, `BITBUCKET_APP_PASSWORD` | None (required) |
 | Linear | `LINEAR_API_KEY` | `[linear].api_key` in config |
-| Images | `OPENAI_API_KEY`, `OPENAI_IMAGES_MODEL`, `OPENAI_BASE_URL`, `MCPTOOLS_IMAGES_API`, `MCPTOOLS_IMAGES_MAINLINE` | `[images]` in config |
+| Images | `OPENAI_API_KEY`, `OPENAI_IMAGES_MODEL`, `OPENAI_BASE_URL`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `GEMINI_BASE_URL`, `MCPTOOLS_IMAGES_API`, `MCPTOOLS_IMAGES_MAINLINE` | `[images]` in config |
 | HTTP | `MCPTOOLS_HTTP_ALLOWED_HOSTS` | `[http].allowed_hosts` in config; empty denies all |
 | General | `MCPTOOLS_VERBOSE` | `[general].verbose` |
 | MCP | `MCPTOOLS_DISCOVERY`, `MCPTOOLS_CODE_MODE`, `MCPTOOLS_EXECUTE_TIMEOUT_SECS`, `MCPTOOLS_EXECUTE_MAX_TIMEOUT_SECS`, `MCPTOOLS_TOOL_TIMEOUT_SECS`, `MCPTOOLS_EXECUTE_MEMORY_MB`, `MCPTOOLS_EXECUTE_OUTPUT_KB`, `MCPTOOLS_TRACE_RETENTION_DAYS`, `MCPTOOLS_TRACE_MAX_FILES`, `MCPTOOLS_TRACE_PAYLOADS`, `MCPTOOLS_OTLP_ENDPOINT` | `[mcp]`: `discovery`, `code_mode`, `execute_timeout_secs`, `execute_max_timeout_secs`, `tool_timeout_secs`, `execute_memory_mb`, `execute_output_kb`, `trace_retention_days`, `trace_max_files`, `trace_payloads`, `otlp_endpoint` |
