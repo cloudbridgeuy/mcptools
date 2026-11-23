@@ -222,6 +222,75 @@ impl Recorder {
         }
     }
 
+    pub async fn dispatch_fetch(&self, surface: &str, arguments: Option<Value>) -> Dispatched {
+        let started = Instant::now();
+        let method = arguments
+            .as_ref()
+            .and_then(|value| value.get("method"))
+            .and_then(Value::as_str)
+            .unwrap_or("GET");
+        let base = mcptools_core::http_request::fetch_permission(method);
+        let effective = self
+            .restrictions
+            .effective_permission("http_request", base)
+            .and_then(|perm| self.restrictions.effective_permission("fetch", perm));
+        let target = Target {
+            tool: "fetch".to_string(),
+            requested_name: None,
+            upstream: BUILTIN_UPSTREAM.to_string(),
+            required: effective.unwrap_or(base),
+            operator_denied: effective.is_none(),
+        };
+        let sequence = self.next_sequence.fetch_add(1, Ordering::SeqCst);
+        let grants = self.locked().grants;
+        let decision = if target.operator_denied {
+            Decision::Denied
+        } else {
+            decide(target.required, grants)
+        };
+        let (finished, result) = match decision {
+            Decision::Denied => {
+                let message = if target.operator_denied {
+                    operator_denial_message(&target.tool, surface)
+                } else {
+                    denial_message(&target.tool, target.required, surface)
+                };
+                let finished = Finished {
+                    decision,
+                    outcome: Outcome::Denied,
+                    result_bytes: 0,
+                    error: Some(message.clone()),
+                };
+                let error = JsonRpcError {
+                    code: -32602,
+                    message,
+                    data: None,
+                };
+                (finished, Err(error))
+            }
+            Decision::Allowed => {
+                let result = crate::mcp::tools::http_request::fetch(arguments.clone()).await;
+                let settled =
+                    settle_outcome(result.as_ref().map_err(|e| (e.code, e.message.as_str())));
+                let finished = Finished {
+                    decision,
+                    outcome: settled.outcome,
+                    result_bytes: settled.result_bytes,
+                    error: settled.error,
+                };
+                (finished, result)
+            }
+        };
+        let outcome = finished.outcome;
+        let child = self.record(sequence, target, &arguments, started, finished);
+        Dispatched {
+            trace_id: self.trace_id(),
+            child_id: child,
+            outcome,
+            result,
+        }
+    }
+
     fn record(
         &self,
         sequence: usize,

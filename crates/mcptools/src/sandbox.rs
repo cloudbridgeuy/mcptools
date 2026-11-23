@@ -1,7 +1,9 @@
 use mcptools_core::sandbox::{check_size, Limits, LogBuffer, Run, SandboxError};
 use rquickjs::context::EvalOptions;
-use rquickjs::function::{Async, Func};
-use rquickjs::{AsyncContext, AsyncRuntime, Coerced, Ctx, Exception, FromJs, Promise, Value};
+use rquickjs::function::{Async, Func, Opt};
+use rquickjs::{
+    AsyncContext, AsyncRuntime, Coerced, Ctx, Exception, FromJs, Function, Promise, Value,
+};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -71,6 +73,100 @@ function __fmt(args) {
         if (active.size === 0 || failure) return check();
         idle.push(check);
     });
+})();
+(() => {
+    const hostFetch = globalThis.__fetch;
+    delete globalThis.__fetch;
+    const toHeaders = (input) => {
+        const out = {};
+        if (!input) return out;
+        if (Array.isArray(input)) {
+            for (const pair of input) {
+                if (!Array.isArray(pair) || pair.length !== 2) {
+                    throw new TypeError('fetch headers entries must be [name, value] pairs');
+                }
+                out[String(pair[0])] = String(pair[1]);
+            }
+            return out;
+        }
+        if (typeof input.forEach === 'function') {
+            input.forEach((value, name) => {
+                out[String(name)] = String(value);
+            });
+            return out;
+        }
+        if (typeof input === 'object') {
+            for (const [name, value] of Object.entries(input)) {
+                out[String(name)] = String(value);
+            }
+            return out;
+        }
+        throw new TypeError('fetch headers must be an object or iterable of pairs');
+    };
+    const makeHeaders = (map) => {
+        const lower = new Map();
+        for (const [k, v] of Object.entries(map || {})) {
+            lower.set(k.toLowerCase(), v);
+        }
+        return {
+            get(name) {
+                const v = lower.get(String(name).toLowerCase());
+                return v === undefined ? null : v;
+            },
+            has(name) {
+                return lower.has(String(name).toLowerCase());
+            },
+            entries() { return lower.entries(); },
+            keys() { return lower.keys(); },
+            values() { return lower.values(); },
+            forEach(fn) { lower.forEach((v, k) => fn(v, k)); },
+            [Symbol.iterator]() { return lower.entries(); },
+        };
+    };
+    globalThis.fetch = async (input, init = {}) => {
+        if (input === null || input === undefined) {
+            throw new TypeError('fetch requires a URL or Request-like object');
+        }
+        let url;
+        let baseMethod;
+        let baseHeaders;
+        let baseBody;
+        if (typeof input === 'string') {
+            url = input;
+        } else if (typeof input === 'object' && typeof input.url === 'string') {
+            url = input.url;
+            baseMethod = input.method;
+            baseHeaders = input.headers;
+            baseBody = input.body;
+        } else if (typeof input === 'object' && typeof input.href === 'string') {
+            url = input.href;
+        } else {
+            throw new TypeError('fetch requires a URL string or Request-like object');
+        }
+        const opts = init && typeof init === 'object' ? init : {};
+        const method = opts.method !== undefined
+            ? String(opts.method)
+            : (baseMethod !== undefined ? String(baseMethod) : 'GET');
+        const headers = toHeaders(opts.headers !== undefined ? opts.headers : baseHeaders);
+        const rawBody = opts.body !== undefined ? opts.body : baseBody;
+        const args = { method, url, headers };
+        if (rawBody !== undefined && rawBody !== null) {
+            if (typeof rawBody !== 'string') {
+                throw new TypeError('fetch body must be a string');
+            }
+            args.body = rawBody;
+        }
+        const res = await hostFetch(args);
+        const body = res.body;
+        return {
+            ok: res.status >= 200 && res.status < 300,
+            status: res.status,
+            statusText: res.statusText,
+            headers: makeHeaders(res.headers),
+            async text() { return body; },
+            async json() { return JSON.parse(body); },
+        };
+    };
 })();
 "#;
 
@@ -192,6 +288,7 @@ async fn eval(
             ctx.globals()
                 .set("__sleep", sleep)
                 .map_err(|err| eval_error(&ctx, err))?;
+            install_fetch(&ctx, bindings.trace.clone()).map_err(|err| eval_error(&ctx, err))?;
             ctx.eval::<(), _>(PRELUDE)
                 .map_err(|err| eval_error(&ctx, err))?;
             bindings::install(&ctx, &bindings, &installed_for)
@@ -247,6 +344,21 @@ async fn eval(
             }
         })
         .await
+}
+
+fn install_fetch<'js>(ctx: &Ctx<'js>, recorder: trace::Recorder) -> rquickjs::Result<()> {
+    let fetch = Function::new(
+        ctx.clone(),
+        Async(move |ctx: Ctx<'js>, input: Opt<Value<'js>>| {
+            let recorder = recorder.clone();
+            async move {
+                let args = bindings::arguments(&ctx, input.0)?;
+                let dispatched = recorder.dispatch_fetch("execute", args).await;
+                bindings::settle(&ctx, "fetch", dispatched)
+            }
+        }),
+    )?;
+    ctx.globals().set("__fetch", fetch)
 }
 
 fn eval_script<'js>(ctx: &Ctx<'js>, code: &str) -> Result<Promise<'js>, SandboxError> {

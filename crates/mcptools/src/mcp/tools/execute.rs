@@ -3,7 +3,7 @@ use crate::sandbox;
 use mcptools_core::sandbox::execute_output;
 use mcptools_core::trace::{Grants, Origin};
 
-pub const DESCRIPTION: &str = r#"Default runner, one script per task: chaining, loops, and waiting or polling (`await new Promise(r => setTimeout(r, 20000))`) instead of repeated calls. Each find_tools declaration is an async global per tool, e.g. `await jira_search({ jql: "..." })`; one fresh sandbox per call. toolCalls (alias attempts) counts tool calls, not reruns. console.log lines return as logs; the final expression or return is the result. timeoutSecs raises the run limit. Write tools need allowWrites, spend tools allowSpend; a refusal throws kind "denied". Typos run only a unique read match; write or spend matches throw did-you-mean."#;
+pub const DESCRIPTION: &str = r#"Default runner, one script per task: chaining, loops, polling (`await new Promise(r => setTimeout(r, 20000))`), and allowlisted `fetch(url, init)` (GET/HEAD read; others need allowWrites). Each find_tools tool is an async global, e.g. `await jira_search({ jql: "..." })`; fresh sandbox per call. toolCalls (alias attempts) counts calls, not reruns. console.log -> logs; final value -> result. timeoutSecs raises limit. Writes need allowWrites, spend allowSpend (refusal throws kind "denied"). Typos run a unique read match; others throw did-you-mean."#;
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct ExecuteArgs {
@@ -511,6 +511,7 @@ mod tests {
     fn description_makes_execute_the_default_and_mentions_waiting() {
         assert!(!DESCRIPTION.contains("for a single call use call_tool"));
         assert!(DESCRIPTION.contains("setTimeout"));
+        assert!(DESCRIPTION.contains("fetch"));
         assert!(DESCRIPTION.contains("timeoutSecs"));
         assert!(DESCRIPTION.to_lowercase().contains("default"));
         assert!(super::super::call_tool::DESCRIPTION.contains("one-off"));

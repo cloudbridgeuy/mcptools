@@ -7,7 +7,7 @@ pub mod find_tools;
 mod gateway;
 mod github;
 mod hn;
-mod http_request;
+pub(crate) mod http_request;
 mod images;
 mod linear;
 mod md;
@@ -153,7 +153,7 @@ pub fn to_dual_result_projected(
     to_dual_result(projected)
 }
 
-pub const CODE_MODE_INSTRUCTIONS: &str = "Plan the whole task first, then write one script and run it with execute; do not chain single call_tool calls. Poll or wait inside the script with setTimeout (timeoutSecs raises the limit). Use find_tools for tool names and shapes. Read errors to self-correct: did-you-mean names the right tool, denied needs allowWrites or allowSpend.";
+pub const CODE_MODE_INSTRUCTIONS: &str = "Plan the whole task first, then write one script and run it with execute; do not chain single call_tool calls. Poll or wait inside the script with setTimeout (timeoutSecs raises the limit), and use fetch for allowlisted HTTP (GET/HEAD are reads; other methods need allowWrites). Use find_tools for tool names and shapes. Read errors to self-correct: did-you-mean names the right tool, denied needs allowWrites or allowSpend.";
 
 pub fn handle_initialize(flags: ServeFlags) -> Result<serde_json::Value, JsonRpcError> {
     let result = InitializeResult {

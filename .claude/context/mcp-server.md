@@ -509,7 +509,7 @@ Jev also reads `[jev]` fields `provider`, `endpoint`, `model`, and `api_key` fro
 
 | Tool | Description |
 |------|-------------|
-| `execute` | Default runner: one JavaScript script in a sandbox that binds the tools `find_tools` returns; supports `setTimeout`/`setInterval` for polling and optional `timeoutSecs` |
+| `execute` | Default runner: one JavaScript script in a sandbox that binds the tools `find_tools` returns; supports `setTimeout`/`setInterval` for polling, allowlisted `fetch`, and optional `timeoutSecs` |
 
 Inputs:
 
@@ -666,6 +666,19 @@ finishes when they are done or cleared, and the result is read after they fire.
 Timers count against the execute timeout: a never-cleared `setInterval` ends
 with `TimeoutError`. A callback that throws fails the run. Intervals have a 1 ms
 minimum period.
+
+Fetch: `fetch(url, init)` is available inside `execute` on top of `http_request`
+and shares its host allowlist (`[http].allowed_hosts` /
+`MCPTOOLS_HTTP_ALLOWED_HOSTS`; an empty list denies all, broken config refuses
+requests). `GET` and `HEAD` are reads; any other method requires `allowWrites`
+and throws `kind: "denied"` without it. Redirects to hosts not on the allowlist
+are refused; allowlisted redirects are followed up to 10 hops (stripping
+`Authorization` and `Cookie` on cross-origin hops). Accepts a URL string or
+Request-like object (`{url, method, headers, body}`) and optional `init`
+(`method`, `headers`, string `body`) and returns a Response-like object (`ok`,
+`status`, `statusText`, `headers.get`/`has`, `text()`, `json()`). Each call
+counts in `toolCalls` and respects the existing request timeout (10 s), response
+size cap (1 MiB), and execute timeout/output limits.
 
 ## Agent loop
 
@@ -837,4 +850,4 @@ file is read on each `execute` and `call_tool` run.
 
 ## Server instructions
 
-In code mode, `initialize` returns short `instructions`: plan the task, write one `execute` script, poll with `setTimeout`, and use did-you-mean and denied errors to self-correct. Other modes send none.
+In code mode, `initialize` returns short `instructions`: plan the task, write one `execute` script, poll with `setTimeout`, use `fetch` for allowlisted HTTP, and use did-you-mean and denied errors to self-correct. Other modes send none.

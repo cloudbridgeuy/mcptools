@@ -1,6 +1,9 @@
 use super::JsonRpcError;
-use mcptools_core::http_request::{self, RequestArgs, Response, StatArgs, StatOutput};
+use mcptools_core::http_request::{
+    self, FetchArgs, FetchResponse, RequestArgs, Response, StatArgs, StatOutput,
+};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use tokio::io::AsyncReadExt;
 
 fn failure(message: &str) -> JsonRpcError {
@@ -48,6 +51,72 @@ pub async fn request_with_allowlist(
     let args: RequestArgs = serde_json::from_value(arguments.unwrap_or(Value::Null))
         .map_err(|_| failure("Invalid http_request arguments"))?;
     let (method, url) = http_request::validate(&args, allowed).map_err(failure)?;
+    let response = send_once(
+        method,
+        url,
+        &args.headers,
+        args.body.as_deref(),
+        args.body_path.as_deref(),
+    )
+    .await?;
+    super::to_dual_result(response)
+}
+
+pub async fn fetch(arguments: Option<Value>) -> Result<Value, JsonRpcError> {
+    let environment = std::env::var_os("MCPTOOLS_HTTP_ALLOWED_HOSTS");
+    let allowed = allowed_hosts(environment.as_deref(), crate::config::optional())?;
+    fetch_with_allowlist(arguments, &allowed).await
+}
+
+pub async fn fetch_with_allowlist(
+    arguments: Option<Value>,
+    allowed: &str,
+) -> Result<Value, JsonRpcError> {
+    let fetch_args: FetchArgs = serde_json::from_value(arguments.unwrap_or(Value::Null))
+        .map_err(|_| failure("Invalid fetch arguments"))?;
+    let args = http_request::normalize_fetch_args(fetch_args);
+    let (mut method, mut url) = http_request::validate(&args, allowed).map_err(failure)?;
+    let mut headers = args.headers;
+    let mut body = args.body;
+    for hops in 0..=http_request::MAX_REDIRECTS {
+        let response =
+            send_once(method.clone(), url.clone(), &headers, body.as_deref(), None).await?;
+        if http_request::is_redirect_status(response.status) {
+            if let Some(location) = response.headers.get("location") {
+                if hops == http_request::MAX_REDIRECTS {
+                    return Err(failure("Too many HTTP redirects"));
+                }
+                let next = http_request::resolve_redirect(
+                    &url,
+                    response.status,
+                    location,
+                    &method,
+                    allowed,
+                )
+                .map_err(failure)?;
+                url = next.url;
+                method = next.method;
+                if next.drop_body {
+                    body = None;
+                }
+                if next.cross_origin {
+                    http_request::strip_cross_origin_headers(&mut headers);
+                }
+                continue;
+            }
+        }
+        return super::to_dual_result(FetchResponse::from_response(response));
+    }
+    Err(failure("Too many HTTP redirects"))
+}
+
+async fn send_once(
+    method: reqwest::Method,
+    url: reqwest::Url,
+    headers: &BTreeMap<String, String>,
+    body: Option<&str>,
+    body_path: Option<&str>,
+) -> Result<Response, JsonRpcError> {
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(http_request::redirect_policy())
@@ -55,11 +124,11 @@ pub async fn request_with_allowlist(
         .build()
         .map_err(|_| failure("Cannot create HTTP client"))?;
     let mut request = client.request(method, url);
-    for (name, value) in args.headers {
+    for (name, value) in headers {
         request = request.header(name, value);
     }
-    if let Some(path) = args.body_path {
-        let metadata = tokio::fs::metadata(&path)
+    if let Some(path) = body_path {
+        let metadata = tokio::fs::metadata(path)
             .await
             .map_err(|_| failure("Cannot stat request body file"))?;
         if !metadata.is_file() {
@@ -87,8 +156,8 @@ pub async fn request_with_allowlist(
         request = request
             .header(reqwest::header::CONTENT_LENGTH, metadata.len())
             .body(reqwest::Body::wrap_stream(stream));
-    } else if let Some(body) = args.body {
-        request = request.body(body);
+    } else if let Some(body) = body {
+        request = request.body(body.to_string());
     }
     let mut response = request
         .send()
@@ -118,7 +187,7 @@ pub async fn request_with_allowlist(
         bytes.extend_from_slice(&chunk);
     }
     let body = String::from_utf8(bytes).map_err(|_| failure("HTTP response is not UTF-8"))?;
-    super::to_dual_result(Response {
+    Ok(Response {
         status,
         headers,
         body,

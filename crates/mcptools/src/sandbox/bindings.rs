@@ -59,7 +59,11 @@ async fn call<'js>(
     settle(&ctx, &name, dispatched)
 }
 
-fn settle<'js>(ctx: &Ctx<'js>, name: &str, dispatched: Dispatched) -> rquickjs::Result<Value<'js>> {
+pub(super) fn settle<'js>(
+    ctx: &Ctx<'js>,
+    name: &str,
+    dispatched: Dispatched,
+) -> rquickjs::Result<Value<'js>> {
     let ids = (dispatched.trace_id, dispatched.child_id);
     match dispatched.result {
         Ok(envelope) => match tool_outcome(envelope) {
@@ -95,7 +99,7 @@ fn to_js<'js>(ctx: &Ctx<'js>, value: &serde_json::Value) -> rquickjs::Result<Val
     ctx.json_parse(text)
 }
 
-fn arguments<'js>(
+pub(super) fn arguments<'js>(
     ctx: &Ctx<'js>,
     input: Option<Value<'js>>,
 ) -> rquickjs::Result<Option<serde_json::Value>> {

@@ -59,6 +59,7 @@ mod tests {
         let text = response["result"]["instructions"].as_str().unwrap();
         assert!(text.contains("execute"));
         assert!(text.contains("one script"));
+        assert!(text.contains("fetch"));
         assert!(text.contains("did-you-mean"));
         assert!(text.contains("denied"));
     }
