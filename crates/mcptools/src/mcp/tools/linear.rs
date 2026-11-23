@@ -143,7 +143,6 @@ pub async fn handle_linear_issue_list(
     global: &crate::Global,
 ) -> Result<serde_json::Value, JsonRpcError> {
     let args: crate::linear::args::IssueListArgs = parse_args(arguments)?;
-    let fields = args.fields;
     if global.verbose {
         eprintln!(
             "Calling linear_issue_list: team={:?}, project={:?}, limit={:?}",
@@ -151,8 +150,17 @@ pub async fn handle_linear_issue_list(
         );
     }
     let client = linear_client()?;
+    issue_list(args, &client, crate::linear::client::LINEAR_API_URL).await
+}
+
+async fn issue_list(
+    args: crate::linear::args::IssueListArgs,
+    client: &reqwest::Client,
+    url: &str,
+) -> Result<serde_json::Value, JsonRpcError> {
+    let fields = args.fields;
     let filter = crate::linear::issue::resolve_issue_filter(
-        &client,
+        client,
         args.team.as_deref(),
         args.project.as_deref(),
         args.assignee.as_deref(),
@@ -174,8 +182,9 @@ pub async fn handle_linear_issue_list(
         end_cursor: None,
     };
     loop {
-        let page = crate::linear::issue::issues_list_data(
-            &client,
+        let page = crate::linear::issue::issues_list_data_with_url(
+            client,
+            url,
             &filter,
             args.sort,
             limit,
@@ -196,6 +205,7 @@ pub async fn handle_linear_issue_list(
     super::to_dual_result_projected(
         IssueListOutput::from(Paginated { nodes, page_info }),
         fields.as_deref(),
+        "linear_issue_list",
     )
 }
 
@@ -1047,6 +1057,56 @@ pub async fn handle_linear_cycle_list(
 
 #[cfg(test)]
 mod tests {
+    async fn empty_issue_list_server() -> wiremock::MockServer {
+        use wiremock::{matchers::method, Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": {"issues": {"nodes": [], "pageInfo": {"hasNextPage": false, "endCursor": null}}}
+            })))
+            .mount(&server)
+            .await;
+        server
+    }
+
+    async fn list_with_fields(
+        server: &wiremock::MockServer,
+        fields: serde_json::Value,
+    ) -> Result<serde_json::Value, JsonRpcError> {
+        let args: crate::linear::args::IssueListArgs =
+            serde_json::from_value(serde_json::json!({"fields": fields})).unwrap();
+        let cfg = crate::linear::config::LinearConfig {
+            api_key: "test".into(),
+        };
+        let client = crate::linear::client::build_client(&cfg).unwrap();
+        issue_list(args, &client, &format!("{}/graphql", server.uri())).await
+    }
+
+    #[tokio::test]
+    async fn issue_list_empty_result_with_unknown_field_is_reported() {
+        let server = empty_issue_list_server().await;
+        let err = list_with_fields(&server, serde_json::json!(["nodes.description_nope"]))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, -32602);
+        assert_eq!(
+            err.message,
+            "Unknown field path: \"nodes.description_nope\""
+        );
+    }
+
+    #[tokio::test]
+    async fn issue_list_empty_result_with_valid_field_returns_empty_nodes() {
+        let server = empty_issue_list_server().await;
+        let result = list_with_fields(&server, serde_json::json!(["nodes.description"]))
+            .await
+            .unwrap();
+        assert_eq!(
+            result["structuredContent"],
+            serde_json::json!({"nodes": []})
+        );
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn comment_mutations_validate_and_require_write_permission() {
         let global = crate::Global {

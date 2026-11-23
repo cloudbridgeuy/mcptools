@@ -130,6 +130,7 @@ pub fn to_dual_result(value: impl Serialize) -> Result<serde_json::Value, JsonRp
 pub fn to_dual_result_projected(
     value: impl Serialize,
     fields: Option<&[String]>,
+    tool: &str,
 ) -> Result<serde_json::Value, JsonRpcError> {
     let Some(fields) = fields.filter(|fields| !fields.is_empty()) else {
         return to_dual_result(value);
@@ -139,8 +140,12 @@ pub fn to_dual_result_projected(
         message: format!("Serialization error: {e}"),
         data: None,
     })?;
-    let projected =
-        mcptools_core::projection::project(structured, fields).map_err(|e| JsonRpcError {
+    let schema = registered_tools()
+        .into_iter()
+        .find(|candidate| candidate.name == tool)
+        .map(|candidate| candidate.output_schema);
+    let projected = mcptools_core::projection::project(structured, fields, schema.as_ref())
+        .map_err(|e| JsonRpcError {
             code: -32602,
             message: format!("Unknown field path: \"{}\"", e.path),
             data: None,

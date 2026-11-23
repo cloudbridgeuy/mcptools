@@ -1,4 +1,4 @@
-use crate::linear::client::execute;
+use crate::linear::client::{execute, execute_with_url, LINEAR_API_URL};
 use crate::prelude::*;
 use mcptools_core::linear::{
     format_label_candidates, is_uuid, issue_create_input, issue_delete_request, issue_get_request,
@@ -169,9 +169,20 @@ pub async fn issues_list_data(
     limit: u32,
     cursor: Option<String>,
 ) -> Result<mcptools_core::linear::Paginated<mcptools_core::linear::IssueMini>> {
+    issues_list_data_with_url(client, LINEAR_API_URL, filter, sort, limit, cursor).await
+}
+
+pub(crate) async fn issues_list_data_with_url(
+    client: &reqwest::Client,
+    url: &str,
+    filter: &IssueListFilter,
+    sort: Option<IssueSort>,
+    limit: u32,
+    cursor: Option<String>,
+) -> Result<mcptools_core::linear::Paginated<mcptools_core::linear::IssueMini>> {
     let (query, variables) =
         issues_list_request(filter, sort, limit, cursor.as_deref()).map_err(|e| eyre!(e))?;
-    let data = execute(client, query, variables).await?;
+    let data = execute_with_url(client, url, query, variables).await?;
     mcptools_core::linear::transform_issues(data).map_err(|e| eyre!("{}", e))
 }
 

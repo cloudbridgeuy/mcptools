@@ -3,7 +3,7 @@ use crate::sandbox;
 use mcptools_core::sandbox::execute_output;
 use mcptools_core::trace::{Grants, Origin};
 
-pub const DESCRIPTION: &str = r#"Default tool runner: one JavaScript script does the whole task. Use it for anything beyond a single call: chaining, loops, and waiting or polling (`await new Promise(r => setTimeout(r, 20000))`) instead of repeated calls and shell sleeps. Each find_tools declaration is an async global named after the tool, e.g. `await jira_search({ jql: "..." })`; one fresh sandbox per call. console.log lines return as logs; the final expression or top-level return is the result. timeoutSecs raises the run limit up to the server cap. Write tools need allowWrites, spend tools allowSpend; a refusal throws kind "denied". Typos run only a unique read match; write or spend matches throw did-you-mean."#;
+pub const DESCRIPTION: &str = r#"Default runner, one script per task: chaining, loops, and waiting or polling (`await new Promise(r => setTimeout(r, 20000))`) instead of repeated calls. Each find_tools declaration is an async global per tool, e.g. `await jira_search({ jql: "..." })`; one fresh sandbox per call. toolCalls (alias attempts) counts tool calls, not reruns. console.log lines return as logs; the final expression or return is the result. timeoutSecs raises the run limit. Write tools need allowWrites, spend tools allowSpend; a refusal throws kind "denied". Typos run only a unique read match; write or spend matches throw did-you-mean."#;
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct ExecuteArgs {
@@ -65,6 +65,7 @@ pub async fn handle_execute(
     let attempts = recorder.attempt_count();
     output.trace_id = recorder.persist().await;
     output.attempts = output.trace_id.as_ref().map(|_| attempts);
+    output.tool_calls = output.attempts;
     let failed = output.error.is_some();
     let mut envelope = to_dual_result(&output)?;
     if failed {
@@ -195,6 +196,24 @@ mod tests {
         assert_eq!(attempt["tool"], json!("jira_create"));
         assert_eq!(attempt["decision"], json!("denied"));
         assert_eq!(attempt["outcome"], json!("denied"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn tool_calls_field_counts_calls_not_runs() {
+        let global = global_with(&[]);
+        let code = "await find_tools({task: 'jira'}); await find_tools({task: 'linear'}); await find_tools({task: 'pdf'}); return 1";
+        let executed = call("execute", json!({"code": code}), &global)
+            .await
+            .unwrap();
+        let structured = &executed["structuredContent"];
+        assert_eq!(structured["toolCalls"], json!(3));
+        assert_eq!(structured["attempts"], structured["toolCalls"]);
+        let trace = stored_trace(&executed);
+        assert_eq!(trace["attempts"].as_array().unwrap().len(), 3);
+        let silent = call("execute", json!({"code": "return 1"}), &global)
+            .await
+            .unwrap();
+        assert!(silent["structuredContent"].get("toolCalls").is_none());
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -444,7 +463,17 @@ mod tests {
             .map(String::as_str)
             .collect();
         keys.sort();
-        assert_eq!(keys, ["attempts", "error", "logs", "result", "traceId"]);
+        assert_eq!(
+            keys,
+            [
+                "attempts",
+                "error",
+                "logs",
+                "result",
+                "toolCalls",
+                "traceId"
+            ]
+        );
         let trace = stored_trace(&executed);
         assert_eq!(trace["traceId"], structured["traceId"]);
         assert_eq!(trace["origin"], "execute");

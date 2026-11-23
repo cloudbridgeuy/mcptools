@@ -730,6 +730,7 @@ fn fields_projection_linear_issue_list() {
     let projected = super::to_dual_result_projected(
         sample("linear_issue_list"),
         Some(&paths(&["nodes.identifier", "nodes.title", "pageInfo"])),
+        "linear_issue_list",
     )
     .expect("known paths project");
     let structured = &projected["structuredContent"];
@@ -744,6 +745,7 @@ fn fields_projection_linear_issue_list() {
     let priority_only = super::to_dual_result_projected(
         sample("linear_issue_list"),
         Some(&paths(&["nodes.priority"])),
+        "linear_issue_list",
     )
     .expect("known paths project");
     let structured = &priority_only["structuredContent"];
@@ -754,9 +756,12 @@ fn fields_projection_linear_issue_list() {
     }
     text_matches_structured(&priority_only);
 
-    let err =
-        super::to_dual_result_projected(sample("linear_issue_list"), Some(&paths(&["nodes.nope"])))
-            .expect_err("unknown path fails");
+    let err = super::to_dual_result_projected(
+        sample("linear_issue_list"),
+        Some(&paths(&["nodes.nope"])),
+        "linear_issue_list",
+    )
+    .expect_err("unknown path fails");
     assert_eq!(err.code, -32602);
     assert_eq!(err.message, "Unknown field path: \"nodes.nope\"");
 }
@@ -766,6 +771,7 @@ fn fields_projection_jira_search() {
     let projected = super::to_dual_result_projected(
         sample("jira_search"),
         Some(&paths(&["issues.key", "total"])),
+        "jira_search",
     )
     .expect("known paths project");
     let structured = &projected["structuredContent"];
@@ -777,18 +783,24 @@ fn fields_projection_jira_search() {
     assert!(structured.get("next_page_token").is_none());
     text_matches_structured(&projected);
 
-    let err =
-        super::to_dual_result_projected(sample("jira_search"), Some(&paths(&["issues.nope"])))
-            .expect_err("unknown path fails");
+    let err = super::to_dual_result_projected(
+        sample("jira_search"),
+        Some(&paths(&["issues.nope"])),
+        "jira_search",
+    )
+    .expect_err("unknown path fails");
     assert_eq!(err.code, -32602);
     assert_eq!(err.message, "Unknown field path: \"issues.nope\"");
 }
 
 #[test]
 fn fields_projection_md_fetch() {
-    let projected =
-        super::to_dual_result_projected(sample("md_fetch"), Some(&paths(&["title", "content"])))
-            .expect("known paths project");
+    let projected = super::to_dual_result_projected(
+        sample("md_fetch"),
+        Some(&paths(&["title", "content"])),
+        "md_fetch",
+    )
+    .expect("known paths project");
     let structured = &projected["structuredContent"];
     assert_eq!(object_keys(structured), ["content", "title"]);
     assert!(structured.get("url").is_none());
@@ -803,6 +815,7 @@ fn fields_projection_bitbucket_pr_read() {
     let projected = super::to_dual_result_projected(
         sample("bitbucket_pr_read"),
         Some(&paths(&["id", "title", "state", "diff_content"])),
+        "bitbucket_pr_read",
     )
     .expect("known paths project");
     let structured = &projected["structuredContent"];

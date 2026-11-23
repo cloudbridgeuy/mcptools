@@ -135,7 +135,7 @@ pub async fn handle_md_fetch(
         data: None,
     })?;
 
-    super::to_dual_result_projected(fetch_data, fields.as_deref())
+    super::to_dual_result_projected(fetch_data, fields.as_deref(), "md_fetch")
 }
 
 pub async fn handle_md_toc(

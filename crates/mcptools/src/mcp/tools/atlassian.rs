@@ -417,7 +417,7 @@ pub async fn handle_jira_search(
         data: None,
     })?;
 
-    super::to_dual_result_projected(search_data, fields.as_deref())
+    super::to_dual_result_projected(search_data, fields.as_deref(), "jira_search")
 }
 
 pub async fn handle_confluence_search(
@@ -1285,7 +1285,7 @@ pub async fn handle_bitbucket_pr_read(
         }
     }
 
-    super::to_dual_result_projected(pr_data, fields.as_deref())
+    super::to_dual_result_projected(pr_data, fields.as_deref(), "bitbucket_pr_read")
 }
 
 pub async fn handle_bitbucket_pr_create(

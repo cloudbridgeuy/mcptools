@@ -527,7 +527,8 @@ Result shape, the `structuredContent` object:
 | `result` | any | Final expression or top-level return value; `null` when `error` is set |
 | `error` | object \| null | `null` on success; otherwise `{message, name}` |
 | `traceId` | string | ID of the stored run trace (32 hex characters); omitted when the run made no tool call or the trace file could not be written |
-| `attempts` | number | Count of nested tool attempts in that trace, including denials |
+| `toolCalls` | number | Count of tool calls the script made, as recorded in the trace, including denials; omitted with `traceId`. A script is never rerun |
+| `attempts` | number | Same value as `toolCalls`, kept for compatibility; counts tool calls, not reruns |
 
 The envelope carries `isError: true` exactly when `error` is non-null. On
 failure `result` is `null` and `logs` still holds the lines printed before the
@@ -551,7 +552,7 @@ An uncaught failure ends the run with `error: {name: "Error", message}`.
 Each `execute` run, and each top-level `call_tool`, gets one run ID (`traceId`).
 Every tool attempt inside it gets a child ID at the host dispatch boundary,
 including denied, timed-out and failed attempts. The model-facing result
-carries only `traceId` and `attempts` (for `call_tool`, `_meta.traceId` on the
+carries only `traceId`, `toolCalls` and `attempts` (for `call_tool`, `_meta.traceId` on the
 unchanged result envelope when a built-in tool returned a result; gateway upstream results are forwarded byte-for-byte, so their trace ID is only in the file). The full trace
 never enters the model context.
 

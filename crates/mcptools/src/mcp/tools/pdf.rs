@@ -114,7 +114,7 @@ pub async fn handle_pdf_read(
     })
     .await?;
 
-    super::to_dual_result_projected(content, fields.as_deref())
+    super::to_dual_result_projected(content, fields.as_deref(), "pdf_read")
 }
 
 pub async fn handle_pdf_peek(
