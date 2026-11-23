@@ -161,10 +161,11 @@ async fn gemini_mcp_edit_and_vary_send_reference_images() {
             .expect(1)
             .mount_as_scoped(&server)
             .await;
+        let target = dir.path().join(format!("{tool}.png"));
         let mut args = json!({
             "api": "gemini", "apiKey": GEMINI_KEY, "baseUrl": uri,
             "images": [reference], "quality": "max", "aspectRatio": "4:3",
-            "outputDir": dir.path(), "allowSpend": true
+            "outputPath": target, "outputDir": dir.path(), "allowSpend": true
         });
         if tool == "images_edit" {
             args["prompt"] = json!(prompt);
@@ -178,6 +179,15 @@ async fn gemini_mcp_edit_and_vary_send_reference_images() {
         let file = response["result"]["structuredContent"]["files"][0]
             .as_str()
             .unwrap_or_else(|| panic!("{tool}: {response}"));
+        assert_eq!(file, target.to_str().unwrap());
+        assert_eq!(
+            response["result"]["structuredContent"]["output_format"],
+            "png"
+        );
+        assert_eq!(
+            response["result"]["structuredContent"]["mime_type"],
+            "image/png"
+        );
         assert_eq!(std::fs::read(file).unwrap(), b"image");
         drop(mock);
     }
@@ -283,4 +293,136 @@ async fn gemini_reports_sanitized_errors_and_rejects_unsupported_options() {
         !help.contains(GEMINI_KEY) && !help.contains(GOOGLE_KEY),
         "{help}"
     );
+}
+
+const JPEG: &str = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAABAAEDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDi6KKK+ZP3E//Z";
+
+fn jpeg_response(data: &str) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(json!({
+        "candidates": [{"content": {"parts": [
+            {"inlineData": {"mimeType": "image/jpeg", "data": data}}
+        ]}}]
+    }))
+}
+
+#[tokio::test]
+async fn gemini_cli_saves_actual_format_and_path() {
+    use base64::Engine;
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    Mock::given(method("POST"))
+        .and(path(ENDPOINT))
+        .respond_with(jpeg_response(JPEG))
+        .mount(&server)
+        .await;
+    let jpeg = base64::engine::general_purpose::STANDARD
+        .decode(JPEG)
+        .unwrap();
+    for (requested, actual, format) in [
+        ("result.png", "result.png", "png"),
+        ("result.webp", "result.webp", "webp"),
+        ("result.JPG", "result.JPG", "jpeg"),
+        ("result.gif", "result.jpg", "jpeg"),
+        ("result", "result.jpg", "jpeg"),
+    ] {
+        let output = cli(dir.path(), &server.uri())
+            .env("GEMINI_API_KEY", GEMINI_KEY)
+            .args([
+                "images", "generate", "otter", "--api", "gemini", "--output", requested, "--json",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let saved: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(saved["output_format"], format);
+        assert!(saved["files"][0].as_str().unwrap().ends_with(actual));
+        let bytes = std::fs::read(dir.path().join(actual)).unwrap();
+        if format == "jpeg" {
+            assert_eq!(bytes, jpeg);
+        } else {
+            let expected = if format == "png" {
+                image::ImageFormat::Png
+            } else {
+                image::ImageFormat::WebP
+            };
+            assert_eq!(image::guess_format(&bytes).unwrap(), expected);
+        }
+        if requested == "result.gif" || requested == "result" {
+            assert!(String::from_utf8_lossy(&output.stderr).contains(actual));
+        }
+    }
+    let output = cli(dir.path(), &server.uri())
+        .env("GEMINI_API_KEY", GEMINI_KEY)
+        .args(["images", "generate", "otter", "--api", "gemini"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let path = String::from_utf8(output.stdout).unwrap();
+    assert!(path.trim().ends_with(".jpg"), "{path}");
+    assert_eq!(std::fs::read(dir.path().join(path.trim())).unwrap(), jpeg);
+}
+
+#[tokio::test]
+async fn gemini_cli_conversion_failure_keeps_original_bytes() {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    Mock::given(method("POST"))
+        .and(path(ENDPOINT))
+        .respond_with(jpeg_response("aW1hZ2U="))
+        .mount(&server)
+        .await;
+    let output = cli(dir.path(), &server.uri())
+        .env("GEMINI_API_KEY", GEMINI_KEY)
+        .args([
+            "images", "generate", "otter", "--api", "gemini", "--output", "bad.png", "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let saved: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(saved["output_format"], "jpeg");
+    assert!(saved["files"][0].as_str().unwrap().ends_with("bad.jpg"));
+    assert_eq!(std::fs::read(dir.path().join("bad.jpg")).unwrap(), b"image");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("bad.jpg"));
+}
+
+#[tokio::test]
+async fn gemini_mcp_generate_reports_actual_path_and_mime() {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    Mock::given(method("POST"))
+        .and(path(ENDPOINT))
+        .respond_with(jpeg_response(JPEG))
+        .mount(&server)
+        .await;
+    let mut mcp = common::spawn_server(&[("MCPTOOLS_CONFIG", "/dev/null")]).unwrap();
+    let target = dir.path().join("result.png");
+    let response = mcp
+        .request(json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "images_generate", "arguments": {
+                "api": "gemini", "apiKey": GEMINI_KEY, "baseUrl": server.uri(),
+                "prompt": "otter", "outputPath": target, "outputDir": dir.path(), "allowSpend": true
+            }}
+        }))
+        .await;
+    let saved = &response["result"]["structuredContent"];
+    assert_eq!(saved["files"][0], target.to_str().unwrap(), "{response}");
+    assert_eq!(saved["output_format"], "png");
+    assert_eq!(saved["mime_type"], "image/png");
+    assert!(std::fs::read(target)
+        .unwrap()
+        .starts_with(b"\x89PNG\r\n\x1a\n"));
 }

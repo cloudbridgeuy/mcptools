@@ -34,6 +34,7 @@ tower-http = { workspace = true }
 colored = { workspace = true }
 headless_chrome = { workspace = true }
 base64 = { workspace = true }
+image = { workspace = true, features = ["jpeg", "webp"] }
 urlencoding = { workspace = true }
 indicatif = { workspace = true }
 rand = { workspace = true }

@@ -334,6 +334,34 @@ pub fn build_gemini_body(
     body
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum GeminiSaveAction {
+    Keep,
+    Convert(&'static str),
+    Rename,
+}
+
+pub fn gemini_save_action(
+    returned_format: &str,
+    output: Option<&std::path::Path>,
+) -> GeminiSaveAction {
+    let Some(output) = output else {
+        return GeminiSaveAction::Keep;
+    };
+    let extension = output.extension().and_then(|extension| extension.to_str());
+    let format = match extension.map(str::to_ascii_lowercase).as_deref() {
+        Some("png") => "png",
+        Some("jpg" | "jpeg") => "jpeg",
+        Some("webp") => "webp",
+        _ => return GeminiSaveAction::Rename,
+    };
+    if returned_format.eq_ignore_ascii_case(format) {
+        GeminiSaveAction::Keep
+    } else {
+        GeminiSaveAction::Convert(format)
+    }
+}
+
 pub fn extract_gemini_image(response: &serde_json::Value) -> Result<(&str, &'static str), String> {
     use serde_json::Value;
     let candidate = &response["candidates"][0];
@@ -394,7 +422,7 @@ pub fn validate_gemini_output(
         return Err("Gemini does not support output compression".into());
     }
     if format != "png" {
-        return Err(format!("Gemini does not support `{format}` output selection. It saves the returned raster format."));
+        return Err(format!("Gemini does not support `{format}` output selection. Use the output path extension to select PNG, JPEG, or WebP."));
     }
     if background != "auto" || moderation.is_some() {
         return Err("Gemini does not support background or moderation options".into());
@@ -1472,5 +1500,33 @@ mod gemini_tests {
         assert!(extract_gemini_image(&missing)
             .unwrap_err()
             .contains("no image part"));
+    }
+}
+
+#[cfg(test)]
+mod gemini_save_tests {
+    use super::{gemini_save_action, GeminiSaveAction::*};
+    use std::path::Path;
+
+    #[test]
+    fn chooses_save_action_from_returned_format_and_path() {
+        for (format, path, expected) in [
+            ("jpeg", None, Keep),
+            ("jpeg", Some("image.JPG"), Keep),
+            ("jpeg", Some("image.JpEg"), Keep),
+            ("png", Some("image.PNG"), Keep),
+            ("webp", Some("image.WEBP"), Keep),
+            ("jpeg", Some("image.png"), Convert("png")),
+            ("png", Some("image.jpg"), Convert("jpeg")),
+            ("png", Some("image.WEBP"), Convert("webp")),
+            ("jpeg", Some("image.gif"), Rename),
+            ("jpeg", Some("image"), Rename),
+        ] {
+            assert_eq!(
+                gemini_save_action(format, path.map(Path::new)),
+                expected,
+                "{format} {path:?}"
+            );
+        }
     }
 }

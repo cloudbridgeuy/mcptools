@@ -36,7 +36,7 @@ Output: saved file paths, one per line (or JSON metadata with `--json`). A cyan 
 ## Gemini Nano Banana
 
 ```bash
-mcptools images generate "a lighthouse in winter" --api gemini --aspect-ratio 16:9 --quality high
+mcptools images generate "a lighthouse in winter" --api gemini --aspect-ratio 16:9 --quality high -o /tmp/lighthouse.png
 mcptools images edit "replace the sky with sunset" --api gemini --image input.png --size 2K
 mcptools images vary --api gemini --image input.png
 ```
@@ -48,7 +48,9 @@ The default model is `gemini-nano-banana-2.1`. Model choices also include `gemin
 - Set the shape with `--aspect-ratio` or MCP `aspectRatio`. Values include `1:1`, `1:4`, `1:8`, `2:3`, `3:2`, `3:4`, `4:1`, `4:3`, `4:5`, `5:4`, `8:1`, `9:16`, `16:9`, and `21:9`. Omit the option to let the model choose.
 - Set the resolution with `--size 1K`, `2K`, or `4K`. Gemini 3.1 Flash Image also accepts `512`. Gemini 3.1 Flash Lite Image and Gemini 2.5 Flash Image accept only `1K`. With size `auto`, quality `auto` or `low` selects `1K`, `medium` or `high` selects `2K`, and `xhigh` or `max` selects `4K`. Pixel dimensions are unavailable.
 - Each call returns one image. Edits accept up to 14 inline reference images, subject to model limits. Variations use an edit with the same reference images and a default prompt that asks Gemini to preserve the subject, style, and composition.
-- Gemini saves the raster format returned by the API. Leave `--format` at its default. Gemini rejects format overrides, compression, masks, markup, GIF or SVG references, and options for background, moderation, input fidelity, animation, or SVG complexity.
+- Choose the saved format with the extension on `-o` or MCP `outputPath`. Gemini output supports `.png`, `.jpg`, `.jpeg`, and `.webp`, with any letter case. A matching extension keeps the original bytes. Without an explicit path, the generated filename uses the format Gemini returns.
+- If the extension is missing or unsupported, or conversion fails, mcptools warns on stderr and saves the original bytes with the returned format's extension. The CLI prints the actual saved path.
+- Leave `--format` at its default. Gemini rejects format overrides, compression, masks, markup, GIF or SVG references, and options for background, moderation, input fidelity, animation, or SVG complexity.
 
 ## MCP Tools
 
@@ -72,19 +74,20 @@ Tool names: `images_generate`, `images_edit`, `images_vary`
 | `moderation` | string | no | — |
 | `inputFidelity` | string | no | — |
 | `n` | integer | no | `1` |
+| `outputPath` | string | no | Generated filename in `outputDir`. Requires `n=1` when set. |
 | `outputDir` | string | no | `.` |
 | `api` | string | no | `chatgpt` (also accepts `openai` and `gemini`) |
 | `configDir` | string | no | Directory beside the mcptools config file |
 | `mainline` | string | no | `gpt-5.6-sol` |
 
-Size and quality follow the selected backend's CLI options. The result contains saved paths and model, size, and quality metadata. Image bytes stay in the saved files.
+Size and quality follow the selected backend's CLI options. An explicit `outputPath` takes precedence over `outputDir`. The result contains actual saved paths, the saved `output_format`, and model, size, and quality metadata. Gemini also returns the saved `mime_type`. Image bytes stay in the saved files.
 
 ## Architecture
 
 Follows the Functional Core - Imperative Shell pattern:
 
-- **Core** (`crates/core/src/images.rs`) validates options, builds bodies for the OpenAI Image API, Codex Responses, and Gemini, and extracts images from JSON or Codex SSE. It also handles JWT expiry classification and config directory resolution.
-- **Shell** (`crates/mcptools/src/images/`) dispatches requests and handles Codex SSE transport, multipart edit uploads, file output, the spinner, and `--open`. `gemini.rs` handles Gemini HTTP requests and sanitizes server errors. `auth.rs` handles ChatGPT subscription credential storage (0600) and OAuth refresh against `auth.openai.com`.
+- **Core** (`crates/core/src/images.rs`) validates options, builds bodies for the OpenAI Image API, Codex Responses, and Gemini, and extracts images from JSON or Codex SSE. It also selects the Gemini save action from the returned format and requested path, classifies JWT expiry, and resolves config directories.
+- **Shell** (`crates/mcptools/src/images/`) dispatches requests and handles Codex SSE transport, multipart edit uploads, file output, the spinner, and `--open`. `gemini.rs` handles Gemini HTTP requests, sanitizes server errors, and converts images when the requested extension requires it. `auth.rs` handles ChatGPT subscription credential storage (0600) and OAuth refresh against `auth.openai.com`.
 - **MCP** (`crates/mcptools/src/mcp/tools/images.rs`): Tool handlers bridging MCP to the shell data functions
 
 Image settings can be placed in `[images]` in `~/.config/mcptools/config.toml` or the file named by `MCPTOOLS_CONFIG`. Fields: `api`, `api_key`, `base_url`, `mainline`, `model`, `size`, and `quality`. CLI flags or MCP arguments override environment variables, which override file values and built-in defaults. Complete settings for the selected backend skip reading the file. `mcptools config check` validates `api`, `size`, and `quality`. Use `chmod 600` for files containing keys.

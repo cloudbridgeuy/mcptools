@@ -2,6 +2,7 @@
   "files": [
     "/tmp/img-1.png"
   ],
+  "mime_type": "image/png",
   "model": "gpt-image-1",
   "output_format": "png",
   "quality": "high",

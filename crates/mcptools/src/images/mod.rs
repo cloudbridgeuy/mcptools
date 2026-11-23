@@ -19,6 +19,8 @@ pub struct SavedOutput {
     pub size: String,
     pub quality: String,
     pub output_format: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mime_type: Option<String>,
     pub usage: Option<images::Usage>,
 }
 
@@ -78,7 +80,7 @@ pub struct OutOpts {
     pub aspect_ratio: Option<String>,
     #[clap(long, help = images::values_help("Quality", images::QUALITIES, ". Gemini maps auto/low to 1K, medium/high to 2K, and xhigh/max to 4K when size is auto. Set [images].quality in config.toml."))]
     pub quality: Option<String>,
-    #[clap(long = "format", default_value = "png", help = images::values_help("Output format", images::FORMATS, ". GIF and SVG require --api openai and generation. Gemini saves the returned raster format."))]
+    #[clap(long = "format", default_value = "png", help = images::values_help("Output format", images::FORMATS, ". GIF and SVG require --api openai and generation. Gemini uses the output path extension to select PNG, JPEG, or WebP."))]
     pub format: String,
     #[clap(long, help = "JPEG/WebP compression from 0 to 100")]
     pub compression: Option<u8>,
@@ -86,7 +88,11 @@ pub struct OutOpts {
     pub background: String,
     #[clap(long, help = images::values_help("Moderation", images::MODERATIONS, ""))]
     pub moderation: Option<String>,
-    #[clap(long, short = 'o', help = "Save to this path; requires -n 1")]
+    #[clap(
+        long,
+        short = 'o',
+        help = "Save to this path; requires -n 1. Gemini selects PNG, JPEG, or WebP from the extension."
+    )]
     pub output: Option<std::path::PathBuf>,
     #[clap(long, default_value = ".", help = "Directory for generated filenames")]
     pub output_dir: std::path::PathBuf,
@@ -716,7 +722,7 @@ async fn post_responses(
 }
 
 fn save_single_image(
-    b64: &str,
+    bytes: Vec<u8>,
     model: String,
     size: String,
     quality: String,
@@ -724,7 +730,6 @@ fn save_single_image(
     output: Option<std::path::PathBuf>,
     output_dir: std::path::PathBuf,
 ) -> Result<SavedOutput> {
-    let bytes = decode_b64(b64)?;
     let created = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -737,6 +742,7 @@ fn save_single_image(
         size,
         quality,
         output_format,
+        mime_type: None,
         usage: None,
     })
 }
@@ -778,12 +784,12 @@ pub async fn generate_data(
             let size = config.size();
             let body = images::build_gemini_body(&params.prompt, &[], config);
             let (b64, format) = gemini::post(&base_url, &api_key, &params.model, body).await?;
-            save_single_image(
+            gemini::save(
                 &b64,
                 params.model,
                 size.into(),
                 params.quality,
-                format.into(),
+                format,
                 output,
                 output_dir,
             )
@@ -817,6 +823,7 @@ pub async fn generate_data(
                 size: resp.size.unwrap_or(params.size),
                 quality: resp.quality.unwrap_or(params.quality),
                 output_format: resp.output_format.unwrap_or(params.output_format),
+                mime_type: None,
                 usage: resp.usage,
             })
         }
@@ -842,7 +849,7 @@ pub async fn generate_data(
             let client = reqwest::Client::new();
             let b64 = post_responses(&client, CODEX_RESPONSES_URL, &tokens, &body).await?;
             save_single_image(
-                &b64,
+                decode_b64(&b64)?,
                 params.model,
                 params.size,
                 params.quality,
@@ -933,12 +940,12 @@ pub async fn edit_data(
             let size = config.size();
             let body = images::build_gemini_body(&params.prompt, &references, config);
             let (b64, format) = gemini::post(&base_url, &api_key, &params.model, body).await?;
-            save_single_image(
+            gemini::save(
                 &b64,
                 params.model,
                 size.into(),
                 params.quality,
-                format.into(),
+                format,
                 output,
                 output_dir,
             )
@@ -996,6 +1003,7 @@ pub async fn edit_data(
                 size: resp.size.unwrap_or(params.size),
                 quality: resp.quality.unwrap_or(params.quality),
                 output_format: resp.output_format.unwrap_or(params.output_format),
+                mime_type: None,
                 usage: resp.usage,
             })
         }
@@ -1029,7 +1037,7 @@ pub async fn edit_data(
             let client = reqwest::Client::new();
             let b64 = post_responses(&client, CODEX_RESPONSES_URL, &tokens, &body).await?;
             save_single_image(
-                &b64,
+                decode_b64(&b64)?,
                 params.model,
                 params.size,
                 params.quality,

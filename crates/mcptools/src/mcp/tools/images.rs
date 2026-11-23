@@ -41,6 +41,11 @@ pub struct ImagesGenerateArgs {
     pub n: Option<u8>,
     #[serde(default, rename = "outputDir")]
     pub output_dir: Option<String>,
+    #[serde(default, rename = "outputPath")]
+    #[schemars(
+        description = "Save to this path. Requires n=1. Gemini selects PNG, JPEG, or WebP from the extension."
+    )]
+    pub output_path: Option<String>,
     #[schemars(description = "Image backend: chatgpt, openai, or gemini.")]
     pub api: Option<String>,
     #[serde(default, rename = "configDir")]
@@ -87,6 +92,11 @@ pub struct ImagesEditArgs {
     pub n: Option<u8>,
     #[serde(default, rename = "outputDir")]
     pub output_dir: Option<String>,
+    #[serde(default, rename = "outputPath")]
+    #[schemars(
+        description = "Save to this path. Requires n=1. Gemini selects PNG, JPEG, or WebP from the extension."
+    )]
+    pub output_path: Option<String>,
     #[schemars(description = "Image backend: chatgpt, openai, or gemini.")]
     pub api: Option<String>,
     #[serde(default, rename = "configDir")]
@@ -128,6 +138,11 @@ pub struct ImagesVaryArgs {
     pub n: Option<u8>,
     #[serde(default, rename = "outputDir")]
     pub output_dir: Option<String>,
+    #[serde(default, rename = "outputPath")]
+    #[schemars(
+        description = "Save to this path. Requires n=1. Gemini selects PNG, JPEG, or WebP from the extension."
+    )]
+    pub output_path: Option<String>,
     #[schemars(description = "Image backend: chatgpt, openai, or gemini.")]
     pub api: Option<String>,
     #[serde(default, rename = "configDir")]
@@ -236,9 +251,14 @@ pub async fn handle_images_generate(
     if !matches!(backend, crate::images::Backend::Gemini { .. }) {
         mcptools_core::images::validate_generate(&params).map_err(invalid)?;
     }
-    let saved = crate::images::generate_data(params, backend, None, out_dir(args.output_dir))
-        .await
-        .map_err(exec_err)?;
+    let saved = crate::images::generate_data(
+        params,
+        backend,
+        args.output_path.map(std::path::PathBuf::from),
+        out_dir(args.output_dir),
+    )
+    .await
+    .map_err(exec_err)?;
     super::to_dual_result(saved)
 }
 
@@ -296,7 +316,7 @@ pub async fn handle_images_edit(
         args.mask.map(std::path::PathBuf::from),
         args.markup.map(std::path::PathBuf::from),
         backend,
-        None,
+        args.output_path.map(std::path::PathBuf::from),
         out_dir(args.output_dir),
     )
     .await
@@ -355,7 +375,7 @@ pub async fn handle_images_vary(
         None,
         None,
         backend,
-        None,
+        args.output_path.map(std::path::PathBuf::from),
         out_dir(args.output_dir),
     )
     .await
