@@ -354,6 +354,7 @@ async fn gemini_cli_saves_actual_format_and_path() {
         if requested == "result.gif" || requested == "result" {
             assert!(String::from_utf8_lossy(&output.stderr).contains(actual));
         }
+        std::fs::remove_file(dir.path().join(actual)).unwrap();
     }
     let output = cli(dir.path(), &server.uri())
         .env("GEMINI_API_KEY", GEMINI_KEY)
@@ -425,4 +426,129 @@ async fn gemini_mcp_generate_reports_actual_path_and_mime() {
     assert!(std::fs::read(target)
         .unwrap()
         .starts_with(b"\x89PNG\r\n\x1a\n"));
+}
+
+#[tokio::test]
+async fn gemini_cli_refuses_to_replace_existing_corrected_path() {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    Mock::given(method("POST"))
+        .and(path(ENDPOINT))
+        .respond_with(jpeg_response(JPEG))
+        .mount(&server)
+        .await;
+    std::fs::write(dir.path().join("result.jpg"), b"precious").unwrap();
+    let output = cli(dir.path(), &server.uri())
+        .env("GEMINI_API_KEY", GEMINI_KEY)
+        .args([
+            "images",
+            "generate",
+            "otter",
+            "--api",
+            "gemini",
+            "--output",
+            "result.gif",
+        ])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let message = error(output);
+    assert!(message.contains("result.gif"), "{message}");
+    assert!(message.contains("result.jpg"), "{message}");
+    assert_eq!(
+        std::fs::read(dir.path().join("result.jpg")).unwrap(),
+        b"precious"
+    );
+    assert!(!dir.path().join("result.gif").exists());
+}
+
+#[tokio::test]
+async fn gemini_cli_conversion_failure_refuses_to_replace_existing_corrected_path() {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    Mock::given(method("POST"))
+        .and(path(ENDPOINT))
+        .respond_with(jpeg_response("aW1hZ2U="))
+        .mount(&server)
+        .await;
+    std::fs::write(dir.path().join("bad.jpg"), b"precious").unwrap();
+    let output = cli(dir.path(), &server.uri())
+        .env("GEMINI_API_KEY", GEMINI_KEY)
+        .args([
+            "images", "generate", "otter", "--api", "gemini", "--output", "bad.png",
+        ])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let message = error(output);
+    assert!(
+        message.contains("bad.png") && message.contains("bad.jpg"),
+        "{message}"
+    );
+    assert_eq!(
+        std::fs::read(dir.path().join("bad.jpg")).unwrap(),
+        b"precious"
+    );
+}
+
+#[tokio::test]
+async fn gemini_cli_plain_output_still_overwrites_requested_path() {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    Mock::given(method("POST"))
+        .and(path(ENDPOINT))
+        .respond_with(jpeg_response(JPEG))
+        .mount(&server)
+        .await;
+    std::fs::write(dir.path().join("result.jpg"), b"old").unwrap();
+    let output = cli(dir.path(), &server.uri())
+        .env("GEMINI_API_KEY", GEMINI_KEY)
+        .args([
+            "images",
+            "generate",
+            "otter",
+            "--api",
+            "gemini",
+            "--output",
+            "result.jpg",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_ne!(
+        std::fs::read(dir.path().join("result.jpg")).unwrap(),
+        b"old"
+    );
+}
+
+#[tokio::test]
+async fn gemini_mcp_refuses_to_replace_existing_corrected_path() {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    Mock::given(method("POST"))
+        .and(path(ENDPOINT))
+        .respond_with(jpeg_response(JPEG))
+        .mount(&server)
+        .await;
+    std::fs::write(dir.path().join("result.jpg"), b"precious").unwrap();
+    let mut mcp = common::spawn_server(&[("MCPTOOLS_CONFIG", "/dev/null")]).unwrap();
+    let target = dir.path().join("result.gif");
+    let response = mcp
+        .request(json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "images_generate", "arguments": {
+                "api": "gemini", "apiKey": GEMINI_KEY, "baseUrl": server.uri(),
+                "prompt": "otter", "outputPath": target, "outputDir": dir.path(), "allowSpend": true
+            }}
+        }))
+        .await;
+    let text = response.to_string();
+    assert!(
+        text.contains("result.gif") && text.contains("result.jpg"),
+        "{text}"
+    );
+    assert_eq!(
+        std::fs::read(dir.path().join("result.jpg")).unwrap(),
+        b"precious"
+    );
 }

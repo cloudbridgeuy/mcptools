@@ -73,7 +73,13 @@ pub(super) fn save(
         Ok(None) => (original, returned_format, source),
         Err(reason) => {
             if let Some(path) = &mut output {
+                let requested = path.clone();
                 path.set_extension(images::extension_for_format(returned_format));
+                if let Some(clash) =
+                    images::gemini_corrected_path_clash(&requested, path, path.exists())
+                {
+                    return Err(eyre!(clash));
+                }
                 eprintln!("{reason}. Saving to {}.", path.display());
             }
             (original, returned_format, source)

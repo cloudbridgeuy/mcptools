@@ -362,6 +362,20 @@ pub fn gemini_save_action(
     }
 }
 
+pub fn gemini_corrected_path_clash(
+    requested: &std::path::Path,
+    corrected: &std::path::Path,
+    corrected_exists: bool,
+) -> Option<String> {
+    (corrected_exists && requested != corrected).then(|| {
+        format!(
+            "Refusing to replace existing {}: Gemini returned a different format than requested {}. Remove the file or choose another -o path.",
+            corrected.display(),
+            requested.display()
+        )
+    })
+}
+
 pub fn extract_gemini_image(response: &serde_json::Value) -> Result<(&str, &'static str), String> {
     use serde_json::Value;
     let candidate = &response["candidates"][0];
@@ -1505,8 +1519,24 @@ mod gemini_tests {
 
 #[cfg(test)]
 mod gemini_save_tests {
-    use super::{gemini_save_action, GeminiSaveAction::*};
+    use super::{gemini_corrected_path_clash, gemini_save_action, GeminiSaveAction::*};
     use std::path::Path;
+
+    #[test]
+    fn corrected_path_clash_names_both_paths_only_when_distinct_and_existing() {
+        let requested = Path::new("out.png");
+        let corrected = Path::new("out.jpg");
+        let message = gemini_corrected_path_clash(requested, corrected, true).unwrap();
+        assert!(message.contains("out.png") && message.contains("out.jpg"));
+        assert_eq!(
+            gemini_corrected_path_clash(requested, corrected, false),
+            None
+        );
+        assert_eq!(
+            gemini_corrected_path_clash(requested, requested, true),
+            None
+        );
+    }
 
     #[test]
     fn chooses_save_action_from_returned_format_and_path() {
