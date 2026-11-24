@@ -48,6 +48,12 @@ pub struct Upstream {
     pub redirect_uri: Option<String>,
     #[serde(default)]
     pub scopes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authorization_endpoint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_endpoint: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub auth_params: BTreeMap<String, String>,
     #[serde(default)]
     pub args: Vec<String>,
     #[serde(default)]
@@ -462,6 +468,9 @@ pub fn validate_config(config: &Config) -> Result<(), Error> {
             || upstream.client_secret.is_some()
             || upstream.redirect_port.is_some()
             || upstream.redirect_uri.is_some()
+            || upstream.authorization_endpoint.is_some()
+            || upstream.token_endpoint.is_some()
+            || !upstream.auth_params.is_empty()
             || !upstream.scopes.is_empty()
         {
             return Err(Error(format!(
@@ -1046,6 +1055,85 @@ mod tests {
         );
         local.redirect_port = Some(65535);
         assert!(crate::oauth::validate_settings(&local).is_ok());
+    }
+
+    fn static_oauth(extra: serde_json::Value) -> serde_json::Value {
+        let mut upstream = json!({"prefix":"gmail","url":"https://gmailmcp.googleapis.com/mcp/v1","auth":"oauth","client_id":"id","authorization_endpoint":"https://accounts.google.com/o/oauth2/v2/auth","token_endpoint":"https://oauth2.googleapis.com/token"});
+        for (key, value) in extra.as_object().unwrap() {
+            upstream[key] = value.clone();
+        }
+        json!({"upstreams":[upstream]})
+    }
+
+    #[test]
+    fn static_oauth_endpoints_and_auth_params_parse() {
+        let parsed = config(static_oauth(
+            json!({"auth_params":{"access_type":"offline","prompt":"consent"}}),
+        ))
+        .unwrap();
+        let upstream = &parsed.upstreams[0];
+        assert_eq!(
+            upstream.authorization_endpoint.as_deref(),
+            Some("https://accounts.google.com/o/oauth2/v2/auth")
+        );
+        assert_eq!(
+            upstream.token_endpoint.as_deref(),
+            Some("https://oauth2.googleapis.com/token")
+        );
+        assert_eq!(upstream.auth_params["access_type"], "offline");
+        assert!(config(static_oauth(json!({}))).is_ok());
+    }
+
+    #[test]
+    fn static_oauth_endpoints_must_come_as_a_https_pair() {
+        for extra in [
+            json!({"token_endpoint":null}),
+            json!({"authorization_endpoint":null}),
+            json!({"authorization_endpoint":"http://accounts.google.com/auth"}),
+            json!({"token_endpoint":"http://oauth2.googleapis.com/token"}),
+            json!({"token_endpoint":"not a url"}),
+            json!({"authorization_endpoint":"https://user@accounts.google.com/auth"}),
+            json!({"authorization_endpoint":"https://accounts.google.com/auth#frag"}),
+            json!({"client_id":null}),
+        ] {
+            assert!(config(static_oauth(extra.clone())).is_err(), "{extra}");
+        }
+    }
+
+    #[test]
+    fn auth_params_reject_owned_keys_and_need_oauth() {
+        for key in [
+            "response_type",
+            "client_id",
+            "redirect_uri",
+            "state",
+            "code_challenge",
+            "code_challenge_method",
+            "scope",
+            "resource",
+            "Scope",
+            "",
+        ] {
+            let mut value = static_oauth(json!({}));
+            value["upstreams"][0]["auth_params"] = json!({ key: "x" });
+            assert!(config(value).is_err(), "{key}");
+        }
+        let plain = json!({"upstreams":[{"prefix":"a","url":"https://example.com","auth_params":{"prompt":"consent"}}]});
+        assert!(config(plain).is_err());
+        let plain = json!({"upstreams":[{"prefix":"a","url":"https://example.com","authorization_endpoint":"https://example.com/a","token_endpoint":"https://example.com/t"}]});
+        assert!(config(plain).is_err());
+    }
+
+    #[test]
+    fn new_oauth_keys_leave_existing_fingerprints_unchanged() {
+        let with_defaults = config(
+            json!({"upstreams":[{"prefix":"a","url":"https://example.com","auth":"oauth"}]}),
+        )
+        .unwrap();
+        let serialized = serde_json::to_value(&with_defaults).unwrap();
+        for key in ["authorization_endpoint", "token_endpoint", "auth_params"] {
+            assert!(serialized["upstreams"][0].get(key).is_none(), "{key}");
+        }
     }
 
     fn config(value: serde_json::Value) -> Result<Config, Error> {

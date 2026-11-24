@@ -64,6 +64,7 @@ fn respond(base: &str, request: &Request) -> ResponseTemplate {
             "www-authenticate",
             format!("Bearer resource_metadata=\"{base}/.well-known/oauth-protected-resource\""),
         ),
+        ("POST", "/open") => rpc(request, "ping"),
         ("POST", "/plain") if authorization == format!("Bearer {HEADER_SECRET}") => {
             rpc(request, "echo")
         }
@@ -82,7 +83,16 @@ fn respond(base: &str, request: &Request) -> ResponseTemplate {
         ("POST", "/register") => ResponseTemplate::new(200)
             .set_body_json(json!({"client_id":"fake-client","token_endpoint_auth_method":"none"})),
         ("POST", "/token") => {
-            if String::from_utf8_lossy(&request.body).contains("code=good") {
+            let body = String::from_utf8_lossy(&request.body);
+            if body.contains("grant_type=refresh_token")
+                && body.contains(&format!("refresh_token={REFRESH_TOKEN}"))
+            {
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "access_token": "refreshed-access-token",
+                    "token_type": "Bearer",
+                    "expires_in": 3600,
+                }))
+            } else if body.contains("code=good") {
                 ResponseTemplate::new(200).set_body_json(json!({
                     "access_token": ACCESS_TOKEN,
                     "refresh_token": REFRESH_TOKEN,
@@ -104,6 +114,10 @@ struct Env {
 
 impl Env {
     async fn start() -> Self {
+        Self::start_with(|_| String::new()).await
+    }
+
+    async fn start_with(extra: impl Fn(&str) -> String) -> Self {
         let server = MockServer::start().await;
         let base = server.uri();
         let handler_base = base.clone();
@@ -116,7 +130,8 @@ impl Env {
         std::fs::write(
             &path,
             format!(
-                "[[gateway.upstreams]]\nprefix = 'fake'\nurl = '{base}/mcp'\nauth = 'oauth'\nreadOnly = ['ping']\n\n[[gateway.upstreams]]\nprefix = 'plain'\nurl = '{base}/plain'\nreadOnly = ['echo']\n[gateway.upstreams.headers]\nAuthorization = 'Bearer {HEADER_SECRET}'\n"
+                "[[gateway.upstreams]]\nprefix = 'fake'\nurl = '{base}/mcp'\nauth = 'oauth'\nreadOnly = ['ping']\n\n[[gateway.upstreams]]\nprefix = 'plain'\nurl = '{base}/plain'\nreadOnly = ['echo']\n[gateway.upstreams.headers]\nAuthorization = 'Bearer {HEADER_SECRET}'\n{}",
+                extra(&base)
             ),
         )
         .unwrap();
@@ -361,5 +376,69 @@ async fn failed_callback_reports_failed() {
         .is_some_and(|text| !text.is_empty()));
     assert!(!settled.to_string().contains(ACCESS_TOKEN));
     assert!(call("fake_ping", json!({})).await.is_err());
+    shutdown().await;
+}
+
+fn static_upstream(base: &str) -> String {
+    format!("\n[[gateway.upstreams]]\nprefix = 'open'\nurl = '{base}/open'\nauth = 'oauth'\nclient_id = 'static-client'\nauthorization_endpoint = '{base}/authorize'\ntoken_endpoint = '{base}/token'\nreadOnly = ['ping']\n[gateway.upstreams.auth_params]\naccess_type = 'offline'\nprompt = 'consent'\n")
+}
+
+async fn token_bodies(env: &Env) -> Vec<String> {
+    env.server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.url.path() == "/token")
+        .map(|request| String::from_utf8_lossy(&request.body).into_owned())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn static_endpoint_login_skips_discovery_and_survives_refresh() {
+    if !isolated("static_endpoint_login_skips_discovery_and_survives_refresh").await {
+        return;
+    }
+    let env = Env::start_with(static_upstream).await;
+    let result = login("open").await;
+    assert_eq!(result["state"], "pending", "{result}");
+    let url = result["url"].as_str().unwrap_or_default().to_owned();
+    let parsed = reqwest::Url::parse(&url).unwrap();
+    assert_eq!(parsed.path(), "/authorize", "{url}");
+    let params: std::collections::BTreeMap<_, _> = parsed.query_pairs().into_owned().collect();
+    assert_eq!(params["client_id"], "static-client");
+    assert_eq!(params["access_type"], "offline");
+    assert_eq!(params["prompt"], "consent");
+    assert!(!params.contains_key("resource"), "{url}");
+    deliver_callback(&url, "good").await;
+    assert_eq!(settled("open").await["state"], "ok");
+    assert_eq!(
+        env.requests("/.well-known/oauth-protected-resource").await,
+        0
+    );
+    assert_eq!(
+        env.requests("/.well-known/oauth-authorization-server")
+            .await,
+        0
+    );
+    assert_eq!(env.requests("/register").await, 0);
+    let bodies = token_bodies(&env).await;
+    assert!(!bodies[0].contains("resource="), "{}", bodies[0]);
+    let upstream: Upstream = serde_json::from_value(json!({"prefix":"open","url":format!("{}/open", env.server.uri()),"auth":"oauth","client_id":"static-client","authorization_endpoint":format!("{}/authorize", env.server.uri()),"token_endpoint":format!("{}/token", env.server.uri())})).unwrap();
+    let mut tokens = oauth::load(&upstream).unwrap();
+    assert_eq!(tokens.refresh_token.as_deref(), Some(REFRESH_TOKEN));
+    oauth::refresh(&upstream, &mut tokens).await.unwrap();
+    assert_eq!(tokens.access_token, "refreshed-access-token");
+    assert_eq!(tokens.refresh_token.as_deref(), Some(REFRESH_TOKEN));
+    let saved = oauth::load(&upstream).unwrap();
+    assert_eq!(saved.access_token, "refreshed-access-token");
+    assert_eq!(saved.refresh_token.as_deref(), Some(REFRESH_TOKEN));
+    let bodies = token_bodies(&env).await;
+    assert!(
+        bodies[1].contains("grant_type=refresh_token"),
+        "{}",
+        bodies[1]
+    );
+    assert!(!bodies[1].contains("resource="), "{}", bodies[1]);
     shutdown().await;
 }

@@ -107,7 +107,55 @@ pub fn validate_settings(upstream: &crate::gateway::Upstream) -> Result<(), &'st
             return Err("oauth redirect_uri must use HTTPS without credentials, query or fragment");
         }
     }
+    validate_static_endpoints(upstream)?;
+    if upstream.auth_params.keys().any(|key| {
+        key.is_empty()
+            || OWNED_AUTH_PARAMS
+                .iter()
+                .any(|owned| key.eq_ignore_ascii_case(owned))
+    }) {
+        return Err("oauth auth_params must not be empty or override mcptools parameters");
+    }
     Ok(())
+}
+
+const OWNED_AUTH_PARAMS: [&str; 8] = [
+    "response_type",
+    "client_id",
+    "redirect_uri",
+    "state",
+    "code_challenge",
+    "code_challenge_method",
+    "scope",
+    "resource",
+];
+
+fn validate_static_endpoints(upstream: &crate::gateway::Upstream) -> Result<(), &'static str> {
+    let (authorization, token) = match (&upstream.authorization_endpoint, &upstream.token_endpoint)
+    {
+        (None, None) => return Ok(()),
+        (Some(authorization), Some(token)) => (authorization, token),
+        _ => return Err("oauth authorization_endpoint and token_endpoint must be set together"),
+    };
+    if upstream.client_id.is_none() {
+        return Err("oauth static endpoints require client_id");
+    }
+    if [authorization, token].into_iter().any(|endpoint| {
+        safe_url(endpoint).is_none_or(|url| url.scheme() != "https" && !is_loopback(&url))
+    }) {
+        return Err("oauth authorization_endpoint and token_endpoint must use HTTPS");
+    }
+    Ok(())
+}
+
+pub fn resource_indicator<'a>(
+    upstream: &crate::gateway::Upstream,
+    resource: &'a str,
+) -> Option<&'a str> {
+    upstream
+        .authorization_endpoint
+        .is_none()
+        .then_some(resource)
 }
 
 pub fn resolve_client_secret(
@@ -237,6 +285,7 @@ pub fn discovery_urls(issuer: &str) -> Result<[Url; 2], &'static str> {
     Ok([oauth, openid])
 }
 
+#[derive(Debug)]
 pub struct ServerMetadata {
     authorization_endpoint: String,
     pub token_endpoint: String,
@@ -267,6 +316,15 @@ impl ServerMetadata {
         })
     }
 
+    pub fn fixed(upstream: &crate::gateway::Upstream) -> Option<Self> {
+        Some(Self {
+            authorization_endpoint: upstream.authorization_endpoint.clone()?,
+            token_endpoint: upstream.token_endpoint.clone()?,
+            registration_endpoint: None,
+            auth_methods: None,
+        })
+    }
+
     pub fn client_auth(&self, has_secret: bool) -> Result<ClientAuth, &'static str> {
         let Some(methods) = self.auth_methods.as_ref().filter(|_| has_secret) else {
             return Ok(ClientAuth::Post);
@@ -284,14 +342,16 @@ impl ServerMetadata {
         self.registration_endpoint.as_deref().ok_or("Configure client_id for this upstream or use an authorization server with dynamic client registration")
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn authorization_url(
         &self,
         client_id: &str,
         redirect: &str,
         state: &str,
         verifier: &str,
-        resource: &str,
+        resource: Option<&str>,
         scopes: &[String],
+        extra: &std::collections::BTreeMap<String, String>,
     ) -> Result<Url, &'static str> {
         let mut url = Url::parse(&self.authorization_endpoint)
             .map_err(|_| "Invalid OAuth authorization endpoint")?;
@@ -301,12 +361,15 @@ impl ServerMetadata {
             .append_pair("redirect_uri", redirect)
             .append_pair("state", state)
             .append_pair("code_challenge", &challenge(verifier))
-            .append_pair("code_challenge_method", "S256")
-            .append_pair("resource", resource);
+            .append_pair("code_challenge_method", "S256");
+        if let Some(resource) = resource {
+            url.query_pairs_mut().append_pair("resource", resource);
+        }
         if !scopes.is_empty() {
             url.query_pairs_mut()
                 .append_pair("scope", &scopes.join(" "));
         }
+        url.query_pairs_mut().extend_pairs(extra);
         Ok(url)
     }
 }
@@ -328,17 +391,20 @@ pub fn verifier(bytes: &[u8; 32]) -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
-pub fn safe_url(text: &str) -> Option<Url> {
-    let url = Url::parse(text).ok()?;
-    let loopback = url.host_str().is_some_and(|host| {
+fn is_loopback(url: &Url) -> bool {
+    url.host_str().is_some_and(|host| {
         host == "localhost"
             || host
                 .trim_matches(['[', ']'])
                 .parse::<std::net::IpAddr>()
                 .is_ok_and(|ip| ip.is_loopback())
-    });
+    })
+}
+
+pub fn safe_url(text: &str) -> Option<Url> {
+    let url = Url::parse(text).ok()?;
     (url.host().is_some()
-        && (url.scheme() == "https" || url.scheme() == "http" && loopback)
+        && (url.scheme() == "https" || url.scheme() == "http" && is_loopback(&url))
         && url.username().is_empty()
         && url.password().is_none()
         && url.fragment().is_none())
@@ -583,8 +649,9 @@ mod tests {
                 "http://127.0.0.1/callback",
                 "state",
                 &verifier,
-                "https://example.com/mcp",
+                Some("https://example.com/mcp"),
                 &["read".into(), "write".into()],
+                &Default::default(),
             )
             .unwrap();
         let params: std::collections::BTreeMap<_, _> = url.query_pairs().into_owned().collect();
@@ -612,6 +679,54 @@ mod tests {
                 .is_none()
         );
         assert_eq!(registered_client(&serde_json::json!({"client_id":"private","client_secret":"secret","token_endpoint_auth_method":"client_secret_post"})).unwrap().1.as_deref(), Some("secret"));
+    }
+
+    fn gmail_upstream() -> crate::gateway::Upstream {
+        serde_json::from_value(serde_json::json!({"prefix":"gmail","url":"https://gmailmcp.googleapis.com/mcp/v1","auth":"oauth","client_id":"id","authorization_endpoint":"https://accounts.google.com/o/oauth2/v2/auth","token_endpoint":"https://oauth2.googleapis.com/token","auth_params":{"access_type":"offline","prompt":"consent"}})).unwrap()
+    }
+
+    #[test]
+    fn static_endpoints_build_authorize_url_with_auth_params_and_no_resource() {
+        let upstream = gmail_upstream();
+        let server = ServerMetadata::fixed(&upstream).unwrap();
+        assert_eq!(server.token_endpoint, "https://oauth2.googleapis.com/token");
+        let url = server
+            .authorization_url(
+                "id",
+                "http://127.0.0.1:1/callback",
+                "state",
+                &verifier(&[1; 32]),
+                resource_indicator(&upstream, "https://gmailmcp.googleapis.com/mcp/v1"),
+                &["https://www.googleapis.com/auth/gmail.readonly".into()],
+                &upstream.auth_params,
+            )
+            .unwrap();
+        assert!(url
+            .as_str()
+            .starts_with("https://accounts.google.com/o/oauth2/v2/auth?"));
+        let params: std::collections::BTreeMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(params["access_type"], "offline");
+        assert_eq!(params["prompt"], "consent");
+        assert_eq!(params["response_type"], "code");
+        assert_eq!(params["code_challenge_method"], "S256");
+        assert_eq!(
+            params["scope"],
+            "https://www.googleapis.com/auth/gmail.readonly"
+        );
+        assert!(!params.contains_key("resource"));
+    }
+
+    #[test]
+    fn discovery_upstreams_keep_resource_and_have_no_fixed_endpoints() {
+        let mut upstream = gmail_upstream();
+        upstream.authorization_endpoint = None;
+        upstream.token_endpoint = None;
+        upstream.auth_params.clear();
+        assert!(ServerMetadata::fixed(&upstream).is_none());
+        assert_eq!(
+            resource_indicator(&upstream, "https://example.com/mcp"),
+            Some("https://example.com/mcp")
+        );
     }
 
     #[test]

@@ -269,6 +269,61 @@ Setup verified live on 2026-11-08: HTTPS callback, OAuth login, and Slack calls.
 - **Untested:** user-group mentions and automatic HTTP 429 retries. Do not rely
   on either.
 
+## Gmail
+
+Read and compose mail through Google's Gmail MCP server (developer preview) at
+`https://gmailmcp.googleapis.com/mcp/v1`. The server answers 200 to unauthenticated
+requests and publishes no OAuth metadata, so the upstream needs static OAuth
+endpoints.
+
+**Google Cloud**
+
+1. In a Cloud project, enable the **Gmail API** and the **Gmail MCP API**.
+2. Configure the OAuth consent screen and add yourself as a test user.
+3. Create an OAuth client of type **Desktop app**, marked as an **AI-powered
+   agent**. Desktop clients accept the loopback redirect mcptools uses, so no
+   `redirect_uri` is needed.
+4. Copy the client ID and client secret.
+
+**Scopes**
+
+- `https://www.googleapis.com/auth/gmail.readonly`
+- `https://www.googleapis.com/auth/gmail.compose`
+
+`gmail.compose` manages drafts and can also send mail. Omit it for read-only use.
+
+**Config**
+
+```toml
+[[gateway.upstreams]]
+prefix = "gmail"
+url = "https://gmailmcp.googleapis.com/mcp/v1"
+auth = "oauth"
+client_id = "<client-id>.apps.googleusercontent.com"
+client_secret = "${GMAIL_CLIENT_SECRET}"
+authorization_endpoint = "https://accounts.google.com/o/oauth2/v2/auth"
+token_endpoint = "https://oauth2.googleapis.com/token"
+scopes = [
+  "https://www.googleapis.com/auth/gmail.readonly",
+  "https://www.googleapis.com/auth/gmail.compose",
+]
+auth_params = { access_type = "offline", prompt = "consent" }
+```
+
+Export `GMAIL_CLIENT_SECRET`, then run `mcptools gateway login gmail`.
+`access_type = "offline"` with `prompt = "consent"` makes Google return a refresh
+token. Refreshes reuse the stored refresh token, because Google's refresh
+response omits a new one. Static-endpoint upstreams do not send the `resource`
+parameter. See [OAuth transport details](mcp-server.md#oauth-http-upstreams).
+
+**Read-only hint**
+
+Every Gmail tool reports `readOnlyHint: false`, so the gateway treats all of them
+as writes and read calls need `allowWrites`. List the tools you consider reads in
+`readOnly = [...]` on the upstream to call them without `allowWrites`; take the
+names from `mcptools mcp catalog`. Reads include message
+and thread fetches and searches, not draft creation.
+
 ## Sentry
 
 Search issues, events, traces and docs through Sentry's official remote MCP

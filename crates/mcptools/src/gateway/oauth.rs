@@ -227,18 +227,7 @@ pub(super) async fn login_upstream(upstream: &Upstream) -> Result<()> {
     finish.await
 }
 
-pub(super) async fn begin_login(
-    upstream: &Upstream,
-) -> Result<(
-    String,
-    impl std::future::Future<Output = Result<()>> + Send + 'static,
-)> {
-    let configured_secret = resolve_client_secret(upstream)?;
-    let client = client()?;
-    let resource = upstream
-        .url
-        .as_deref()
-        .ok_or_else(|| eyre!("Missing OAuth resource"))?;
+async fn discover(client: &Client, resource: &str) -> Result<(oauth::ServerMetadata, String)> {
     let response = client
         .post(resource)
         .header("Accept", "application/json, text/event-stream")
@@ -258,18 +247,37 @@ pub(super) async fn begin_login(
         .ok_or_else(|| eyre!("Missing OAuth resource metadata"))?;
     let metadata_url =
         oauth::metadata_url(resource, &metadata_url).map_err(|error| eyre!(error))?;
-    let metadata = get_json(&client, metadata_url.as_str()).await?;
+    let metadata = get_json(client, metadata_url.as_str()).await?;
     let issuer_text = oauth::issuer(&metadata, resource).map_err(|error| eyre!(error))?;
     let resource = oauth::resource(&metadata, resource)
         .map_err(|error| eyre!(error))?
         .to_owned();
     let [discovery, openid] = oauth::discovery_urls(issuer_text).map_err(|error| eyre!(error))?;
-    let server = match get_json(&client, discovery.as_str()).await {
+    let server = match get_json(client, discovery.as_str()).await {
         Ok(server) => server,
-        Err(_) => get_json(&client, openid.as_str()).await?,
+        Err(_) => get_json(client, openid.as_str()).await?,
     };
     let server =
         oauth::ServerMetadata::parse(&server, issuer_text).map_err(|error| eyre!(error))?;
+    Ok((server, resource))
+}
+
+pub(super) async fn begin_login(
+    upstream: &Upstream,
+) -> Result<(
+    String,
+    impl std::future::Future<Output = Result<()>> + Send + 'static,
+)> {
+    let configured_secret = resolve_client_secret(upstream)?;
+    let client = client()?;
+    let resource = upstream
+        .url
+        .as_deref()
+        .ok_or_else(|| eyre!("Missing OAuth resource"))?;
+    let (server, resource) = match oauth::ServerMetadata::fixed(upstream) {
+        Some(server) => (server, resource.to_owned()),
+        None => discover(&client, resource).await?,
+    };
     let port = upstream.redirect_port.unwrap_or(0);
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))
         .await
@@ -298,8 +306,9 @@ pub(super) async fn begin_login(
             &redirect,
             &state,
             &verifier,
-            &resource,
+            oauth::resource_indicator(upstream, &resource),
             &upstream.scopes,
+            &upstream.auth_params,
         )
         .map_err(|error| eyre!(error))?;
     let upstream = upstream.clone();
@@ -350,13 +359,15 @@ pub(super) async fn begin_login(
             resource: resource.clone(),
             expires_at: None,
         };
-        let form = vec![
+        let mut form = vec![
             ("grant_type", "authorization_code"),
             ("code", code.as_str()),
             ("redirect_uri", redirect.as_str()),
             ("code_verifier", verifier.as_str()),
-            ("resource", resource.as_str()),
         ];
+        form.extend(
+            oauth::resource_indicator(&upstream, &resource).map(|resource| ("resource", resource)),
+        );
         let response = token_request(&client, configured_secret.as_deref(), &tokens, form)
             .send()
             .await
@@ -406,8 +417,11 @@ pub async fn refresh(upstream: &Upstream, tokens: &mut Tokens) -> Result<()> {
     let mut form = vec![
         ("grant_type", "refresh_token"),
         ("refresh_token", refresh_token),
-        ("resource", &tokens.resource),
     ];
+    form.extend(
+        oauth::resource_indicator(upstream, &tokens.resource)
+            .map(|resource| ("resource", resource)),
+    );
     if let Some(redirect) = &upstream.redirect_uri {
         form.push(("redirect_uri", redirect));
     }
