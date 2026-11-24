@@ -9,6 +9,20 @@ pub fn gateway_config(
     mcptools_core::jev::gateway_config_with_file(var, &file)
 }
 
+pub fn ranking_mode() -> mcptools_core::jev::RankingMode {
+    let var = |key: &str| std::env::var(key).ok();
+    let file = if mcptools_core::jev::ranking_mode_needs_file(var) {
+        crate::config::optional()
+            .ok()
+            .flatten()
+            .map(|config| config.mcp)
+            .unwrap_or_default()
+    } else {
+        mcptools_core::config::Mcp::default()
+    };
+    mcptools_core::jev::ranking_mode(var, &file)
+}
+
 pub const JEV_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 #[derive(Debug, thiserror::Error)]

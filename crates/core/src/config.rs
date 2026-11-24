@@ -45,8 +45,17 @@ pub struct Mcp {
     pub trace_max_files: Option<u64>,
     pub trace_payloads: Option<bool>,
     pub otlp_endpoint: Option<String>,
+    pub jev_per_tool: Option<bool>,
     pub deny_tools: Vec<String>,
     pub tool_classes: std::collections::BTreeMap<String, PermissionKind>,
+}
+
+pub(crate) fn parse_bool_env(value: &str) -> Option<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" | "on" => Some(true),
+        "false" | "0" | "no" | "off" => Some(false),
+        _ => None,
+    }
 }
 
 pub const DEFAULT_TRACE_RETENTION_DAYS: u64 = 7;
@@ -67,13 +76,7 @@ impl TraceSettings {
                 .and_then(|v| v.trim().parse::<u64>().ok())
                 .filter(|v| *v > 0)
         };
-        let payloads = env("MCPTOOLS_TRACE_PAYLOADS").and_then(|v| {
-            match v.trim().to_ascii_lowercase().as_str() {
-                "true" | "1" | "yes" | "on" => Some(true),
-                "false" | "0" | "no" | "off" => Some(false),
-                _ => None,
-            }
-        });
+        let payloads = env("MCPTOOLS_TRACE_PAYLOADS").and_then(|v| parse_bool_env(&v));
         let endpoint = env("MCPTOOLS_OTLP_ENDPOINT")
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty());
@@ -128,6 +131,7 @@ impl Mcp {
             trace_max_files: self.trace_max_files.or(file.trace_max_files),
             trace_payloads: self.trace_payloads.or(file.trace_payloads),
             otlp_endpoint: self.otlp_endpoint.or(file.otlp_endpoint),
+            jev_per_tool: self.jev_per_tool.or(file.jev_per_tool),
             deny_tools: if self.deny_tools.is_empty() {
                 file.deny_tools
             } else {
@@ -1266,6 +1270,32 @@ mod runtime_config_regressions {
         ] {
             assert!(parse(text).is_err());
         }
+    }
+
+    #[test]
+    fn jev_per_tool_flag_parses_and_rejects_invalid_values() {
+        let enabled = parse("[mcp]\njev_per_tool = true").unwrap();
+        let value = toml::Value::try_from(&enabled).unwrap();
+        assert_eq!(value["mcp"]["jev_per_tool"].as_bool(), Some(true));
+        let disabled = parse("[mcp]\njev_per_tool = false").unwrap();
+        let value = toml::Value::try_from(&disabled).unwrap();
+        assert_eq!(value["mcp"]["jev_per_tool"].as_bool(), Some(false));
+        assert_eq!(
+            Mcp::default()
+                .with_fallback(enabled.mcp.clone())
+                .jev_per_tool,
+            Some(true)
+        );
+        assert_eq!(
+            Mcp {
+                jev_per_tool: Some(false),
+                ..Mcp::default()
+            }
+            .with_fallback(enabled.mcp)
+            .jev_per_tool,
+            Some(false)
+        );
+        assert!(parse("[mcp]\njev_per_tool = 'yes'").is_err());
     }
 
     #[test]

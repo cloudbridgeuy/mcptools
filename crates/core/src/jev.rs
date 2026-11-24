@@ -134,6 +134,40 @@ pub fn gateway_config_with_file(
 
 pub const MAX_JEV_CRITERIA: usize = 255;
 pub const MAX_JEV_BATCH_TOOLS: usize = MAX_JEV_CRITERIA - 1;
+pub const MIN_PER_TOOL_PROBABILITY: f64 = 0.5;
+pub const GENERIC_TOOLS: &[&str] = &["http_request", "browse_execute"];
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RankingMode {
+    #[default]
+    Choice,
+    PerTool,
+}
+
+pub fn is_generic_tool(name: &str) -> bool {
+    GENERIC_TOOLS.contains(&name)
+}
+
+pub fn ranking_mode_needs_file(var: impl Fn(&str) -> Option<String>) -> bool {
+    var("MCPTOOLS_JEV_PER_TOOL")
+        .and_then(|v| crate::config::parse_bool_env(&v))
+        .is_none()
+}
+
+pub fn ranking_mode(
+    var: impl Fn(&str) -> Option<String>,
+    file: &crate::config::Mcp,
+) -> RankingMode {
+    let per_tool = var("MCPTOOLS_JEV_PER_TOOL")
+        .and_then(|v| crate::config::parse_bool_env(&v))
+        .or(file.jev_per_tool)
+        .unwrap_or(false);
+    if per_tool {
+        RankingMode::PerTool
+    } else {
+        RankingMode::Choice
+    }
+}
 
 pub fn build_request(
     task: &str,
@@ -156,6 +190,51 @@ pub fn build_request(
             }
         }
     })
+}
+
+fn build_per_tool_request(
+    task: &str,
+    batch: &[crate::catalog::CatalogEntry],
+    model: &str,
+) -> serde_json::Value {
+    let mut questions = serde_json::Map::new();
+    for entry in batch {
+        questions.insert(
+            entry.name.clone(),
+            json!({
+                "type": "noul",
+                "instructions": format!(
+                    "Could the tool `{}` ({}) help with any part of this task?",
+                    entry.name, entry.summary
+                ),
+            }),
+        );
+    }
+    json!({
+        "model": model,
+        "state": task,
+        "questions": questions
+    })
+}
+
+pub fn build_requests_for_mode(
+    task: &str,
+    catalog: &[crate::catalog::CatalogEntry],
+    model: &str,
+    mode: RankingMode,
+) -> Vec<serde_json::Value> {
+    match mode {
+        RankingMode::Choice => build_requests(task, catalog, model),
+        RankingMode::PerTool => {
+            if catalog.is_empty() {
+                return vec![];
+            }
+            catalog
+                .chunks(MAX_JEV_BATCH_TOOLS)
+                .map(|batch| build_per_tool_request(task, batch, model))
+                .collect()
+        }
+    }
 }
 
 pub fn build_requests(
@@ -239,6 +318,64 @@ pub enum ClassifyError {
     MissingAnswer,
 }
 
+pub fn parse_ranking_for_mode(
+    body: &str,
+    catalog: &[crate::catalog::CatalogEntry],
+    mode: RankingMode,
+) -> Result<crate::find_tools::Ranking, ClassifyError> {
+    match mode {
+        RankingMode::Choice => parse_ranking(body, catalog),
+        RankingMode::PerTool => parse_per_tool_ranking(body, catalog),
+    }
+}
+
+fn parse_per_tool_ranking(
+    body: &str,
+    catalog: &[crate::catalog::CatalogEntry],
+) -> Result<crate::find_tools::Ranking, ClassifyError> {
+    let v: serde_json::Value =
+        serde_json::from_str(body).map_err(|_| ClassifyError::MalformedBody)?;
+    let answers = v
+        .get("answers")
+        .and_then(|a| a.as_object())
+        .ok_or(ClassifyError::MalformedBody)?;
+    if answers.is_empty() {
+        return Err(ClassifyError::MissingAnswer);
+    }
+    let mut tools = vec![];
+    for (k, val) in answers {
+        let obj = val.as_object().ok_or(ClassifyError::MalformedBody)?;
+        if let Some(kind) = obj.get("type") {
+            if kind.as_str() != Some("noul") {
+                return Err(ClassifyError::MalformedBody);
+            }
+        }
+        let score = obj
+            .get("noul")
+            .ok_or(ClassifyError::MissingAnswer)?
+            .as_f64()
+            .ok_or(ClassifyError::MalformedBody)?;
+        if !(0.0..=1.0).contains(&score) {
+            return Err(ClassifyError::MalformedBody);
+        }
+        if let Some(entry) = catalog.iter().find(|c| c.name == *k) {
+            tools.push(crate::find_tools::RankedTool {
+                name: k.clone(),
+                domain: entry.domain.clone(),
+                score,
+            });
+        }
+    }
+    tools.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let top1 = tools.first().map(|t| t.score).unwrap_or(0.0);
+    let none = (1.0 - top1).clamp(0.0, 1.0);
+    Ok(crate::find_tools::Ranking { none, tools })
+}
+
 pub fn parse_ranking(
     body: &str,
     catalog: &[crate::catalog::CatalogEntry],
@@ -287,6 +424,45 @@ pub fn parse_ranking(
 }
 
 pub const MIN_PROBABILITY: f64 = 0.05;
+
+pub fn select_for_mode(
+    ranking: crate::find_tools::Ranking,
+    k: usize,
+    mode: RankingMode,
+) -> crate::find_tools::Ranking {
+    match mode {
+        RankingMode::Choice => select(ranking, k),
+        RankingMode::PerTool => {
+            let none = ranking.none;
+            let mut specific = Vec::new();
+            let mut generic = Vec::new();
+            for tool in ranking.tools {
+                if tool.score < MIN_PER_TOOL_PROBABILITY {
+                    continue;
+                }
+                if is_generic_tool(&tool.name) {
+                    generic.push(tool);
+                } else {
+                    specific.push(tool);
+                }
+            }
+            let by_score_desc =
+                |a: &crate::find_tools::RankedTool, b: &crate::find_tools::RankedTool| {
+                    b.score
+                        .partial_cmp(&a.score)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                };
+            specific.sort_by(by_score_desc);
+            generic.sort_by(by_score_desc);
+            specific.extend(generic);
+            specific.truncate(k);
+            crate::find_tools::Ranking {
+                none,
+                tools: specific,
+            }
+        }
+    }
+}
 
 pub fn select(ranking: crate::find_tools::Ranking, k: usize) -> crate::find_tools::Ranking {
     let none = ranking.none;
@@ -783,5 +959,259 @@ mod tests {
         let d = format!("{:?}", s);
         assert!(!d.contains("sentinel"));
         assert!(d.contains("[redacted]"));
+    }
+
+    #[test]
+    fn per_tool_request_shape_uses_noul_question_per_tool() {
+        let cat = build_catalog([
+            ("jira_create", "Create a Jira issue"),
+            ("slack_send", "Send a Slack message"),
+        ]);
+        let reqs = build_requests_for_mode(
+            "create a Jira ticket and post it to Slack",
+            &cat,
+            "jev-1.13",
+            RankingMode::PerTool,
+        );
+        assert_eq!(reqs.len(), 1);
+        assert_eq!(reqs[0]["model"], "jev-1.13");
+        assert_eq!(
+            reqs[0]["state"],
+            "create a Jira ticket and post it to Slack"
+        );
+        let questions = reqs[0]["questions"].as_object().unwrap();
+        assert_eq!(questions.len(), 2);
+        assert!(!questions.contains_key("tool"));
+        assert!(!questions.contains_key("none"));
+        assert_eq!(questions["jira_create"]["type"], "noul");
+        assert_eq!(
+            questions["jira_create"]["instructions"],
+            "Could the tool `jira_create` (Create a Jira issue) help with any part of this task?"
+        );
+        assert_eq!(questions["slack_send"]["type"], "noul");
+        assert_eq!(
+            questions["slack_send"]["instructions"],
+            "Could the tool `slack_send` (Send a Slack message) help with any part of this task?"
+        );
+    }
+
+    #[test]
+    fn per_tool_parse_and_select_ranks_by_p_yes_and_drops_below_threshold() {
+        let cat = build_catalog([
+            ("jira_create", "Create Jira"),
+            ("slack_send", "Send Slack"),
+            ("linear_list", "List Linear"),
+            ("pdf_read", "Read PDF"),
+        ]);
+        let body = r#"{"answers":{"jira_create":{"type":"noul","noul":0.99},"slack_send":{"type":"noul","noul":0.97},"linear_list":{"type":"noul","noul":0.50},"pdf_read":{"type":"noul","noul":0.49},"unknown_tool":{"type":"noul","noul":0.88}}}"#;
+        let parsed = parse_ranking_for_mode(body, &cat, RankingMode::PerTool).unwrap();
+        assert!((parsed.none - 0.01).abs() < 1e-9, "none={}", parsed.none);
+        assert_eq!(parsed.tools.len(), 4);
+        assert_eq!(parsed.tools[0].name, "jira_create");
+        assert_eq!(parsed.tools[1].name, "slack_send");
+
+        let selected = select_for_mode(parsed, 5, RankingMode::PerTool);
+        let names: Vec<_> = selected.tools.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, vec!["jira_create", "slack_send", "linear_list"]);
+        assert!((selected.none - 0.01).abs() < 1e-9);
+
+        let low_body = r#"{"answers":{"jira_create":{"type":"noul","noul":0.12},"slack_send":{"type":"noul","noul":0.05}}}"#;
+        let low = parse_ranking_for_mode(low_body, &cat, RankingMode::PerTool).unwrap();
+        assert!((low.none - 0.88).abs() < 1e-9);
+        assert!(select_for_mode(low, 5, RankingMode::PerTool)
+            .tools
+            .is_empty());
+
+        for bad in [
+            r#"{"answers":{}}"#,
+            r#"{"answers":{"jira_create":{"type":"noul","noul":1.2}}}"#,
+            r#"{"answers":{"jira_create":{"type":"noul","noul":"high"}}}"#,
+            r#"{"answers":{"jira_create":{"type":"choice","probabilities":{"a":1.0}}}}"#,
+        ] {
+            assert!(
+                parse_ranking_for_mode(bad, &cat, RankingMode::PerTool).is_err(),
+                "accepted {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn per_tool_select_demotes_generic_tools_below_specific_matches() {
+        let ranked = ranking(
+            0.01,
+            &[
+                ("jira_create", 0.99),
+                ("slack_send", 0.97),
+                ("http_request", 0.95),
+                ("jira_field_list", 0.93),
+                ("browse_execute", 0.86),
+                ("jira_board_list", 0.84),
+                ("slack_channels", 0.81),
+            ],
+        );
+        let top5 = select_for_mode(ranked.clone(), 5, RankingMode::PerTool);
+        let top5_names: Vec<_> = top5.tools.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(
+            top5_names,
+            vec![
+                "jira_create",
+                "slack_send",
+                "jira_field_list",
+                "jira_board_list",
+                "slack_channels",
+            ]
+        );
+
+        let sparse = ranking(
+            0.04,
+            &[
+                ("linear_issue_get", 0.96),
+                ("http_request", 0.92),
+                ("browse_execute", 0.70),
+                ("pdf_read", 0.20),
+            ],
+        );
+        let hybrid = select_for_mode(sparse, 5, RankingMode::PerTool);
+        let hybrid_names: Vec<_> = hybrid.tools.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(
+            hybrid_names,
+            vec!["linear_issue_get", "http_request", "browse_execute"]
+        );
+        assert_eq!(hybrid.tools[1].score, 0.92);
+
+        let generic_only = ranking(
+            0.05,
+            &[
+                ("http_request", 0.95),
+                ("browse_execute", 0.80),
+                ("jira_get", 0.10),
+            ],
+        );
+        let fallback = select_for_mode(generic_only, 5, RankingMode::PerTool);
+        let fallback_names: Vec<_> = fallback.tools.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(fallback_names, vec!["http_request", "browse_execute"]);
+    }
+
+    #[test]
+    fn per_tool_build_requests_batches_past_254_tools_and_handles_empty() {
+        assert!(build_requests_for_mode("do", &[], "m", RankingMode::PerTool).is_empty());
+        assert_eq!(
+            build_requests_for_mode("do", &numbered_catalog(254), "m", RankingMode::PerTool).len(),
+            1
+        );
+        assert_eq!(
+            build_requests_for_mode("do", &numbered_catalog(255), "m", RankingMode::PerTool).len(),
+            2
+        );
+
+        let cat = numbered_catalog(430);
+        let reqs = build_requests_for_mode("multi-step", &cat, "m", RankingMode::PerTool);
+        assert_eq!(reqs.len(), 2);
+        let mut seen = std::collections::HashSet::new();
+        for r in &reqs {
+            let questions = r["questions"].as_object().unwrap();
+            assert!(questions.len() <= MAX_JEV_BATCH_TOOLS);
+            assert!(!questions.contains_key("none"));
+            assert_eq!(r["state"], "multi-step");
+            assert_eq!(r["model"], "m");
+            for (name, q) in questions {
+                assert_eq!(q["type"], "noul");
+                assert!(seen.insert(name.clone()), "{name} sent twice");
+            }
+        }
+        assert_eq!(seen.len(), 430);
+    }
+
+    #[test]
+    fn ranking_mode_defaults_off_and_honors_env_over_file() {
+        let file_on = crate::config::Mcp {
+            jev_per_tool: Some(true),
+            ..crate::config::Mcp::default()
+        };
+        assert_eq!(
+            ranking_mode(|_| None, &crate::config::Mcp::default()),
+            RankingMode::Choice
+        );
+        assert_eq!(ranking_mode(|_| None, &file_on), RankingMode::PerTool);
+        assert_eq!(
+            ranking_mode(
+                |k| (k == "MCPTOOLS_JEV_PER_TOOL").then(|| "false".into()),
+                &file_on,
+            ),
+            RankingMode::Choice
+        );
+        assert_eq!(
+            ranking_mode(
+                |k| (k == "MCPTOOLS_JEV_PER_TOOL").then(|| "maybe".into()),
+                &file_on,
+            ),
+            RankingMode::PerTool
+        );
+        assert_eq!(
+            ranking_mode(
+                |k| (k == "MCPTOOLS_JEV_PER_TOOL").then(|| "true".into()),
+                &crate::config::Mcp::default(),
+            ),
+            RankingMode::PerTool
+        );
+        assert_eq!(
+            ranking_mode(
+                |k| (k == "MCPTOOLS_JEV_PER_TOOL").then(|| "1".into()),
+                &crate::config::Mcp::default(),
+            ),
+            RankingMode::PerTool
+        );
+        assert!(!ranking_mode_needs_file(|k| {
+            (k == "MCPTOOLS_JEV_PER_TOOL").then(|| "true".into())
+        }));
+        assert!(ranking_mode_needs_file(|k| {
+            (k == "MCPTOOLS_JEV_PER_TOOL").then(|| "maybe".into())
+        }));
+        assert!(ranking_mode_needs_file(|_| None));
+    }
+
+    #[test]
+    fn per_tool_batches_merge_and_demote_across_requests() {
+        let cat = build_catalog([
+            ("jira_create", "Create Jira"),
+            ("http_request", "HTTP"),
+            ("slack_send", "Send Slack"),
+        ]);
+        let b1 = parse_ranking_for_mode(
+            r#"{"answers":{"jira_create":{"type":"noul","noul":0.99},"http_request":{"type":"noul","noul":0.95}}}"#,
+            &cat,
+            RankingMode::PerTool,
+        )
+        .unwrap();
+        let b2 = parse_ranking_for_mode(
+            r#"{"answers":{"slack_send":{"type":"noul","noul":0.90}}}"#,
+            &cat,
+            RankingMode::PerTool,
+        )
+        .unwrap();
+        let merged = merge_rankings([b1, b2]);
+        assert!((merged.none - 0.01).abs() < 1e-9);
+        let selected = select_for_mode(merged, 2, RankingMode::PerTool);
+        let names: Vec<_> = selected.tools.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, vec!["jira_create", "slack_send"]);
+    }
+
+    #[test]
+    fn flag_off_preserves_choice_request_parse_and_select_behaviour() {
+        let cat = build_catalog([
+            ("http_request", "Send HTTP"),
+            ("jira_update", "Update Jira"),
+        ]);
+        let reqs = build_requests_for_mode("do", &cat, "m", RankingMode::Choice);
+        assert_eq!(reqs, build_requests("do", &cat, "m"));
+
+        let body = r#"{"answers":{"tool":{"probabilities":{"http_request":0.60,"jira_update":0.25,"none":0.15}}}}"#;
+        let parsed = parse_ranking_for_mode(body, &cat, RankingMode::Choice).unwrap();
+        assert_eq!(parsed, parse_ranking(body, &cat).unwrap());
+
+        let selected = select_for_mode(parsed.clone(), 5, RankingMode::Choice);
+        assert_eq!(selected, select(parsed, 5));
+        assert_eq!(selected.tools[0].name, "http_request");
+        assert_eq!(selected.tools[1].name, "jira_update");
     }
 }

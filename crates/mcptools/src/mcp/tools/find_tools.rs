@@ -180,16 +180,36 @@ async fn find_tools_with_verbose(
     task: &str,
     k: usize,
     verbose: bool,
+    mode: mcptools_core::jev::RankingMode,
 ) -> Result<FoundTools, mcptools_core::find_tools::FindToolsError> {
-    find_tools_with_catalog(config, task, k, verbose, super::tool_catalog()).await
+    find_tools_with_catalog_and_mode(config, task, k, verbose, super::tool_catalog(), mode).await
 }
 
 async fn find_tools_with_catalog(
     config: Result<Option<mcptools_core::jev::GatewayConfig>, mcptools_core::jev::ConfigError>,
     task: &str,
     k: usize,
+    verbose: bool,
+    catalog: Vec<mcptools_core::catalog::CatalogEntry>,
+) -> Result<FoundTools, mcptools_core::find_tools::FindToolsError> {
+    find_tools_with_catalog_and_mode(
+        config,
+        task,
+        k,
+        verbose,
+        catalog,
+        mcptools_core::jev::RankingMode::Choice,
+    )
+    .await
+}
+
+async fn find_tools_with_catalog_and_mode(
+    config: Result<Option<mcptools_core::jev::GatewayConfig>, mcptools_core::jev::ConfigError>,
+    task: &str,
+    k: usize,
     _verbose: bool,
     catalog: Vec<mcptools_core::catalog::CatalogEntry>,
+    mode: mcptools_core::jev::RankingMode,
 ) -> Result<FoundTools, mcptools_core::find_tools::FindToolsError> {
     let local = mcptools_core::find_tools::rank_tools(task, &catalog, k)?;
     let fall_back = |reason, http| {
@@ -201,17 +221,18 @@ async fn find_tools_with_catalog(
     };
     match config {
         Ok(Some(cfg)) => {
-            let bodies = mcptools_core::jev::build_requests(task, &catalog, &cfg.model);
+            let bodies =
+                mcptools_core::jev::build_requests_for_mode(task, &catalog, &cfg.model, mode);
             match crate::jev::classify_all(&cfg, &bodies).await {
                 Ok(texts) => {
                     let parsed: Result<Vec<_>, _> = texts
                         .iter()
-                        .map(|t| mcptools_core::jev::parse_ranking(t, &catalog))
+                        .map(|t| mcptools_core::jev::parse_ranking_for_mode(t, &catalog, mode))
                         .collect();
                     match parsed {
                         Ok(rankings) => {
                             let merged = mcptools_core::jev::merge_rankings(rankings);
-                            let sel = mcptools_core::jev::select(merged, k);
+                            let sel = mcptools_core::jev::select_for_mode(merged, k, mode);
                             Ok(attach_schemas(sel, Backend::Jev, None))
                         }
                         Err(_) => fall_back(FallbackReason::InvalidResponse, None),
@@ -240,7 +261,15 @@ pub async fn find_tools(
     task: &str,
     k: usize,
 ) -> Result<FoundTools, mcptools_core::find_tools::FindToolsError> {
-    find_tools_with(crate::jev::gateway_config(), task, k).await
+    find_tools_with_catalog_and_mode(
+        crate::jev::gateway_config(),
+        task,
+        k,
+        false,
+        super::tool_catalog(),
+        crate::jev::ranking_mode(),
+    )
+    .await
 }
 
 fn list_domain_names() -> Vec<String> {
@@ -352,8 +381,14 @@ async fn query_with(
         }
         Selector::Task { task, k } => {
             let k = k.unwrap_or(mcptools_core::find_tools::DEFAULT_K);
-            let inner =
-                find_tools_with_verbose(crate::jev::gateway_config(), &task, k, verbose).await?;
+            let inner = find_tools_with_verbose(
+                crate::jev::gateway_config(),
+                &task,
+                k,
+                verbose,
+                crate::jev::ranking_mode(),
+            )
+            .await?;
             let usage = usage_for(code_mode);
             Ok(FindToolsOutput::Rank {
                 none: inner.none,
@@ -1168,5 +1203,172 @@ mod find_tools_tests {
         assert_eq!(value["fallback_detail"], serde_json::json!(detail));
         let no_fallback = find_tools_with(Ok(None), "close GUZ-22", 5).await.unwrap();
         assert_eq!(no_fallback.fallback_detail, None);
+    }
+
+    async fn spawn_capturing_stub(
+        stubs: Vec<Stub>,
+        hits: Arc<AtomicUsize>,
+        bodies: Arc<tokio::sync::Mutex<Vec<serde_json::Value>>>,
+    ) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = match listener.accept().await {
+                    Ok(pair) => pair,
+                    Err(_) => return,
+                };
+                let index = hits.fetch_add(1, Ordering::SeqCst);
+                let stub = &stubs[index.min(stubs.len() - 1)];
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 8192];
+                let header_end = loop {
+                    if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break pos + 4;
+                    }
+                    match stream.read(&mut chunk).await {
+                        Ok(0) | Err(_) => break buf.len(),
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                };
+                let header_text = String::from_utf8_lossy(&buf[..header_end]).to_string();
+                let content_len = header_text
+                    .lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.trim()
+                            .eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse::<usize>().ok())?
+                    })
+                    .unwrap_or(0);
+                while buf.len().saturating_sub(header_end) < content_len {
+                    match stream.read(&mut chunk).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                let body_bytes = &buf[header_end..(header_end + content_len).min(buf.len())];
+                if let Ok(parsed) = serde_json::from_slice::<serde_json::Value>(body_bytes) {
+                    bodies.lock().await.push(parsed);
+                }
+                let response = format!(
+                    "HTTP/1.1 {} x\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                    stub.status,
+                    stub.body.len(),
+                    stub.body
+                );
+                let _ = stream.write_all(response.as_bytes()).await;
+            }
+        });
+        url
+    }
+
+    #[tokio::test]
+    async fn per_tool_mode_sends_noul_requests_and_demotes_generic_tools() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let captured = Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let body = r#"{"answers":{"jira_update":{"type":"noul","noul":0.95},"http_request":{"type":"noul","noul":0.92},"linear_issue_update":{"type":"noul","noul":0.88},"hn_read_item":{"type":"noul","noul":0.10}}}"#;
+        let url = spawn_capturing_stub(vec![Stub::ok(body)], hits.clone(), captured.clone()).await;
+        let res = find_tools_with_catalog_and_mode(
+            Ok(Some(stub_cfg(url))),
+            "update Jira and Linear tickets",
+            2,
+            false,
+            super::super::tool_catalog(),
+            mcptools_core::jev::RankingMode::PerTool,
+        )
+        .await
+        .unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        assert_eq!(res.backend, Backend::Jev);
+        assert_eq!(res.fallback, None);
+        let names: Vec<_> = res.tools.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, vec!["jira_update", "linear_issue_update"]);
+
+        let reqs = captured.lock().await;
+        assert_eq!(reqs.len(), 1);
+        let questions = reqs[0]["questions"].as_object().unwrap();
+        assert!(!questions.contains_key("tool"));
+        assert_eq!(questions["jira_update"]["type"], "noul");
+    }
+
+    #[tokio::test]
+    async fn per_tool_mode_batches_large_catalog_and_falls_back_on_error() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let captured = Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let body = r#"{"answers":{"jira_update":{"type":"noul","noul":0.91}}}"#;
+        let url = spawn_capturing_stub(vec![Stub::ok(body)], hits.clone(), captured.clone()).await;
+        let res = find_tools_with_catalog_and_mode(
+            Ok(Some(stub_cfg(url))),
+            "update Jira ticket",
+            5,
+            false,
+            big_catalog(),
+            mcptools_core::jev::RankingMode::PerTool,
+        )
+        .await
+        .unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        assert_eq!(res.backend, Backend::Jev);
+        assert_eq!(res.tools[0].name, "jira_update");
+        let reqs = captured.lock().await;
+        assert_eq!(reqs.len(), 2);
+        for req in reqs.iter() {
+            let questions = req["questions"].as_object().unwrap();
+            assert!(questions.len() <= mcptools_core::jev::MAX_JEV_BATCH_TOOLS);
+        }
+
+        let err_hits = Arc::new(AtomicUsize::new(0));
+        let err_url = spawn_stub(
+            vec![
+                Stub::ok(body),
+                Stub {
+                    status: 500,
+                    headers: vec![],
+                    body: "upstream error",
+                    delay_ms: 0,
+                },
+            ],
+            err_hits,
+        )
+        .await;
+        let fallback = find_tools_with_catalog_and_mode(
+            Ok(Some(stub_cfg(err_url))),
+            "close GUZ-22",
+            5,
+            false,
+            big_catalog(),
+            mcptools_core::jev::RankingMode::PerTool,
+        )
+        .await
+        .unwrap();
+        assert_eq!(fallback.backend, Backend::Local);
+        assert_eq!(fallback.fallback, Some(FallbackReason::HttpStatus));
+    }
+
+    #[tokio::test]
+    async fn choice_mode_keeps_legacy_choice_request_shape() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let captured = Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let body = r#"{"answers":{"tool":{"probabilities":{"jira_update":0.80,"none":0.10}}}}"#;
+        let url = spawn_capturing_stub(vec![Stub::ok(body)], hits.clone(), captured.clone()).await;
+        let res = find_tools_with_catalog_and_mode(
+            Ok(Some(stub_cfg(url))),
+            "update Jira ticket",
+            5,
+            false,
+            super::super::tool_catalog(),
+            mcptools_core::jev::RankingMode::Choice,
+        )
+        .await
+        .unwrap();
+        assert_eq!(res.backend, Backend::Jev);
+        let reqs = captured.lock().await;
+        assert_eq!(reqs.len(), 1);
+        assert_eq!(reqs[0]["questions"]["tool"]["type"], "choice");
+        assert!(reqs[0]["questions"]["tool"]["criteria"]
+            .as_object()
+            .unwrap()
+            .contains_key("none"));
     }
 }
