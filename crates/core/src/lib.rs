@@ -115,3 +115,4 @@ pub mod github;
 pub mod oauth;
 
 pub mod http_request;
+pub mod web_url;

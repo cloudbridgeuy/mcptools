@@ -673,12 +673,26 @@ and shares its host allowlist (`[http].allowed_hosts` /
 requests). `GET` and `HEAD` are reads; any other method requires `allowWrites`
 and throws `kind: "denied"` without it. Redirects to hosts not on the allowlist
 are refused; allowlisted redirects are followed up to 10 hops (stripping
-`Authorization` and `Cookie` on cross-origin hops). Accepts a URL string or
+`Authorization` and `Cookie` on cross-origin hops). Accepts a URL string, `URL`, `Request`, or
 Request-like object (`{url, method, headers, body}`) and optional `init`
-(`method`, `headers`, string `body`) and returns a Response-like object (`ok`,
-`status`, `statusText`, `headers.get`/`has`, `text()`, `json()`). Each call
+(`method`, `headers`, string or `URLSearchParams` `body`, `signal`) and returns a
+real `Response` (`ok`, `status`, `statusText`, `headers`, `text()`, `json()`). A
+`Request` or `URL` goes through the same allowlist, redirect, method-permission
+and `toolCalls` path as a string. `fetch(url, { signal })` rejects with
+`AbortError` when the signal is aborted (including from `setTimeout`); an abort
+during a request cancels it and the call still counts in `toolCalls`; an
+already-aborted signal rejects before any request or count. Each call
 counts in `toolCalls` and respects the existing request timeout (10 s), response
 size cap (1 MiB), and execute timeout/output limits.
+
+Web globals in `execute`: `URL` (WHATWG parsing through the `url` crate;
+`searchParams`, setters, `canParse`), `URLSearchParams`, `Headers`, `Request`,
+`Response` (string bodies only, re-readable; no streams), `AbortController`,
+`AbortSignal` (`abort`, `timeout`, `throwIfAborted`), and `TextEncoder` /
+`TextDecoder` (UTF-8 only; other labels throw `RangeError`). URL and UTF-8 logic
+lives in `crates/core/src/web_url.rs`; classes live in
+`crates/mcptools/src/sandbox/web.js`. Not provided: `Intl`, `Blob`, `FormData`,
+`ReadableStream`, `structuredClone`, `crypto`.
 
 ## Agent loop
 

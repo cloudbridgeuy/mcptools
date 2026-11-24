@@ -222,7 +222,12 @@ impl Recorder {
         }
     }
 
-    pub async fn dispatch_fetch(&self, surface: &str, arguments: Option<Value>) -> Dispatched {
+    pub async fn dispatch_fetch(
+        &self,
+        surface: &str,
+        arguments: Option<Value>,
+        abort: impl std::future::Future<Output = ()>,
+    ) -> Dispatched {
         let started = Instant::now();
         let method = arguments
             .as_ref()
@@ -269,7 +274,14 @@ impl Recorder {
                 (finished, Err(error))
             }
             Decision::Allowed => {
-                let result = crate::mcp::tools::http_request::fetch(arguments.clone()).await;
+                let result = tokio::select! {
+                    result = crate::mcp::tools::http_request::fetch(arguments.clone()) => result,
+                    () = abort => Err(JsonRpcError {
+                        code: -32603,
+                        message: "fetch aborted".to_string(),
+                        data: None,
+                    }),
+                };
                 let settled =
                     settle_outcome(result.as_ref().map_err(|e| (e.code, e.message.as_str())));
                 let finished = Finished {
