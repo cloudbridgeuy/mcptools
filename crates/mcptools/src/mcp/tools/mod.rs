@@ -209,7 +209,12 @@ pub fn builtin_tools() -> Vec<Tool> {
     BUILTINS.get_or_init(build_builtin_tools).clone()
 }
 
+#[cfg(test)]
+static BUILTIN_BUILDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 fn build_builtin_tools() -> Vec<Tool> {
+    #[cfg(test)]
+    BUILTIN_BUILDS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     vec![
         Tool {
             name: "plan_close".into(),
@@ -1815,6 +1820,20 @@ fn dispatch_named_call(
             }),
         }
     })
+}
+
+#[cfg(test)]
+mod builtin_cache_tests {
+    use super::*;
+
+    #[test]
+    fn builtin_schemas_are_built_once() {
+        for _ in 0..3 {
+            builtin_tools();
+            registered_tools();
+        }
+        assert_eq!(BUILTIN_BUILDS.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
 }
 
 #[cfg(test)]
