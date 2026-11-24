@@ -38,6 +38,7 @@ struct Check {
 }
 
 /// The outcome of running a single check.
+#[derive(Debug)]
 enum CheckOutcome {
     Passed { output: String },
     Failed { output: String },
@@ -82,8 +83,8 @@ const CHECKS: &[Check] = &[
     Check {
         id: CheckId::Machete,
         name: "cargo machete",
-        program: "cargo",
-        args: &["machete"],
+        program: "cargo-machete",
+        args: &[],
         optional: true,
     },
     Check {
@@ -140,24 +141,47 @@ fn test_threads_override(id: CheckId, inherited: Option<&OsStr>) -> Option<OsStr
     (id == CheckId::Test && inherited.is_none()).then(|| OsString::from("1"))
 }
 
-/// Determine whether command output indicates the tool is not installed.
-fn is_tool_not_found(output: &str) -> bool {
-    let lower = output.to_lowercase();
-    lower.contains("not found")
-        || lower.contains("no such file or directory")
-        || lower.contains("unrecognized subcommand")
-        || lower.contains("no such command")
+/// Return whether an inherited environment variable should be stripped before
+/// running `cargo-machete`.
+///
+/// `cargo xtask` runs via `cargo run`, which injects `CARGO` and package-scoped
+/// `CARGO_*` variables (such as `CARGO_PKG_NAME` and `CARGO_MANIFEST_PATH`).
+/// Removing those invocation-scoped variables while preserving user-level
+/// settings (`CARGO_HOME`, `CARGO_TARGET_DIR`, etc.) lets `cargo-machete` run
+/// cleanly against the repository.
+fn should_clear_cargo_env(key: &OsStr) -> bool {
+    let Some(name) = key.to_str() else {
+        return false;
+    };
+    matches!(
+        name,
+        "CARGO"
+            | "CARGO_MANIFEST_DIR"
+            | "CARGO_MANIFEST_PATH"
+            | "CARGO_CRATE_NAME"
+            | "CARGO_BIN_NAME"
+            | "CARGO_PRIMARY_PACKAGE"
+            | "CARGO_TARGET_TMPDIR"
+    ) || name.starts_with("CARGO_PKG_")
+        || name.starts_with("CARGO_BIN_EXE_")
 }
 
-/// Determine the outcome of a check from its exit status and output.
-fn determine_outcome(success: bool, output: String, optional: bool) -> CheckOutcome {
-    if optional && !success && is_tool_not_found(&output) {
-        return CheckOutcome::Skipped;
-    }
-    if success {
-        CheckOutcome::Passed { output }
-    } else {
-        CheckOutcome::Failed { output }
+/// Determine the outcome of a check from its process spawn/execution result.
+///
+/// An optional check is marked `Skipped` only when spawning the program fails
+/// with `io::ErrorKind::NotFound` (the binary is not installed). Once the
+/// process starts, any non-zero exit is a failure regardless of output text.
+fn determine_outcome(
+    run_result: std::io::Result<(bool, String)>,
+    optional: bool,
+) -> std::io::Result<CheckOutcome> {
+    match run_result {
+        Ok((true, output)) => Ok(CheckOutcome::Passed { output }),
+        Ok((false, output)) => Ok(CheckOutcome::Failed { output }),
+        Err(err) if optional && err.kind() == std::io::ErrorKind::NotFound => {
+            Ok(CheckOutcome::Skipped)
+        }
+        Err(err) => Err(err),
     }
 }
 
@@ -314,15 +338,26 @@ fn run_check(
             None => command,
         };
     }
-    let output = command
+    if check.id == CheckId::Machete {
+        for (key, _) in std::env::vars_os() {
+            if should_clear_cargo_env(&key) {
+                command = command.env_remove(key);
+            }
+        }
+    }
+    let run_result = command
         .stderr_to_stdout()
         .stdout_capture()
         .unchecked()
-        .run()?;
+        .run()
+        .map(|output| {
+            (
+                output.status.success(),
+                String::from_utf8_lossy(&output.stdout).into_owned(),
+            )
+        });
 
-    let text = String::from_utf8_lossy(&output.stdout).into_owned();
-
-    let outcome = determine_outcome(output.status.success(), text, check.optional);
+    let outcome = determine_outcome(run_result, check.optional)?;
     Ok(CheckResult { name, outcome })
 }
 
@@ -407,22 +442,31 @@ mod tests {
     }
 
     #[test]
-    fn test_is_tool_not_found_detects_missing_tool() {
-        assert!(is_tool_not_found("error: no such command: `machete`\n"));
-        assert!(is_tool_not_found("bash: cargo-machete: not found\n"));
-        assert!(is_tool_not_found(
-            "error[E0463]: No such file or directory\n"
-        ));
-        assert!(is_tool_not_found(
-            "error: unrecognized subcommand 'machete'\n"
-        ));
-    }
+    fn test_should_clear_cargo_env_strips_invocation_vars_only() {
+        for key in [
+            "CARGO",
+            "CARGO_MANIFEST_DIR",
+            "CARGO_MANIFEST_PATH",
+            "CARGO_PKG_NAME",
+            "CARGO_PKG_VERSION",
+            "CARGO_CRATE_NAME",
+            "CARGO_BIN_NAME",
+            "CARGO_BIN_EXE_xtask",
+            "CARGO_PRIMARY_PACKAGE",
+            "CARGO_TARGET_TMPDIR",
+        ] {
+            assert!(
+                should_clear_cargo_env(OsStr::new(key)),
+                "expected {key} to be cleared"
+            );
+        }
 
-    #[test]
-    fn test_is_tool_not_found_ignores_normal_errors() {
-        assert!(!is_tool_not_found("error[E0308]: mismatched types\n"));
-        assert!(!is_tool_not_found("warning: unused variable\n"));
-        assert!(!is_tool_not_found(""));
+        for key in ["CARGO_HOME", "CARGO_TARGET_DIR", "PATH", "HOME"] {
+            assert!(
+                !should_clear_cargo_env(OsStr::new(key)),
+                "expected {key} to be preserved"
+            );
+        }
     }
 
     #[test]
@@ -548,13 +592,14 @@ mod tests {
 
     #[test]
     fn test_determine_outcome_passed() {
-        let outcome = determine_outcome(true, "all good\n".to_string(), false);
+        let outcome = determine_outcome(Ok((true, "all good\n".to_string())), false).unwrap();
         assert!(matches!(outcome, CheckOutcome::Passed { output } if output == "all good\n"));
     }
 
     #[test]
     fn test_determine_outcome_failed() {
-        let outcome = determine_outcome(false, "error: something wrong\n".to_string(), false);
+        let outcome =
+            determine_outcome(Ok((false, "error: something wrong\n".to_string())), false).unwrap();
         assert!(
             matches!(outcome, CheckOutcome::Failed { output } if output == "error: something wrong\n")
         );
@@ -562,19 +607,36 @@ mod tests {
 
     #[test]
     fn test_determine_outcome_skipped_optional_tool_not_found() {
-        let outcome = determine_outcome(
-            false,
-            "error: no such command: `machete`\n".to_string(),
-            true,
-        );
+        let err = std::io::Error::new(std::io::ErrorKind::NotFound, "binary not found");
+        let outcome = determine_outcome(Err(err), true).unwrap();
         assert!(matches!(outcome, CheckOutcome::Skipped));
+    }
+
+    #[test]
+    fn test_determine_outcome_required_tool_not_found_returns_err() {
+        let err = std::io::Error::new(std::io::ErrorKind::NotFound, "binary not found");
+        let result = determine_outcome(Err(err), false);
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn test_determine_outcome_optional_other_spawn_error_returns_err() {
+        let err = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "permission denied");
+        let result = determine_outcome(Err(err), true);
+        assert_eq!(
+            result.unwrap_err().kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
     }
 
     #[test]
     fn test_determine_outcome_optional_but_real_failure() {
         // Optional tool that IS installed but fails with a real error should still fail.
-        let outcome =
-            determine_outcome(false, "error[E0308]: mismatched types\n".to_string(), true);
+        let outcome = determine_outcome(
+            Ok((false, "error[E0308]: mismatched types\n".to_string())),
+            true,
+        )
+        .unwrap();
         assert!(
             matches!(outcome, CheckOutcome::Failed { output } if output == "error[E0308]: mismatched types\n")
         );
@@ -608,5 +670,111 @@ mod tests {
         assert_eq!(check.program, "typos");
         assert_eq!(check.args, &[] as &[&str]);
         assert!(!check.optional, "typos should not be optional");
+    }
+
+    #[test]
+    fn test_optional_tool_output_with_no_such_file_is_failure_not_skipped() {
+        let outcome = determine_outcome(
+            Ok((
+                false,
+                "machete: IO error for operation on machete: No such file or directory (os error 2)\n"
+                    .to_string(),
+            )),
+            true,
+        )
+        .unwrap();
+        assert!(
+            matches!(outcome, CheckOutcome::Failed { .. }),
+            "expected Failed when optional tool fails with 'No such file or directory' in output, got {outcome:?}"
+        );
+    }
+
+    #[test]
+    fn test_run_check_missing_optional_binary_is_skipped() {
+        let check = Check {
+            id: CheckId::Machete,
+            name: "missing-tool",
+            program: "definitely-not-an-installed-lint-binary-guz-1818",
+            args: &[],
+            optional: true,
+        };
+        let result = run_check(&check, check.name.to_string(), None, None)
+            .expect("missing optional binary should skip rather than error");
+        assert!(
+            matches!(result.outcome, CheckOutcome::Skipped),
+            "expected Skipped for missing optional binary, got {:?}",
+            result.outcome
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_run_check_optional_tool_failing_with_no_such_file_output_is_failed() {
+        let check = Check {
+            id: CheckId::Machete,
+            name: "fake-machete",
+            program: "sh",
+            args: &[
+                "-c",
+                "echo 'machete: IO error for operation on machete: No such file or directory (os error 2)' >&2; exit 2",
+            ],
+            optional: true,
+        };
+        let result = run_check(&check, check.name.to_string(), None, None)
+            .expect("spawned optional tool should return CheckResult");
+        assert!(
+            matches!(result.outcome, CheckOutcome::Failed { ref output } if output.contains("No such file or directory")),
+            "expected Failed for optional tool whose output mentions No such file or directory, got {:?}",
+            result.outcome
+        );
+    }
+
+    /// Return whether `program` resolves to an executable file on `PATH`.
+    fn program_on_path(program: &str) -> bool {
+        let Some(path_var) = std::env::var_os("PATH") else {
+            return false;
+        };
+        let filename = format!("{program}{}", std::env::consts::EXE_SUFFIX);
+        std::env::split_paths(&path_var).any(|dir| {
+            let candidate = dir.join(&filename);
+            let Ok(meta) = fs::metadata(&candidate) else {
+                return false;
+            };
+            if !meta.is_file() {
+                return false;
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                meta.permissions().mode() & 0o111 != 0
+            }
+            #[cfg(not(unix))]
+            {
+                true
+            }
+        })
+    }
+
+    #[test]
+    fn test_machete_check_actually_runs_under_lint() {
+        let check = CHECKS
+            .iter()
+            .find(|c| c.id == CheckId::Machete)
+            .expect("machete check should exist");
+        let result = run_check(check, check.name.to_string(), None, None)
+            .expect("run_check for machete should not error");
+        if program_on_path(check.program) {
+            assert!(
+                matches!(result.outcome, CheckOutcome::Passed { .. }),
+                "expected cargo machete to run and pass under lint when installed on PATH, got {:?}",
+                result.outcome
+            );
+        } else {
+            assert!(
+                matches!(result.outcome, CheckOutcome::Skipped),
+                "expected cargo machete to be Skipped when absent from PATH, got {:?}",
+                result.outcome
+            );
+        }
     }
 }
