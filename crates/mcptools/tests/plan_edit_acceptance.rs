@@ -527,12 +527,12 @@ async fn headless_png(share_closed: bool) {
 }
 
 #[tokio::test]
-async fn plan_png_renders_headlessly_without_save() {
+async fn real_chrome_plan_png_renders_headlessly_without_save() {
     headless_png(false).await;
 }
 
 #[tokio::test]
-async fn plan_png_renders_headlessly_with_closed_share() {
+async fn real_chrome_plan_png_renders_headlessly_with_closed_share() {
     headless_png(true).await;
 }
 
@@ -576,10 +576,6 @@ async fn snapshot_revision_header_tracks_saved_snapshot() {
 
 fn chrome_path() -> Option<PathBuf> {
     use mcptools_core::md::{parse_chrome_major, validate_chrome_major};
-    if std::env::var_os("MCPTOOLS_SKIP_CHROME_TESTS").is_some() {
-        eprintln!("skipping browser save test: MCPTOOLS_SKIP_CHROME_TESTS is set");
-        return None;
-    }
     let path = match std::env::var_os("CHROME") {
         Some(path) => PathBuf::from(path),
         None => match headless_chrome::browser::default_executable() {
@@ -755,12 +751,12 @@ async fn browser_save(mode: u16) {
 }
 
 #[tokio::test]
-async fn browser_save_twice() {
+async fn real_chrome_browser_save_twice() {
     browser_save(200).await;
 }
 
 #[tokio::test]
-async fn browser_save_after_expiry_shows_new_link_message() {
+async fn real_chrome_browser_save_after_expiry_shows_new_link_message() {
     browser_save(404).await;
 }
 
@@ -930,18 +926,18 @@ async fn save_rechecks_share_after_body_upload() {
 }
 
 #[tokio::test]
-async fn browser_save_conflict_preserves_files() {
+async fn real_chrome_browser_save_conflict_preserves_files() {
     browser_save(409).await;
 }
 
 #[tokio::test]
-async fn browser_save_errors_are_visible() {
+async fn real_chrome_browser_save_errors_are_visible() {
     browser_save(400).await;
     browser_save(413).await;
 }
 
 #[tokio::test]
-async fn canvas_edit_save_diff_png_end_to_end() {
+async fn real_chrome_canvas_edit_save_diff_png_end_to_end() {
     use headless_chrome::{Browser, LaunchOptions};
 
     let Some(path) = chrome_path() else {

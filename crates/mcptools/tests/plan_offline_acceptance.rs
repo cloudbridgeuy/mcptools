@@ -189,23 +189,19 @@ async fn served_page_assets_need_no_external_resources() {
 }
 
 #[test]
-fn browser_renders_shapes_with_only_watermark_external() {
+fn real_chrome_browser_renders_shapes_with_only_watermark_external() {
     use headless_chrome::protocol::cdp::{types::Event, Network};
     use headless_chrome::{Browser, LaunchOptions};
     use mcptools_core::md::{parse_chrome_major, validate_chrome_major};
     use std::sync::{Arc, Mutex};
 
-    if std::env::var_os("MCPTOOLS_SKIP_CHROME_TESTS").is_some() {
-        eprintln!("skipping browser_renders_shapes_with_only_watermark_external: MCPTOOLS_SKIP_CHROME_TESTS is set");
-        return;
-    }
     let path = match std::env::var_os("CHROME") {
         Some(path) => std::path::PathBuf::from(path),
         None => match headless_chrome::browser::default_executable() {
             Ok(path) => path,
             Err(error) => {
                 eprintln!(
-                    "skipping browser_renders_shapes_with_only_watermark_external: Chrome not found: {error}"
+                    "skipping real_chrome_browser_renders_shapes_with_only_watermark_external: Chrome not found: {error}"
                 );
                 return;
             }
@@ -217,7 +213,9 @@ fn browser_renders_shapes_with_only_watermark_external() {
         Err(error) => Err(format!("cannot run {}: {error}", path.display())),
     };
     if let Err(reason) = version {
-        eprintln!("skipping browser_renders_shapes_with_only_watermark_external: {reason}");
+        eprintln!(
+            "skipping real_chrome_browser_renders_shapes_with_only_watermark_external: {reason}"
+        );
         return;
     }
     let home = tempfile::tempdir().unwrap();

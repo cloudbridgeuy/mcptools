@@ -53,10 +53,6 @@ impl Drop for BrowserGuard {
 /// when `CHROME` is unset and no Chrome is installed. An explicit `CHROME`
 /// that cannot run, or a Chrome older than the supported major, still fails.
 fn chrome(test: &str) -> Option<PathBuf> {
-    if std::env::var_os("MCPTOOLS_SKIP_CHROME_TESTS").is_some() {
-        eprintln!("skipping {test}: MCPTOOLS_SKIP_CHROME_TESTS is set");
-        return None;
-    }
     let path = match std::env::var_os("CHROME") {
         Some(path) => PathBuf::from(path),
         None => match headless_chrome::browser::default_executable() {
@@ -182,14 +178,19 @@ async fn sigkill_reaps_chrome(test: &str, stop_chrome: bool, ps_delay: Option<&s
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn sigkill_reaps_chrome_within_three_seconds() {
-    sigkill_reaps_chrome("sigkill_reaps_chrome_within_three_seconds", false, None).await;
+async fn real_chrome_sigkill_reaps_chrome_within_three_seconds() {
+    sigkill_reaps_chrome(
+        "real_chrome_sigkill_reaps_chrome_within_three_seconds",
+        false,
+        None,
+    )
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn sigkill_escalates_for_stopped_chrome_within_three_seconds() {
+async fn real_chrome_sigkill_escalates_for_stopped_chrome_within_three_seconds() {
     sigkill_reaps_chrome(
-        "sigkill_escalates_for_stopped_chrome_within_three_seconds",
+        "real_chrome_sigkill_escalates_for_stopped_chrome_within_three_seconds",
         true,
         None,
     )
@@ -197,9 +198,9 @@ async fn sigkill_escalates_for_stopped_chrome_within_three_seconds() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn sigkill_escalates_for_stopped_chrome_within_three_seconds_when_ps_is_slow() {
+async fn real_chrome_sigkill_escalates_for_stopped_chrome_within_three_seconds_when_ps_is_slow() {
     sigkill_reaps_chrome(
-        "sigkill_escalates_for_stopped_chrome_within_three_seconds_when_ps_is_slow",
+        "real_chrome_sigkill_escalates_for_stopped_chrome_within_three_seconds_when_ps_is_slow",
         true,
         Some("0.05"),
     )
@@ -207,8 +208,10 @@ async fn sigkill_escalates_for_stopped_chrome_within_three_seconds_when_ps_is_sl
 }
 
 #[test]
-fn startup_sweep_kills_orphan_but_keeps_unrelated_pid_record() {
-    let Some(binary) = chrome("startup_sweep_kills_orphan_but_keeps_unrelated_pid_record") else {
+fn real_chrome_startup_sweep_kills_orphan_but_keeps_unrelated_pid_record() {
+    let Some(binary) =
+        chrome("real_chrome_startup_sweep_kills_orphan_but_keeps_unrelated_pid_record")
+    else {
         return;
     };
     let data = tempfile::tempdir().unwrap();

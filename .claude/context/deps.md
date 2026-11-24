@@ -29,6 +29,8 @@ A report is written to `target/deps-reports/deps-<date>.md` (result, outdated li
 
 `install-schedule` writes `~/Library/LaunchAgents/com.mcptools.deps.plist` (nightly, default 03:00, working directory is the current repo) and prints the `launchctl bootstrap` command. It does not load the job. Logs go to `~/Library/Logs/mcptools-deps.log`. `uninstall-schedule` removes the plist and prints the `launchctl bootout` command.
 
+`install-schedule` also writes `~/Library/LaunchAgents/com.mcptools.nightly-tests.plist`, one hour after the deps job (default 04:00). It runs `cargo xtask lint --verbose --require-chrome`, the full test scope including Chrome tests, and shows a macOS notification when it fails. Logs go to `~/Library/Logs/mcptools-nightly-tests.log`. `uninstall-schedule` removes both plists.
+
 ## Architecture
 
 `xtask/src/scripts/deps/`:

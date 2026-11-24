@@ -3,7 +3,7 @@ mod common;
 use serde_json::json;
 
 #[tokio::test]
-async fn diff_permissions_and_failed_reads_leave_storage_unchanged() {
+async fn real_chrome_diff_permissions_and_failed_reads_leave_storage_unchanged() {
     let home = tempfile::tempdir().unwrap();
     let path = home.path().to_str().unwrap();
     let mut mcp = common::spawn_server(&[("HOME", path), ("XDG_DATA_HOME", path)]).unwrap();

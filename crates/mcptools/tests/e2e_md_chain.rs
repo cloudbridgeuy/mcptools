@@ -13,9 +13,6 @@ console.log(toc.title, toc.entries.length, section.content.includes("BETA MARKER
 fn unsupported_chrome() -> Option<String> {
     use mcptools_core::md::{parse_chrome_major, validate_chrome_major};
 
-    if std::env::var_os("MCPTOOLS_SKIP_CHROME_TESTS").is_some() {
-        return Some("MCPTOOLS_SKIP_CHROME_TESTS is set".to_string());
-    }
     let path = match std::env::var_os("CHROME") {
         Some(path) => std::path::PathBuf::from(path),
         None => match headless_chrome::browser::default_executable() {
@@ -33,12 +30,12 @@ fn unsupported_chrome() -> Option<String> {
 }
 
 #[test]
-fn markdown_render_is_offline_and_diagrams_are_isolated_in_dark_mode() {
+fn real_chrome_markdown_render_is_offline_and_diagrams_are_isolated_in_dark_mode() {
     markdown_render_is_offline_and_diagrams_are_isolated("dark");
 }
 
 #[test]
-fn markdown_render_is_offline_and_diagrams_are_isolated_in_light_mode() {
+fn real_chrome_markdown_render_is_offline_and_diagrams_are_isolated_in_light_mode() {
     markdown_render_is_offline_and_diagrams_are_isolated("light");
 }
 
@@ -351,31 +348,31 @@ async fn browser_exits_on_shutdown(signal: Option<&str>, active: bool) {
 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn browser_exits_on_eof() {
+async fn real_chrome_browser_exits_on_eof() {
     browser_exits_on_shutdown(None, false).await;
 }
 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn browser_exits_on_sigterm() {
+async fn real_chrome_browser_exits_on_sigterm() {
     browser_exits_on_shutdown(Some("-TERM"), false).await;
 }
 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn browser_exits_on_sigint() {
+async fn real_chrome_browser_exits_on_sigint() {
     browser_exits_on_shutdown(Some("-INT"), false).await;
 }
 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn browser_exits_on_sigterm_during_request() {
+async fn real_chrome_browser_exits_on_sigterm_during_request() {
     browser_exits_on_shutdown(Some("-TERM"), true).await;
 }
 
 #[tokio::test]
-async fn md_chain_fetches_the_section_marked_by_toc() {
-    skip_without_chrome!("md_chain_fetches_the_section_marked_by_toc");
+async fn real_chrome_md_chain_fetches_the_section_marked_by_toc() {
+    skip_without_chrome!("real_chrome_md_chain_fetches_the_section_marked_by_toc");
     let stub = MockServer::start().await;
     Mock::given(method("GET"))
         .respond_with(
@@ -412,8 +409,8 @@ async fn md_chain_fetches_the_section_marked_by_toc() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn md_uses_computed_visibility_and_waits_for_delayed_fetch() {
-    skip_without_chrome!("md_uses_computed_visibility_and_waits_for_delayed_fetch");
+async fn real_chrome_md_uses_computed_visibility_and_waits_for_delayed_fetch() {
+    skip_without_chrome!("real_chrome_md_uses_computed_visibility_and_waits_for_delayed_fetch");
     let stub = MockServer::start().await;
     Mock::given(path("/"))
         .respond_with(ResponseTemplate::new(200).set_body_raw(
@@ -487,8 +484,8 @@ async fn md_uses_computed_visibility_and_waits_for_delayed_fetch() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn md_rejects_http_errors_before_network_idle() {
-    skip_without_chrome!("md_rejects_http_errors_before_network_idle");
+async fn real_chrome_md_rejects_http_errors_before_network_idle() {
+    skip_without_chrome!("real_chrome_md_rejects_http_errors_before_network_idle");
     let stub = MockServer::start().await;
     let hold = std::time::Duration::from_secs(60);
     Mock::given(path("/slow"))
@@ -614,8 +611,10 @@ async fn md_rejects_old_chrome_before_launch_for_cli_and_mcp() {
 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn md_reuses_browser_across_calls_and_idle_then_relaunches_after_death() {
-    skip_without_chrome!("md_reuses_browser_across_calls_and_idle_then_relaunches_after_death");
+async fn real_chrome_md_reuses_browser_across_calls_and_idle_then_relaunches_after_death() {
+    skip_without_chrome!(
+        "real_chrome_md_reuses_browser_across_calls_and_idle_then_relaunches_after_death"
+    );
     let binary = std::env::var_os("CHROME")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {

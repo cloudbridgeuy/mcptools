@@ -1,0 +1,17 @@
+nextest-version = "0.9.88"
+
+[profile.default]
+default-filter = "not test(/(^|::)real_chrome_/)"
+slow-timeout = { period = "30s" }
+
+[profile.nightly]
+default-filter = "all()"
+slow-timeout = { period = "60s" }
+
+[test-groups.deadline-timing]
+max-threads = 1
+
+[[profile.default.overrides]]
+filter = "test(/^md_(nonzero_)?deadline_includes_/) | test(/_within_three_seconds/)"
+test-group = "deadline-timing"
+threads-required = "num-cpus"

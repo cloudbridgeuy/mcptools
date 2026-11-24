@@ -4,7 +4,7 @@ pub mod hooks;
 use crate::cli::LintArgs;
 use color_eyre::eyre::Result;
 use duct::cmd;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
 
@@ -19,6 +19,7 @@ enum CheckId {
     Check,
     Clippy,
     Test,
+    DocTest,
     Machete,
     Typos,
 }
@@ -75,9 +76,16 @@ const CHECKS: &[Check] = &[
     },
     Check {
         id: CheckId::Test,
-        name: "cargo test --all-targets",
+        name: "cargo nextest run --all-targets",
         program: "cargo",
-        args: &["test", "--all-targets"],
+        args: &["nextest", "run", "--all-targets"],
+        optional: false,
+    },
+    Check {
+        id: CheckId::DocTest,
+        name: "cargo test --doc",
+        program: "cargo",
+        args: &["test", "--doc"],
         optional: false,
     },
     Check {
@@ -102,7 +110,7 @@ fn should_skip(id: CheckId, args: &LintArgs) -> bool {
         CheckId::Fmt => args.no_fmt,
         CheckId::Check => args.no_check,
         CheckId::Clippy => args.no_clippy,
-        CheckId::Test => args.no_test,
+        CheckId::Test | CheckId::DocTest => args.no_test,
         CheckId::Machete => args.no_machete,
         CheckId::Typos => args.no_typos,
     }
@@ -137,8 +145,27 @@ fn check_display_name(program: &str, args: &[&str]) -> String {
     format!("{} {}", program, args.join(" "))
 }
 
-fn test_threads_override(id: CheckId, inherited: Option<&OsStr>) -> Option<OsString> {
-    (id == CheckId::Test && inherited.is_none()).then(|| OsString::from("1"))
+fn scoped_args(id: CheckId, scope: chrome::TestScope) -> Option<Vec<&'static str>> {
+    match (id, scope) {
+        (CheckId::Test, chrome::TestScope::Full) => Some(vec![
+            "nextest",
+            "run",
+            "--all-targets",
+            "--profile",
+            "nightly",
+        ]),
+        _ => None,
+    }
+}
+
+pub const NEXTEST_MISSING: &str =
+    "error: cargo-nextest not found; install it with: cargo install cargo-nextest --locked";
+
+fn nextest_ready(probe: std::io::Result<bool>) -> Result<(), String> {
+    match probe {
+        Ok(true) => Ok(()),
+        _ => Err(NEXTEST_MISSING.to_string()),
+    }
 }
 
 /// Return whether an inherited environment variable should be stripped before
@@ -206,9 +233,7 @@ fn format_log_path_line(log_path: &str) -> String {
 // Imperative Shell — I/O, side effects, orchestration
 // ---------------------------------------------------------------------------
 
-/// Run the full lint pipeline (or dispatch to hooks management).
 pub fn run(args: &LintArgs) -> Result<()> {
-    // Dispatch hooks management flags — early return.
     if args.install_hooks {
         return hooks::install_hooks();
     }
@@ -222,11 +247,8 @@ pub fn run(args: &LintArgs) -> Result<()> {
         return hooks::test_hooks();
     }
 
-    // --staged-only implies --fix (formatting is applied, not just checked).
     let fix = args.fix || args.staged_only;
 
-    // Capture staged .rs files BEFORE the pipeline runs, since cargo fmt
-    // may modify files and change what git reports as staged.
     let staged_files = if args.staged_only {
         Some(collect_staged_rust_files()?)
     } else {
@@ -238,19 +260,25 @@ pub fn run(args: &LintArgs) -> Result<()> {
 
     let mut failed_check: Option<String> = None;
 
+    let scope = chrome::test_scope(
+        args.require_chrome,
+        chrome::ci_enabled(std::env::var("CI").ok().as_deref()),
+    );
     let chrome = if should_skip(CheckId::Test, args) {
         None
     } else {
-        let detection = chrome::detect();
-        if detection == chrome::Detection::Missing {
-            let ci = chrome::ci_enabled(std::env::var("CI").ok().as_deref());
-            if chrome::absence(args.require_chrome, ci) == chrome::Absence::Fail {
+        if let Err(message) = nextest_ready(nextest_probe()) {
+            println!("{message}");
+            std::process::exit(1);
+        }
+        match (scope, chrome::detect()) {
+            (chrome::TestScope::Full, chrome::Detection::Missing) => {
                 println!("{}", chrome::FAIL_NOTICE);
                 std::process::exit(1);
             }
-            println!("{}", chrome::SKIP_NOTICE);
+            (chrome::TestScope::Full, chrome::Detection::Found(path)) => Some(path),
+            (chrome::TestScope::Everyday, _) => None,
         }
-        Some(detection)
     };
 
     for check in CHECKS {
@@ -258,7 +286,11 @@ pub fn run(args: &LintArgs) -> Result<()> {
             continue;
         }
 
-        let effective_args: Option<Vec<&str>> = if fix { fix_args(check.id) } else { None };
+        let effective_args: Option<Vec<&str>> = if fix {
+            fix_args(check.id)
+        } else {
+            scoped_args(check.id, scope)
+        };
 
         let effective_name = match &effective_args {
             Some(overrides) => check_display_name(check.program, overrides),
@@ -269,10 +301,9 @@ pub fn run(args: &LintArgs) -> Result<()> {
             check,
             effective_name,
             effective_args.as_deref(),
-            chrome.as_ref(),
+            chrome.as_deref(),
         )?;
 
-        // Write every result to the log, regardless of outcome.
         write!(log_file, "{}", format_log_entry(&result))?;
 
         match result.outcome {
@@ -294,7 +325,6 @@ pub fn run(args: &LintArgs) -> Result<()> {
         }
     }
 
-    // Always print the log path as the very last line.
     let log_path_line = format_log_path_line(&log_path);
 
     if let Some(name) = failed_check {
@@ -304,7 +334,6 @@ pub fn run(args: &LintArgs) -> Result<()> {
         std::process::exit(1);
     }
 
-    // Re-stage .rs files when running from the pre-commit hook.
     if let Some(files) = staged_files {
         restage_files(&files)?;
     }
@@ -313,30 +342,26 @@ pub fn run(args: &LintArgs) -> Result<()> {
     Ok(())
 }
 
+fn nextest_probe() -> std::io::Result<bool> {
+    cmd("cargo", ["nextest", "--version"])
+        .stdout_null()
+        .stderr_null()
+        .unchecked()
+        .run()
+        .map(|output| output.status.success())
+}
+
 fn run_check(
     check: &Check,
     name: String,
     override_args: Option<&[&str]>,
-    chrome: Option<&chrome::Detection>,
+    chrome: Option<&std::path::Path>,
 ) -> Result<CheckResult> {
     let args: &[&str] = override_args.unwrap_or(check.args);
 
     let mut command = cmd(check.program, args);
-    if let Some(value) =
-        test_threads_override(check.id, std::env::var_os("RUST_TEST_THREADS").as_deref())
-    {
-        command = command.env("RUST_TEST_THREADS", value);
-    }
-    if check.id == CheckId::Test {
-        command = match chrome {
-            Some(chrome::Detection::Found(path)) => {
-                command.env("CHROME", path).env_remove(chrome::SKIP_ENV)
-            }
-            Some(chrome::Detection::Missing) => {
-                command.env_remove("CHROME").env(chrome::SKIP_ENV, "1")
-            }
-            None => command,
-        };
+    if let (CheckId::Test, Some(path)) = (check.id, chrome) {
+        command = command.env("CHROME", path);
     }
     if check.id == CheckId::Machete {
         for (key, _) in std::env::vars_os() {
@@ -361,7 +386,6 @@ fn run_check(
     Ok(CheckResult { name, outcome })
 }
 
-/// Resolve the absolute path to the log file inside `target/`.
 fn resolve_log_path() -> Result<String> {
     let target_dir = std::env::current_dir()?.join("target");
     fs::create_dir_all(&target_dir)?;
@@ -369,10 +393,6 @@ fn resolve_log_path() -> Result<String> {
     Ok(log_path.to_string_lossy().into_owned())
 }
 
-/// Collect staged .rs files (added/copied/modified) from the git index.
-///
-/// Must be called BEFORE the lint pipeline runs so the list reflects the
-/// original staged state, not what `cargo fmt` may have changed.
 fn collect_staged_rust_files() -> Result<Vec<String>> {
     let output = cmd!(
         "git",
@@ -408,37 +428,112 @@ fn restage_files(files: &[String]) -> Result<()> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_cargo_test_defaults_to_one_thread() {
-        let check = CHECKS
+    fn test_check() -> &'static Check {
+        CHECKS
             .iter()
             .find(|check| check.id == CheckId::Test)
-            .unwrap();
+            .unwrap()
+    }
+
+    #[test]
+    fn everyday_test_check_runs_nextest_default_profile() {
+        let check = test_check();
         assert_eq!(check.program, "cargo");
-        assert_eq!(check.args, &["test", "--all-targets"]);
+        assert_eq!(check.args, &["nextest", "run", "--all-targets"]);
         assert_eq!(
-            test_threads_override(check.id, None),
-            Some(OsString::from("1"))
+            scoped_args(CheckId::Test, chrome::TestScope::Everyday),
+            None
         );
     }
 
     #[test]
-    fn test_threads_preserve_inherited_values_and_other_checks() {
-        for value in [OsString::from("4"), OsString::from("")] {
-            assert_eq!(test_threads_override(CheckId::Test, Some(&value)), None);
-        }
+    fn full_scope_runs_nextest_nightly_profile() {
+        let args = scoped_args(CheckId::Test, chrome::TestScope::Full).expect("full args");
+        assert_eq!(
+            args,
+            vec!["nextest", "run", "--all-targets", "--profile", "nightly"]
+        );
+    }
+
+    #[test]
+    fn scope_changes_only_the_test_check() {
         for check in CHECKS.iter().filter(|check| check.id != CheckId::Test) {
-            assert_eq!(test_threads_override(check.id, None), None);
+            assert_eq!(scoped_args(check.id, chrome::TestScope::Full), None);
         }
     }
 
-    #[cfg(unix)]
     #[test]
-    fn test_threads_preserve_non_unicode_inherited_value() {
-        use std::os::unix::ffi::OsStringExt;
+    fn doctests_run_right_after_nextest() {
+        let position = CHECKS
+            .iter()
+            .position(|check| check.id == CheckId::Test)
+            .unwrap();
+        let doc = &CHECKS[position + 1];
+        assert_eq!(doc.id, CheckId::DocTest);
+        assert_eq!(doc.program, "cargo");
+        assert_eq!(doc.args, &["test", "--doc"]);
+    }
 
-        let value = OsString::from_vec(vec![0xff]);
-        assert_eq!(test_threads_override(CheckId::Test, Some(&value)), None);
+    #[test]
+    fn no_test_flag_skips_nextest_and_doctests() {
+        let mut args = default_lint_args();
+        args.no_test = true;
+        assert!(should_skip(CheckId::Test, &args));
+        assert!(should_skip(CheckId::DocTest, &args));
+    }
+
+    #[test]
+    fn nextest_probe_success_is_ready() {
+        assert_eq!(nextest_ready(Ok(true)), Ok(()));
+    }
+
+    #[test]
+    fn nextest_missing_names_install_command() {
+        let not_found = std::io::Error::from(std::io::ErrorKind::NotFound);
+        for probe in [Ok(false), Err(not_found)] {
+            let message = nextest_ready(probe).expect_err("missing nextest");
+            assert!(
+                message.contains("cargo install cargo-nextest --locked"),
+                "{message}"
+            );
+        }
+        assert_eq!(nextest_ready(Ok(false)), Err(NEXTEST_MISSING.to_string()));
+    }
+
+    fn nextest_config() -> String {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.config/nextest.toml");
+        std::fs::read_to_string(path).expect("read .config/nextest.toml")
+    }
+
+    #[test]
+    fn nextest_default_profile_excludes_chrome_tests_with_one_rule() {
+        let config = nextest_config();
+        let default = config.split("[profile.nightly]").next().unwrap();
+        assert!(default.contains("default-filter = \"not test(/(^|::)real_chrome_/)\""));
+        assert_eq!(config.matches("real_chrome_/").count(), 1);
+    }
+
+    #[test]
+    fn nextest_nightly_profile_runs_everything() {
+        let config = nextest_config();
+        let nightly = config
+            .split("[profile.nightly]")
+            .nth(1)
+            .expect("nightly profile");
+        assert!(nightly.contains("default-filter = \"all()\""));
+    }
+
+    #[test]
+    fn nextest_reports_slow_tests_in_every_profile() {
+        let config = nextest_config();
+        assert_eq!(config.matches("slow-timeout").count(), 2);
+    }
+
+    #[test]
+    fn nextest_serializes_shared_state_with_test_groups() {
+        let config = nextest_config();
+        assert!(config.contains("[test-groups."));
+        assert!(config.contains("max-threads = 1"));
     }
 
     #[test]
@@ -586,6 +681,7 @@ mod tests {
     fn test_fix_args_returns_none_for_unmodified_checks() {
         assert!(fix_args(CheckId::Check).is_none());
         assert!(fix_args(CheckId::Test).is_none());
+        assert!(fix_args(CheckId::DocTest).is_none());
         assert!(fix_args(CheckId::Machete).is_none());
         assert!(fix_args(CheckId::Typos).is_none());
     }

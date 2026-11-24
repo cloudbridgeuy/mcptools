@@ -298,20 +298,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unwind_closes_owned_browser() {
-        if std::env::var_os("MCPTOOLS_SKIP_CHROME_TESTS").is_some() {
-            std::eprintln!(
-                "skipping unwind_closes_owned_browser: MCPTOOLS_SKIP_CHROME_TESTS is set"
-            );
-            return;
-        }
+    fn real_chrome_unwind_closes_owned_browser() {
         let path = match std::env::var_os("CHROME")
             .map(std::path::PathBuf::from)
             .map_or_else(headless_chrome::browser::default_executable, Ok)
         {
             Ok(path) => path,
             Err(error) => {
-                std::eprintln!("skipping unwind_closes_owned_browser: Chrome not found: {error}");
+                std::eprintln!(
+                    "skipping real_chrome_unwind_closes_owned_browser: Chrome not found: {error}"
+                );
                 return;
             }
         };
@@ -323,7 +319,7 @@ mod tests {
             mcptools_core::md::parse_chrome_major(&String::from_utf8_lossy(&output.stdout))
                 .and_then(mcptools_core::md::validate_chrome_major)
         {
-            std::eprintln!("skipping unwind_closes_owned_browser: {error}");
+            std::eprintln!("skipping real_chrome_unwind_closes_owned_browser: {error}");
             return;
         }
         let browser =

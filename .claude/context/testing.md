@@ -4,6 +4,15 @@ Environment variables support scripting, testing, and CI/CD pipelines. Persisten
 
 `RALPH_INBOX` stays operator-controlled because it grants an external notification write target. `CHROME` selects the runtime executable; `LLM_STREAM_BIN` is test-only. These have no config keys. `PORT` sets the Linear chart `--serve` port per invocation (default 0, ephemeral) and is outside this migration; `CALENDSYNC_DEV_URL` is development-only.
 
+## Running Tests
+
+`cargo xtask lint` runs the tests through cargo-nextest (`cargo install cargo-nextest --locked`), then doctests. Profiles live in `.config/nextest.toml`:
+
+- `default`: leaves out Chrome tests (function names starting with `real_chrome_`).
+- `nightly`: runs everything. Selected by `--require-chrome` or `CI=true`; the nightly launchd job uses it.
+
+A test that launches real Chrome is named `real_chrome_<name>`. Tests that share fixed ports or global state join a test group with `max-threads = 1`. See [lint](lint.md#test-scope).
+
 ## Global Variables
 
 | Variable | Description |

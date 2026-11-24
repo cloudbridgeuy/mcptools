@@ -52,35 +52,38 @@ fn install_schedule(args: &ScheduleArgs) -> Result<()> {
             &installed_chrome(),
         ),
     };
-    let path = plist::plist_path(&home);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+    for job in plist::JOBS {
+        let path = plist::plist_path(&home, job);
+        let log = plist::log_path(&home, job);
+        for parent in [path.parent(), log.parent()].into_iter().flatten() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&path, plist::render_plist(&schedule, job))?;
+        println!("Wrote {}", path.display());
+        println!("Logs: {}", log.display());
+        println!(
+            "Load with: launchctl bootstrap gui/$(id -u) {}",
+            path.display()
+        );
     }
-    if let Some(parent) = plist::log_path(&home).parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::write(&path, plist::render_plist(&schedule))?;
-    println!("Wrote {}", path.display());
-    println!("Logs: {}", plist::log_path(&home).display());
-    println!(
-        "Load with: launchctl bootstrap gui/$(id -u) {}",
-        path.display()
-    );
     Ok(())
 }
 
 fn uninstall_schedule() -> Result<()> {
-    let path = plist::plist_path(&home()?);
-    if path.exists() {
-        std::fs::remove_file(&path)?;
-        println!("Removed {}", path.display());
-    } else {
-        println!("Not installed: {}", path.display());
+    let home = home()?;
+    for job in plist::JOBS {
+        let path = plist::plist_path(&home, job);
+        if path.exists() {
+            std::fs::remove_file(&path)?;
+            println!("Removed {}", path.display());
+        } else {
+            println!("Not installed: {}", path.display());
+        }
+        println!(
+            "Unload with: launchctl bootout gui/$(id -u)/{}",
+            job.label()
+        );
     }
-    println!(
-        "Unload with: launchctl bootout gui/$(id -u)/{}",
-        plist::LABEL
-    );
     Ok(())
 }
 

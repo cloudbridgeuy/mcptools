@@ -1,10 +1,8 @@
 use std::path::{Path, PathBuf};
 
 pub const MIN_MAJOR: u32 = 156;
-pub const SKIP_ENV: &str = "MCPTOOLS_SKIP_CHROME_TESTS";
 pub const DETECT_OFF_ENV: &str = "MCPTOOLS_LINT_CHROME_DETECT";
-pub const FAIL_NOTICE: &str = "error: Chrome 156+ not found and Chrome is required (--require-chrome or CI); set CHROME=<path>";
-pub const SKIP_NOTICE: &str = "notice: Chrome 156+ not found; browser tests skipped (set CHROME=<path>, or pass --require-chrome to fail)";
+pub const FAIL_NOTICE: &str = "error: Chrome 156+ not found and Chrome tests are in scope (--require-chrome or CI); set CHROME=<path>";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Detection {
@@ -13,9 +11,9 @@ pub enum Detection {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Absence {
-    Skip,
-    Fail,
+pub enum TestScope {
+    Everyday,
+    Full,
 }
 
 const PATH_NAMES: &[&str] = &[
@@ -57,11 +55,11 @@ pub fn ci_enabled(value: Option<&str>) -> bool {
     matches!(value, Some("true" | "1"))
 }
 
-pub fn absence(require_flag: bool, ci: bool) -> Absence {
+pub fn test_scope(require_flag: bool, ci: bool) -> TestScope {
     if require_flag || ci {
-        Absence::Fail
+        TestScope::Full
     } else {
-        Absence::Skip
+        TestScope::Everyday
     }
 }
 
@@ -217,10 +215,11 @@ mod tests {
     }
 
     #[test]
-    fn absence_fails_only_when_required() {
-        assert_eq!(absence(false, false), Absence::Skip);
-        assert_eq!(absence(true, false), Absence::Fail);
-        assert_eq!(absence(false, true), Absence::Fail);
+    fn chrome_tests_run_only_when_required_or_ci() {
+        assert_eq!(test_scope(false, false), TestScope::Everyday);
+        assert_eq!(test_scope(true, false), TestScope::Full);
+        assert_eq!(test_scope(false, true), TestScope::Full);
+        assert_eq!(test_scope(true, true), TestScope::Full);
     }
 
     #[test]
