@@ -3,7 +3,7 @@ use crate::sandbox;
 use mcptools_core::sandbox::execute_output;
 use mcptools_core::trace::{Grants, Origin};
 
-pub const DESCRIPTION: &str = r#"Default runner, one script per task: chaining, loops, polling (`await new Promise(r => setTimeout(r, 2e4))`), and allowlisted `fetch(url|URL|Request)` (GET/HEAD read; others need allowWrites). Also URL, Headers, Request, Response, AbortController, TextEncoder. Each find_tools tool is an async global, e.g. `await jira_search({ jql: "..." })`; fresh sandbox per call. toolCalls (alias attempts) counts calls, not reruns. console.log -> logs; final value -> result. timeoutSecs raises limit. Writes need allowWrites, spend allowSpend (refusal throws kind "denied"). Typos run a unique read match; others throw did-you-mean."#;
+pub const DESCRIPTION: &str = r#"Default runner, one script per task: chaining, loops, polling (`await new Promise(r => setTimeout(r, 2e4))`), and allowlisted `fetch(url|URL|Request)` (GET/HEAD read; others need allowWrites). Also URL, Headers, Request, Response, AbortController, TextEncoder. Each find_tools tool is an async global, e.g. `await jira_search({ jql: "..." })`; fresh sandbox per call. toolCalls (alias attempts) counts calls, not reruns. console.log -> logs; final value -> result. timeoutSecs raises limit. Writes need allowWrites, spend allowSpend; refusals throw kind "denied". Typos run a unique read match; others throw did-you-mean."#;
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct ExecuteArgs {

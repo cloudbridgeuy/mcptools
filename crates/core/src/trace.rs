@@ -475,6 +475,19 @@ mod tests {
         let transport = settle_outcome(Err((-32603, "reset")));
         assert_eq!(transport.outcome, Outcome::Transport);
         assert_eq!(transport.result_bytes, 5);
+
+        assert_eq!(
+            settle_outcome(Err((-32603, crate::http_request::HOST_NOT_ALLOWED_ERROR))).outcome,
+            Outcome::Denied
+        );
+        assert_eq!(
+            settle_outcome(Err((
+                -32603,
+                crate::http_request::REDIRECT_HOST_NOT_ALLOWED_ERROR
+            )))
+            .outcome,
+            Outcome::Denied
+        );
     }
 
     #[test]

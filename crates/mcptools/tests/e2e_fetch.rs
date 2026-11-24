@@ -157,16 +157,23 @@ async fn host_not_on_allowlist_is_refused() {
     let mut mcp = common::spawn_server(&[("MCPTOOLS_HTTP_ALLOWED_HOSTS", "example.org")])
         .expect("spawn mcptools");
     let code = format!(
-        "try {{ await fetch({url}); return null; }} catch (e) {{ return e.message; }}",
+        "try {{ await fetch({url}); return null; }} catch (e) {{ return {{ kind: e.kind, message: e.message }}; }}",
         url = json!(url)
     );
     let executed = mcp.tools_call("execute", json!({"code": code})).await;
-    let message = executed["structuredContent"]["result"]
+    assert_eq!(
+        executed["structuredContent"]["result"]["kind"],
+        json!("denied"),
+        "expected denied kind, got: {executed}"
+    );
+    let message = executed["structuredContent"]["result"]["message"]
         .as_str()
         .unwrap_or_default();
     assert!(
-        message.contains("not allowed"),
-        "expected not allowed error, got: {executed}"
+        message.contains("not allowed")
+            && message.contains("[http].allowed_hosts")
+            && message.contains("MCPTOOLS_HTTP_ALLOWED_HOSTS"),
+        "expected not allowed error naming allowlist, got: {executed}"
     );
     assert!(
         tokio::time::timeout(std::time::Duration::from_millis(50), listener.accept())
@@ -183,16 +190,23 @@ async fn empty_allowlist_refuses_fetch() {
     let mut mcp =
         common::spawn_server(&[("MCPTOOLS_HTTP_ALLOWED_HOSTS", "")]).expect("spawn mcptools");
     let code = format!(
-        "try {{ await fetch({url}); return null; }} catch (e) {{ return e.message; }}",
+        "try {{ await fetch({url}); return null; }} catch (e) {{ return {{ kind: e.kind, message: e.message }}; }}",
         url = json!(url)
     );
     let executed = mcp.tools_call("execute", json!({"code": code})).await;
-    let message = executed["structuredContent"]["result"]
+    assert_eq!(
+        executed["structuredContent"]["result"]["kind"],
+        json!("denied"),
+        "expected denied kind, got: {executed}"
+    );
+    let message = executed["structuredContent"]["result"]["message"]
         .as_str()
         .unwrap_or_default();
     assert!(
-        message.contains("not allowed"),
-        "expected not allowed error, got: {executed}"
+        message.contains("not allowed")
+            && message.contains("[http].allowed_hosts")
+            && message.contains("MCPTOOLS_HTTP_ALLOWED_HOSTS"),
+        "expected not allowed error naming allowlist, got: {executed}"
     );
     assert!(
         tokio::time::timeout(std::time::Duration::from_millis(50), listener.accept())
@@ -277,19 +291,82 @@ async fn redirect_to_host_not_on_allowlist_is_refused() {
     let mut mcp = common::spawn_server(&[("MCPTOOLS_HTTP_ALLOWED_HOSTS", "127.0.0.1")])
         .expect("spawn mcptools");
     let code = format!(
-        "try {{ await fetch({url}); return null; }} catch (e) {{ return e.message; }}",
+        "try {{ await fetch({url}); return null; }} catch (e) {{ return {{ kind: e.kind, message: e.message }}; }}",
         url = json!(url)
     );
     let executed = mcp.tools_call("execute", json!({"code": code})).await;
-    let message = executed["structuredContent"]["result"]
+    assert_eq!(
+        executed["structuredContent"]["result"]["kind"],
+        json!("denied"),
+        "expected denied kind for redirect refusal, got: {executed}"
+    );
+    let message = executed["structuredContent"]["result"]["message"]
         .as_str()
         .unwrap_or_default();
     assert!(
-        message.contains("not allowed"),
-        "expected redirect refusal, got: {executed}"
+        message.contains("not allowed")
+            && message.contains("[http].allowed_hosts")
+            && message.contains("MCPTOOLS_HTTP_ALLOWED_HOSTS"),
+        "expected redirect refusal naming allowlist, got: {executed}"
     );
     assert_eq!(executed["structuredContent"]["toolCalls"], json!(1));
     task.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn connection_failure_stays_transport() {
+    let closed_url = {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        format!("http://{}/", listener.local_addr().unwrap())
+    };
+    let mut mcp = common::spawn_server(&[("MCPTOOLS_HTTP_ALLOWED_HOSTS", "127.0.0.1")])
+        .expect("spawn mcptools");
+    let code = format!(
+        "try {{ await fetch({url}); return null; }} catch (e) {{ return {{ kind: e.kind, message: e.message }}; }}",
+        url = json!(closed_url)
+    );
+    let executed = mcp.tools_call("execute", json!({"code": code})).await;
+    assert_eq!(
+        executed["structuredContent"]["result"]["kind"],
+        json!("transport"),
+        "expected transport kind for real connection failure, got: {executed}"
+    );
+    assert_eq!(executed["structuredContent"]["toolCalls"], json!(1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn http_request_off_list_host_throws_denied() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let mut mcp = common::spawn_server(&[("MCPTOOLS_HTTP_ALLOWED_HOSTS", "example.org")])
+        .expect("spawn mcptools");
+    let code = format!(
+        "try {{ await http_request({{ method: 'GET', url: {url} }}); return null; }} catch (e) {{ return {{ kind: e.kind, message: e.message }}; }}",
+        url = json!(url)
+    );
+    let executed = mcp
+        .tools_call("execute", json!({"code": code, "allowWrites": true}))
+        .await;
+    assert_eq!(
+        executed["structuredContent"]["result"]["kind"],
+        json!("denied"),
+        "expected denied kind for http_request allowlist refusal, got: {executed}"
+    );
+    let message = executed["structuredContent"]["result"]["message"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        message.contains("not allowed")
+            && message.contains("[http].allowed_hosts")
+            && message.contains("MCPTOOLS_HTTP_ALLOWED_HOSTS"),
+        "expected not allowed error naming allowlist, got: {executed}"
+    );
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(50), listener.accept())
+            .await
+            .is_err(),
+        "disallowed host should not be contacted"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

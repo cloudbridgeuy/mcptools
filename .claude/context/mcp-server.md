@@ -541,7 +541,7 @@ Failed tool calls inside `execute` reject with an `Error` carrying:
 |-------|-------------|
 | `tool` | Name of the bound tool that failed |
 | `traceId`, `childId` | The run trace ID and the ID of this attempt (`<traceId>-<n>`); look the attempt up in the trace file |
-| `kind` | `denied` (the host refused the call because the run lacks the required grant), `tool_error` (the tool returned `isError: true`), `timeout_unknown` (the call timed out and may have run; never retried), `invalid_input` (JSON-RPC `-32602` invalid params, such as missing or bad arguments or an unknown tool name; fix the arguments before retrying), or `transport` (any other dispatch error) |
+| `kind` | `denied` (the host refused the call because the run lacks the required grant, operator configuration denies the tool, or the HTTP host/redirect is outside `[http].allowed_hosts` / `MCPTOOLS_HTTP_ALLOWED_HOSTS`), `tool_error` (the tool returned `isError: true`), `timeout_unknown` (the call timed out and may have run; never retried), `invalid_input` (JSON-RPC `-32602` invalid params, such as missing or bad arguments or an unknown tool name; fix the arguments before retrying), or `transport` (network or other dispatch error) |
 | `message` | Tool text content (joined, `Bearer` tokens redacted, truncated to 2000 characters) or the dispatch error message |
 | `details` | `tool_error` only: the tool's `structuredContent`, when present |
 | `code`, `data` | Dispatch errors only: JSON-RPC code and data |
@@ -672,9 +672,11 @@ Fetch: `fetch(url, init)` is available inside `execute` on top of `http_request`
 and shares its host allowlist (`[http].allowed_hosts` /
 `MCPTOOLS_HTTP_ALLOWED_HOSTS`; an empty list denies all, broken config refuses
 requests). `GET` and `HEAD` are reads; any other method requires `allowWrites`
-and throws `kind: "denied"` without it. Redirects to hosts not on the allowlist
-are refused; allowlisted redirects are followed up to 10 hops (stripping
-`Authorization` and `Cookie` on cross-origin hops). Accepts a URL string, `URL`, `Request`, or
+and throws `kind: "denied"` without it. Allowlist refusals (off-list host,
+off-list redirect, or empty allowlist) also throw `kind: "denied"` (same for
+`http_request`), while real connection failures stay `kind: "transport"` and
+timeouts stay `kind: "timeout_unknown"`. Allowlisted redirects are followed up
+to 10 hops (stripping `Authorization` and `Cookie` on cross-origin hops). Accepts a URL string, `URL`, `Request`, or
 Request-like object (`{url, method, headers, body}`) and optional `init`
 (`method`, `headers`, string or `URLSearchParams` `body`, `signal`) and returns a
 real `Response` (`ok`, `status`, `statusText`, `headers`, `text()`, `json()`). A

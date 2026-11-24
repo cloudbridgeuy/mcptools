@@ -70,6 +70,30 @@ pub fn redirect_policy() -> reqwest::redirect::Policy {
 
 pub const MAX_REQUEST_BYTES: u64 = 32 * 1024 * 1024;
 pub const MAX_REDIRECTS: usize = 10;
+pub const HOST_NOT_ALLOWED_ERROR: &str =
+    "HTTP host is not allowed by [http].allowed_hosts or MCPTOOLS_HTTP_ALLOWED_HOSTS override";
+pub const REDIRECT_HOST_NOT_ALLOWED_ERROR: &str =
+    "HTTP redirect host is not allowed by [http].allowed_hosts or MCPTOOLS_HTTP_ALLOWED_HOSTS override";
+
+pub fn is_allowlist_denial(message: &str) -> bool {
+    message == HOST_NOT_ALLOWED_ERROR || message == REDIRECT_HOST_NOT_ALLOWED_ERROR
+}
+
+pub fn send_error_message(is_timeout: bool) -> &'static str {
+    if is_timeout {
+        "HTTP request failed or timed out"
+    } else {
+        "HTTP request failed"
+    }
+}
+
+pub fn response_error_message(is_timeout: bool) -> &'static str {
+    if is_timeout {
+        "HTTP response failed or timed out"
+    } else {
+        "HTTP response failed"
+    }
+}
 
 pub fn validate_body_size(size: u64) -> Result<(), &'static str> {
     if size > MAX_REQUEST_BYTES {
@@ -157,9 +181,7 @@ pub fn resolve_redirect(
     }
     let host = url.host_str().ok_or("Invalid HTTP redirect URL")?;
     if !host_allowed(host, allowed) {
-        return Err(
-            "HTTP redirect host is not allowed by [http].allowed_hosts or MCPTOOLS_HTTP_ALLOWED_HOSTS override",
-        );
+        return Err(REDIRECT_HOST_NOT_ALLOWED_ERROR);
     }
     let (next_method, drop_body) =
         if status == 303 || (matches!(status, 301 | 302) && *method == reqwest::Method::POST) {
@@ -216,7 +238,7 @@ pub fn validate(
     }
     let host = url.host_str().ok_or("Invalid HTTP URL")?;
     if !host_allowed(host, allowed) {
-        return Err("HTTP host is not allowed by [http].allowed_hosts or MCPTOOLS_HTTP_ALLOWED_HOSTS override");
+        return Err(HOST_NOT_ALLOWED_ERROR);
     }
     if args.body.is_some() && args.body_path.is_some() {
         return Err("body and bodyPath are mutually exclusive");
@@ -389,5 +411,21 @@ mod tests {
         strip_cross_origin_headers(&mut headers);
         assert_eq!(headers.len(), 1);
         assert_eq!(headers.get("X-Custom").map(String::as_str), Some("keep"));
+    }
+
+    #[test]
+    fn allowlist_denial_and_network_error_messages_are_classified() {
+        assert!(is_allowlist_denial(HOST_NOT_ALLOWED_ERROR));
+        assert!(is_allowlist_denial(REDIRECT_HOST_NOT_ALLOWED_ERROR));
+        assert!(!is_allowlist_denial("HTTP request failed"));
+        assert!(!is_allowlist_denial("HTTP request failed or timed out"));
+
+        assert_eq!(send_error_message(false), "HTTP request failed");
+        assert_eq!(send_error_message(true), "HTTP request failed or timed out");
+        assert_eq!(response_error_message(false), "HTTP response failed");
+        assert_eq!(
+            response_error_message(true),
+            "HTTP response failed or timed out"
+        );
     }
 }

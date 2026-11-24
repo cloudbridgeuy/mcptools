@@ -290,11 +290,11 @@ async fn request_and_url_to_unlisted_host_are_refused() {
     let (url, listener) = silent_listener().await;
     let code = format!(
         r#"
-        const messages = [];
+        const results = [];
         for (const input of [new Request({url}), new URL({url}), new Request(new URL({url}))]) {{
-            try {{ await fetch(input); messages.push(null); }} catch (e) {{ messages.push(e.message); }}
+            try {{ await fetch(input); results.push(null); }} catch (e) {{ results.push({{ kind: e.kind, message: e.message }}); }}
         }}
-        return messages;
+        return results;
         "#,
         url = json!(url)
     );
@@ -304,11 +304,15 @@ async fn request_and_url_to_unlisted_host_are_refused() {
         false,
     )
     .await;
-    let messages = out["result"].as_array().expect("array result");
-    assert_eq!(messages.len(), 3, "{out}");
-    for message in messages {
+    let results = out["result"].as_array().expect("array result");
+    assert_eq!(results.len(), 3, "{out}");
+    for entry in results {
+        assert_eq!(entry["kind"], json!("denied"), "{out}");
         assert!(
-            message.as_str().unwrap_or_default().contains("not allowed"),
+            entry["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("not allowed"),
             "{out}"
         );
     }
@@ -324,12 +328,13 @@ async fn request_redirect_to_unlisted_host_is_refused() {
     )
     .await;
     let code = format!(
-        "try {{ await fetch(new Request({url})); return null; }} catch (e) {{ return e.message; }}",
+        "try {{ await fetch(new Request({url})); return null; }} catch (e) {{ return {{ kind: e.kind, message: e.message }}; }}",
         url = json!(url)
     );
     let out = run(LOCAL, &code, false).await;
+    assert_eq!(out["result"]["kind"], json!("denied"), "{out}");
     assert!(
-        out["result"]
+        out["result"]["message"]
             .as_str()
             .unwrap_or_default()
             .contains("not allowed"),

@@ -162,7 +162,7 @@ async fn send_once(
     let mut response = request
         .send()
         .await
-        .map_err(|_| failure("HTTP request failed or timed out"))?;
+        .map_err(|err| failure(http_request::send_error_message(err.is_timeout())))?;
     let status = response.status().as_u16();
     let headers = response
         .headers()
@@ -179,7 +179,7 @@ async fn send_once(
     while let Some(chunk) = response
         .chunk()
         .await
-        .map_err(|_| failure("HTTP response failed or timed out"))?
+        .map_err(|err| failure(http_request::response_error_message(err.is_timeout())))?
     {
         if bytes.len() + chunk.len() > 1024 * 1024 {
             return Err(failure("HTTP response exceeds 1 MiB"));

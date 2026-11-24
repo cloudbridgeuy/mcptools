@@ -224,7 +224,9 @@ pub fn tool_outcome(envelope: serde_json::Value) -> Result<serde_json::Value, To
 const JSON_RPC_INVALID_PARAMS: i32 = -32602;
 
 pub fn rpc_failure_kind(code: i32, message: &str) -> ToolFailureKind {
-    if code == JSON_RPC_INVALID_PARAMS {
+    if crate::http_request::is_allowlist_denial(message) {
+        ToolFailureKind::Denied
+    } else if code == JSON_RPC_INVALID_PARAMS {
         ToolFailureKind::InvalidInput
     } else if message.contains("timed out") {
         ToolFailureKind::TimeoutUnknown
@@ -418,6 +420,26 @@ mod tests {
         );
         assert_eq!(
             rpc_failure_kind(-32603, "Upstream request timed out"),
+            ToolFailureKind::TimeoutUnknown
+        );
+    }
+
+    #[test]
+    fn rpc_failure_kind_maps_allowlist_refusals_to_denied() {
+        assert_eq!(
+            rpc_failure_kind(-32603, crate::http_request::HOST_NOT_ALLOWED_ERROR),
+            ToolFailureKind::Denied
+        );
+        assert_eq!(
+            rpc_failure_kind(-32603, crate::http_request::REDIRECT_HOST_NOT_ALLOWED_ERROR),
+            ToolFailureKind::Denied
+        );
+        assert_eq!(
+            rpc_failure_kind(-32603, crate::http_request::send_error_message(false)),
+            ToolFailureKind::Transport
+        );
+        assert_eq!(
+            rpc_failure_kind(-32603, crate::http_request::send_error_message(true)),
             ToolFailureKind::TimeoutUnknown
         );
     }
