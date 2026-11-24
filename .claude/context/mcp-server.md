@@ -694,8 +694,37 @@ Web globals in `execute`: `URL` (WHATWG parsing through the `url` crate;
 `AbortSignal` (`abort`, `timeout`, `throwIfAborted`), and `TextEncoder` /
 `TextDecoder` (UTF-8 only; other labels throw `RangeError`). URL and UTF-8 logic
 lives in `crates/core/src/web_url.rs`; classes live in
-`crates/mcptools/src/sandbox/web.js`. Not provided: `Intl`, `Blob`, `FormData`,
+`crates/mcptools/src/sandbox/web.js`. Not provided: `Blob`, `FormData`,
 `ReadableStream`, `structuredClone`, `crypto`.
+
+Intl in `execute` (QuickJS has none; this is a small polyfill in
+`crates/mcptools/src/sandbox/intl.js`): `Intl.NumberFormat` (decimal, percent,
+currency USD/EUR/GBP/JPY symbols, min/max fraction digits, `useGrouping`),
+`Intl.DateTimeFormat` (`dateStyle`, `timeStyle`; `weekday` long/short; `year`
+numeric/2-digit; `month` numeric/2-digit/long/short; `day`, `hour`, `minute`,
+`second` numeric/2-digit; `hour12` or `hourCycle` h12/h23; `timeZoneName`
+short/long, rendered as UTC; 12-hour output puts U+202F before AM/PM as ICU
+does). Any other option, option value, or combination throws `RangeError`
+(`Unsupported Intl.DateTimeFormat option...`), also through
+`Date#toLocale{,Date,Time}String`: `era`, `dayPeriod`, `fractionalSecondDigits`,
+`month`/`weekday` narrow, `hourCycle` h11/h24, non-gregory `calendar`,
+non-latn `numberingSystem`, `day` with `year` or `weekday` but no `month`,
+`weekday` with `year` only, `hour` with `second` but no `minute`, and
+`timeZoneName` without a time field, and
+`Intl.PluralRules` (cardinal and ordinal), each with `resolvedOptions` and
+`supportedLocalesOf`; `formatToParts` on the two formatters.
+`Number.prototype.toLocaleString` and `Date.prototype.toLocale{,Date,Time}String`
+route through them. Only `en` and `en-US` locales and the UTC zone (`UTC`, `GMT`,
+`Etc/UTC`, `Etc/GMT`; also the default) work. Any other locale or `timeZone`
+throws `RangeError`; nothing falls back silently. Not provided: other `Intl`
+classes, `compact`/`unit` notation, `signDisplay`, significant digits, other
+currencies' symbols (they print as `CODE\u00a0` before the amount).
+Workarounds: for another zone, add the offset yourself and format in UTC
+(`new Date(ms + offsetHours * 3600000)`); for other currencies use
+`style: 'decimal'` and prefix the code; for other locales build strings by hand.
+Intl loads lazily: the first read of `globalThis.Intl` or the first call of a
+`toLocale*` method evaluates `intl.js` (`sandbox/intl_lazy.js` installs the
+hooks); scripts that never touch them pay nothing.
 
 ## Agent loop
 
