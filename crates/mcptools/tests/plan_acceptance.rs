@@ -296,6 +296,7 @@ fn token(url: &str) -> Vec<u8> {
 
 #[tokio::test]
 async fn share_ttl_input_overrides_environment_and_clamps() {
+    let started = Instant::now();
     let home = tempfile::tempdir().unwrap();
     let path = home.path().to_str().unwrap();
     let mut mcp = common::spawn_server(&[
@@ -340,6 +341,11 @@ async fn share_ttl_input_overrides_environment_and_clamps() {
             (before + 61..=after + 61).contains(&share["expires_at_unix_secs"].as_u64().unwrap())
         );
     }
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "share_ttl_input_overrides_environment_and_clamps took {:?}, expected < 10s",
+        started.elapsed()
+    );
 }
 
 #[tokio::test]

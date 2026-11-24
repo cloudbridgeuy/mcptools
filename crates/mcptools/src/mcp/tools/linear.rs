@@ -1186,6 +1186,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn comment_mutations_validate_and_require_write_permission() {
+        let started = std::time::Instant::now();
         let global = crate::Global {
             verbose: false,
             execute_timeout_secs: 30,
@@ -1276,6 +1277,11 @@ mod tests {
             .unwrap_err()
             .code,
             -32602
+        );
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(8),
+            "comment_mutations_validate_and_require_write_permission took {:?}, expected < 8s",
+            started.elapsed()
         );
     }
 

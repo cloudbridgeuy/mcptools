@@ -7,109 +7,133 @@ use std::thread;
 fn http_configured_timeout_limits_calls_but_not_discovery() {
     use std::io::{BufRead, BufReader};
     use std::process::Stdio;
+    use std::sync::mpsc;
     use std::time::Duration;
 
-    for (shared, upstream, succeeds) in [
-        (1, None, false),
-        (3, None, true),
-        (1, Some(3), true),
-        (3, Some(1), false),
-    ] {
-        let dir = tempfile::tempdir().unwrap();
-        let config = dir.path().join("config.toml");
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        let override_setting = upstream
-            .map(|value| format!("timeout_secs = {value}\n"))
-            .unwrap_or_default();
-        std::fs::write(&config, format!("[gateway]\ntimeout_secs = {shared}\n[[gateway.upstreams]]\nprefix = 'remote'\nurl = 'http://{address}/mcp'\nreadOnly = ['echo']\n{override_setting}")).unwrap();
-        let checked = Command::new(env!("CARGO_BIN_EXE_mcptools"))
-            .env("MCPTOOLS_CONFIG", &config)
-            .args(["config", "check"])
-            .output()
-            .unwrap();
-        assert!(
-            checked.status.success(),
-            "{}",
-            String::from_utf8_lossy(&checked.stderr)
-        );
-        let server = thread::spawn(move || {
-            let mut calls = 0;
-            for expected in [
-                "initialize",
-                "notifications/initialized",
-                "tools/list",
-                "tools/call",
-            ] {
-                let (mut stream, _) = listener.accept().unwrap();
-                stream
-                    .set_read_timeout(Some(Duration::from_secs(5)))
+    let started = std::time::Instant::now();
+    thread::scope(|scope| {
+        let handles: Vec<_> = [
+            (1, None, false),
+            (10, None, true),
+            (1, Some(10), true),
+            (10, Some(1), false),
+        ]
+        .into_iter()
+        .map(|(shared, upstream, succeeds)| {
+            scope.spawn(move || {
+                let dir = tempfile::tempdir().unwrap();
+                let config = dir.path().join("config.toml");
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                let address = listener.local_addr().unwrap();
+                let override_setting = upstream
+                    .map(|value| format!("timeout_secs = {value}\n"))
+                    .unwrap_or_default();
+                std::fs::write(&config, format!("[gateway]\ntimeout_secs = {shared}\n[[gateway.upstreams]]\nprefix = 'remote'\nurl = 'http://{address}/mcp'\nreadOnly = ['echo']\n{override_setting}")).unwrap();
+                let checked = Command::new(env!("CARGO_BIN_EXE_mcptools"))
+                    .env("MCPTOOLS_CONFIG", &config)
+                    .args(["config", "check"])
+                    .output()
                     .unwrap();
-                let mut reader = BufReader::new(&mut stream);
-                let mut length = 0;
-                loop {
-                    let mut line = String::new();
-                    assert_ne!(reader.read_line(&mut line).unwrap(), 0);
-                    if line == "\r\n" {
-                        break;
+                assert!(
+                    checked.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&checked.stderr)
+                );
+                let (release_tx, release_rx) = mpsc::channel::<()>();
+                let server = thread::spawn(move || {
+                    let mut calls = 0;
+                    for expected in [
+                        "initialize",
+                        "notifications/initialized",
+                        "tools/list",
+                        "tools/call",
+                    ] {
+                        let (mut stream, _) = listener.accept().unwrap();
+                        stream
+                            .set_read_timeout(Some(Duration::from_secs(5)))
+                            .unwrap();
+                        let mut reader = BufReader::new(&mut stream);
+                        let mut length = 0;
+                        loop {
+                            let mut line = String::new();
+                            assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                            if line == "\r\n" {
+                                break;
+                            }
+                            if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length: ")
+                            {
+                                length = value.trim().parse::<usize>().unwrap();
+                            }
+                        }
+                        let mut bytes = vec![0; length];
+                        reader.read_exact(&mut bytes).unwrap();
+                        let request: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                        assert_eq!(request["method"], expected);
+                        let result = match expected {
+                            "initialize" => {
+                                serde_json::json!({"protocolVersion":"2025-06-18","capabilities":{"tools":{}}})
+                            }
+                            "tools/list" => {
+                                thread::sleep(Duration::from_millis(150));
+                                serde_json::json!({"tools":[{"name":"echo","inputSchema":{"type":"object"}}]})
+                            }
+                            "tools/call" => {
+                                calls += 1;
+                                if succeeds {
+                                    thread::sleep(Duration::from_millis(200));
+                                } else {
+                                    let _ = release_rx.recv_timeout(Duration::from_secs(5));
+                                }
+                                serde_json::json!({"content":[{"type":"text","text":"ok"}]})
+                            }
+                            _ => serde_json::Value::Null,
+                        };
+                        let body = serde_json::json!({"jsonrpc":"2.0","id":request["id"],"result":result})
+                            .to_string();
+                        let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
                     }
-                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length: ")
-                    {
-                        length = value.trim().parse::<usize>().unwrap();
-                    }
+                    calls
+                });
+                let mut child = Command::new(env!("CARGO_BIN_EXE_mcptools"))
+                    .env("MCPTOOLS_CONFIG", &config)
+                    .env("MCPTOOLS_GATEWAY_TIMEOUT_UNIT_MS", "100")
+                    .args(["mcp", "stdio"])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                let mut input = child.stdin.take().unwrap();
+                writeln!(input, "{}", serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"call_tool","arguments":{"name":"remote_echo","input":{}}}})).unwrap();
+                let mut line = String::new();
+                BufReader::new(child.stdout.take().unwrap())
+                    .read_line(&mut line)
+                    .unwrap();
+                let _ = release_tx.send(());
+                drop(input);
+                assert!(child.wait().unwrap().success());
+                assert_eq!(server.join().unwrap(), 1);
+                let response: serde_json::Value = serde_json::from_str(&line).unwrap();
+                if succeeds {
+                    assert!(response.get("error").is_none(), "{line}");
+                    assert!(line.contains("ok"), "{line}");
+                } else {
+                    assert_eq!(
+                        response["error"]["message"], "Upstream remote timed out",
+                        "{line}"
+                    );
                 }
-                let mut bytes = vec![0; length];
-                reader.read_exact(&mut bytes).unwrap();
-                let request: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-                assert_eq!(request["method"], expected);
-                let result = match expected {
-                    "initialize" => {
-                        serde_json::json!({"protocolVersion":"2025-06-18","capabilities":{"tools":{}}})
-                    }
-                    "tools/list" => {
-                        thread::sleep(Duration::from_millis(1200));
-                        serde_json::json!({"tools":[{"name":"echo","inputSchema":{"type":"object"}}]})
-                    }
-                    "tools/call" => {
-                        calls += 1;
-                        thread::sleep(Duration::from_secs(2));
-                        serde_json::json!({"content":[{"type":"text","text":"ok"}]})
-                    }
-                    _ => serde_json::Value::Null,
-                };
-                let body = serde_json::json!({"jsonrpc":"2.0","id":request["id"],"result":result})
-                    .to_string();
-                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
-            }
-            calls
-        });
-        let mut child = Command::new(env!("CARGO_BIN_EXE_mcptools"))
-            .env("MCPTOOLS_CONFIG", &config)
-            .args(["mcp", "stdio"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut input = child.stdin.take().unwrap();
-        writeln!(input, "{}", serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"call_tool","arguments":{"name":"remote_echo","input":{}}}})).unwrap();
-        let mut line = String::new();
-        BufReader::new(child.stdout.take().unwrap())
-            .read_line(&mut line)
-            .unwrap();
-        drop(input);
-        assert!(child.wait().unwrap().success());
-        assert_eq!(server.join().unwrap(), 1);
-        let response: serde_json::Value = serde_json::from_str(&line).unwrap();
-        if succeeds {
-            assert!(response.get("error").is_none(), "{line}");
-            assert!(line.contains("ok"), "{line}");
-        } else {
-            assert_eq!(
-                response["error"]["message"], "Upstream remote timed out",
-                "{line}"
-            );
+            })
+        })
+        .collect();
+        for handle in handles {
+            handle.join().unwrap();
         }
-    }
+    });
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "http_configured_timeout_limits_calls_but_not_discovery took {:?}, expected < 10s",
+        started.elapsed()
+    );
 }
 
 #[test]
@@ -391,10 +415,13 @@ fn config_check_rejects_insecure_http_without_secret_output() {
 fn cached_read_only_call_revalidates_live_catalog_and_accepts_open_sse() {
     use std::io::{BufRead, BufReader};
     use std::process::Stdio;
+    use std::sync::mpsc;
+    let total_started = std::time::Instant::now();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let connections = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let observed = connections.clone();
+    let (release_sse_tx, release_sse_rx) = mpsc::channel::<()>();
     let server = thread::spawn(move || {
         for expected in [
             "initialize",
@@ -465,7 +492,7 @@ fn cached_read_only_call_revalidates_live_catalog_and_accepts_open_sse() {
                     );
                     write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{}\r\n", event.len(), event).unwrap();
                     stream.flush().unwrap();
-                    thread::sleep(std::time::Duration::from_secs(2));
+                    let _ = release_sse_rx.recv_timeout(std::time::Duration::from_secs(5));
                 } else {
                     let body =
                         serde_json::json!({"jsonrpc":"2.0","id":request["id"],"result":result})
@@ -506,9 +533,15 @@ fn cached_read_only_call_revalidates_live_catalog_and_accepts_open_sse() {
     output.read_line(&mut line).unwrap();
     assert!(started.elapsed() < std::time::Duration::from_secs(2));
     assert!(line.contains("ok"), "{line}");
+    let _ = release_sse_tx.send(());
     drop(input);
     assert!(child.wait().unwrap().success());
     server.join().unwrap();
+    assert!(
+        total_started.elapsed() < std::time::Duration::from_secs(8),
+        "cached_read_only_call_revalidates_live_catalog_and_accepts_open_sse took {:?}, expected < 8s",
+        total_started.elapsed()
+    );
 }
 
 #[test]
@@ -530,22 +563,27 @@ fn http_help_and_valid_config_check_hide_secrets() {
 
 #[test]
 fn http_timeout_reports_prefix_without_secret() {
+    use std::sync::mpsc;
+    let started = std::time::Instant::now();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
     let server = thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         let mut bytes = [0; 4096];
         let _ = stream.read(&mut bytes);
-        thread::sleep(std::time::Duration::from_secs(32));
+        let _ = release_rx.recv_timeout(std::time::Duration::from_secs(5));
     });
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("config.toml");
     std::fs::write(&config, format!("[[gateway.upstreams]]\nprefix = 'remote'\nurl = 'http://{address}/mcp'\n[gateway.upstreams.headers]\nAuthorization = 'secret-token'\n")).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_mcptools"))
         .env("MCPTOOLS_CONFIG", &config)
+        .env("MCPTOOLS_GATEWAY_TIMEOUT_UNIT_MS", "10")
         .args(["mcp", "catalog"])
         .output()
         .unwrap();
+    let _ = release_tx.send(());
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success());
     assert!(
@@ -556,4 +594,14 @@ fn http_timeout_reports_prefix_without_secret() {
     assert!(!error.contains("secret-token"));
     assert!(!String::from_utf8_lossy(&output.stdout).contains("secret-token"));
     server.join().unwrap();
+    assert!(
+        started.elapsed() >= std::time::Duration::from_millis(200),
+        "expected startup timeout to elapse, took {:?}",
+        started.elapsed()
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "http_timeout_reports_prefix_without_secret took {:?}, expected < 10s",
+        started.elapsed()
+    );
 }

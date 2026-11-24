@@ -44,7 +44,7 @@ pub async fn ensure_running() -> bool {
     if ready().await {
         return true;
     }
-    let result = (|| -> crate::prelude::Result<()> {
+    let child = (|| -> crate::prelude::Result<std::process::Child> {
         let directory = crate::plan_store::data_dir()?.join("diagrams");
         std::fs::create_dir_all(&directory)?;
         let log = std::fs::OpenOptions::new()
@@ -63,22 +63,27 @@ pub async fn ensure_running() -> bool {
             use std::os::unix::process::CommandExt;
             command.process_group(0);
         }
-        let mut child = command.spawn()?;
-        std::thread::spawn(move || {
-            let _ = child.wait();
-        });
-        Ok(())
+        Ok(command.spawn()?)
     })();
-    if result.is_err() {
+    let Ok(mut child) = child else {
         return false;
-    }
+    };
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     while tokio::time::Instant::now() < deadline {
         if ready().await {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
             return true;
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        if child.try_wait().ok().flatten().is_some() {
+            return ready().await;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
     }
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
     false
 }
 

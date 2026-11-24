@@ -48,6 +48,14 @@ pub async fn request_with_allowlist(
     arguments: Option<Value>,
     allowed: &str,
 ) -> Result<Value, JsonRpcError> {
+    request_with_allowlist_and_timeout(arguments, allowed, crate::tool_timeout(10)).await
+}
+
+pub(super) async fn request_with_allowlist_and_timeout(
+    arguments: Option<Value>,
+    allowed: &str,
+    timeout: std::time::Duration,
+) -> Result<Value, JsonRpcError> {
     let args: RequestArgs = serde_json::from_value(arguments.unwrap_or(Value::Null))
         .map_err(|_| failure("Invalid http_request arguments"))?;
     let (method, url) = http_request::validate(&args, allowed).map_err(failure)?;
@@ -57,6 +65,7 @@ pub async fn request_with_allowlist(
         &args.headers,
         args.body.as_deref(),
         args.body_path.as_deref(),
+        timeout,
     )
     .await?;
     super::to_dual_result(response)
@@ -79,8 +88,15 @@ pub async fn fetch_with_allowlist(
     let mut headers = args.headers;
     let mut body = args.body;
     for hops in 0..=http_request::MAX_REDIRECTS {
-        let response =
-            send_once(method.clone(), url.clone(), &headers, body.as_deref(), None).await?;
+        let response = send_once(
+            method.clone(),
+            url.clone(),
+            &headers,
+            body.as_deref(),
+            None,
+            crate::tool_timeout(10),
+        )
+        .await?;
         if http_request::is_redirect_status(response.status) {
             if let Some(location) = response.headers.get("location") {
                 if hops == http_request::MAX_REDIRECTS {
@@ -116,11 +132,12 @@ async fn send_once(
     headers: &BTreeMap<String, String>,
     body: Option<&str>,
     body_path: Option<&str>,
+    timeout: std::time::Duration,
 ) -> Result<Response, JsonRpcError> {
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(http_request::redirect_policy())
-        .timeout(crate::tool_timeout(10))
+        .timeout(timeout)
         .build()
         .map_err(|_| failure("Cannot create HTTP client"))?;
     let mut request = client.request(method, url);

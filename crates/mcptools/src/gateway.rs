@@ -29,16 +29,34 @@ static GITHUB_STATUS_BASE: OnceLock<String> = OnceLock::new();
 #[cfg(test)]
 static GITHUB_UPSTREAM_ORIGIN: OnceLock<String> = OnceLock::new();
 const MESSAGE_LIMIT: u64 = 4 * 1024 * 1024;
+fn timeout_unit_ms() -> Option<u64> {
+    std::env::var("MCPTOOLS_GATEWAY_TIMEOUT_UNIT_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+}
+
+fn startup_timeout_secs() -> u64 {
+    crate::tool_timeout(gateway::DEFAULT_STARTUP_TIMEOUT_SECS).as_secs()
+}
+
 fn startup_timeout() -> Duration {
-    crate::tool_timeout(gateway::DEFAULT_STARTUP_TIMEOUT_SECS)
+    gateway::timeout_duration(startup_timeout_secs(), timeout_unit_ms())
 }
 
+fn call_timeout_secs() -> u64 {
+    crate::tool_timeout(gateway::DEFAULT_TIMEOUT_SECS).as_secs()
+}
+
+#[cfg(test)]
 fn call_timeout() -> Duration {
-    crate::tool_timeout(gateway::DEFAULT_TIMEOUT_SECS)
+    gateway::timeout_duration(call_timeout_secs(), timeout_unit_ms())
 }
 
-fn upstream_timeout(config: &gateway::Config, upstream: &Upstream, default: Duration) -> Duration {
-    Duration::from_secs(config.request_timeout_secs(upstream, default.as_secs()))
+fn upstream_timeout(config: &gateway::Config, upstream: &Upstream, default_secs: u64) -> Duration {
+    gateway::timeout_duration(
+        config.request_timeout_secs(upstream, default_secs),
+        timeout_unit_ms(),
+    )
 }
 
 struct Gateway {
@@ -297,7 +315,7 @@ pub async fn call(name: &str, arguments: Option<Value>) -> Result<Value> {
         .request(
             "tools/call",
             json!({"name": tool.original_name, "arguments": arguments}),
-            upstream_timeout(&gateway.config, upstream, call_timeout()),
+            upstream_timeout(&gateway.config, upstream, call_timeout_secs()),
         )
         .await;
     if result.is_ok() {
@@ -590,16 +608,37 @@ pub fn reap(args: ReaperArgs) -> Result<()> {
             record_tree(&identity, &mut processes)?;
         }
         crate::chrome_reaper::signal(&identity, "-TERM")?;
-        std::thread::sleep(Duration::from_millis(500));
+        wait_until_exited(std::slice::from_ref(&identity), Duration::from_millis(500));
         for process in processes.iter().rev() {
             crate::chrome_reaper::signal(process, "-TERM")?;
         }
-        std::thread::sleep(Duration::from_millis(100));
+        wait_until_exited(&processes, Duration::from_millis(100));
         for process in processes.iter().rev() {
             crate::chrome_reaper::signal(process, "-KILL")?;
         }
     }
     Ok(())
+}
+
+#[cfg(unix)]
+fn wait_until_exited(processes: &[mcptools_core::chrome::ProcessIdentity], grace: Duration) {
+    let deadline = std::time::Instant::now() + grace;
+    loop {
+        let any_alive = processes.iter().any(|process| {
+            crate::chrome_reaper::inspect(process.pid)
+                .ok()
+                .flatten()
+                .as_ref()
+                == Some(process)
+        });
+        if !any_alive {
+            return;
+        }
+        let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) else {
+            return;
+        };
+        std::thread::sleep(remaining.min(Duration::from_millis(15)));
+    }
 }
 
 fn github_tool(name: &str) -> Result<(&'static Gateway, GatewayTool)> {
@@ -672,7 +711,7 @@ pub async fn github_status(owner: &str, repo: &str, sha: &str) -> Result<Value> 
         .timeout(upstream_timeout(
             &gateway.config,
             upstream,
-            startup_timeout(),
+            startup_timeout_secs(),
         ))
         .build()?;
     #[cfg(test)]

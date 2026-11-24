@@ -38,8 +38,13 @@ impl Fixture {
     }
 
     fn start(&self) -> Session {
-        let mut child = self
-            .command()
+        self.start_with_env(&[])
+    }
+
+    fn start_with_env(&self, extra_env: &[(&str, &str)]) -> Session {
+        let mut command = self.command();
+        command.envs(extra_env.iter().copied());
+        let mut child = command
             .args(["mcp", "stdio"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -132,62 +137,81 @@ fn config_check_rejects_invalid_gateway_timeouts() {
 
 #[test]
 fn stdio_configured_timeout_limits_calls_but_not_startup() {
-    for (shared, timeout, succeeds) in [
-        (1, None, false),
-        (3, None, true),
-        (1, Some(3), true),
-        (3, Some(1), false),
-    ] {
-        let fixture = Fixture::new(true);
-        let original = std::fs::read_to_string(&fixture.config).unwrap();
-        let upstream = timeout.map_or_else(
-            || original.clone(),
-            |value| original.replace("prefix =", &format!("timeout_secs = {value}\nprefix =")),
-        );
-        std::fs::write(
-            &fixture.config,
-            format!(
-                "[gateway]\ntimeout_secs = {shared}\n{upstream}FIXTURE_START_DELAY_SECS = '1.2'\n"
-            ),
-        )
-        .unwrap();
-        let checked = fixture
-            .command()
-            .args(["config", "check"])
-            .output()
-            .unwrap();
-        assert!(
-            checked.status.success(),
-            "{}",
-            String::from_utf8_lossy(&checked.stderr)
-        );
-        let mut session = fixture.start();
-        let response = session.rpc(
-            "tools/call",
-            json!({"name":"call_tool","arguments":{"name":"fake_echo","input":{"delay_secs":2}}}),
-        );
-        if succeeds {
-            assert_eq!(
-                response["result"]["structuredContent"]["name"], "echo",
-                "{response}"
-            );
-        } else {
-            assert_eq!(
-                response["error"]["message"],
-                "Upstream request timed out; outcome may be uncertain; not retried",
-                "{response}"
-            );
+    let started = Instant::now();
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = [
+            (1, None, false),
+            (10, None, true),
+            (1, Some(10), true),
+            (10, Some(1), false),
+        ]
+        .into_iter()
+        .map(|(shared, timeout, succeeds)| {
+            scope.spawn(move || {
+                let fixture = Fixture::new(true);
+                let original = std::fs::read_to_string(&fixture.config).unwrap();
+                let upstream = timeout.map_or_else(
+                    || original.clone(),
+                    |value| {
+                        original.replace("prefix =", &format!("timeout_secs = {value}\nprefix ="))
+                    },
+                );
+                std::fs::write(
+                    &fixture.config,
+                    format!(
+                        "[gateway]\ntimeout_secs = {shared}\n{upstream}FIXTURE_START_DELAY_SECS = '0.15'\n"
+                    ),
+                )
+                .unwrap();
+                let checked = fixture
+                    .command()
+                    .args(["config", "check"])
+                    .output()
+                    .unwrap();
+                assert!(
+                    checked.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&checked.stderr)
+                );
+                let mut session =
+                    fixture.start_with_env(&[("MCPTOOLS_GATEWAY_TIMEOUT_UNIT_MS", "100")]);
+                let response = session.rpc(
+                    "tools/call",
+                    json!({"name":"call_tool","arguments":{"name":"fake_echo","input":{"delay_secs":0.25}}}),
+                );
+                if succeeds {
+                    assert_eq!(
+                        response["result"]["structuredContent"]["name"], "echo",
+                        "{response}"
+                    );
+                } else {
+                    assert_eq!(
+                        response["error"]["message"],
+                        "Upstream request timed out; outcome may be uncertain; not retried",
+                        "{response}"
+                    );
+                }
+                session.finish();
+                assert_eq!(
+                    fixture
+                        .events()
+                        .iter()
+                        .filter(|event| event["method"] == "tools/call")
+                        .count(),
+                    1
+                );
+            })
+        })
+        .collect();
+        for handle in handles {
+            handle.join().unwrap();
         }
-        session.finish();
-        assert_eq!(
-            fixture
-                .events()
-                .iter()
-                .filter(|event| event["method"] == "tools/call")
-                .count(),
-            1
-        );
-    }
+    });
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "stdio_configured_timeout_limits_calls_but_not_startup took {:?}, expected < 10s",
+        started.elapsed()
+    );
 }
 
 #[test]

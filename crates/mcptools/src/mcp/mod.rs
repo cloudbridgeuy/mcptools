@@ -137,7 +137,7 @@ pub enum ToolKind {
     Spend,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Tool {
     pub name: String,
     pub description: String,

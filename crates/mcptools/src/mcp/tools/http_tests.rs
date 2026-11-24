@@ -1,4 +1,6 @@
-use super::http_request::{allowed_hosts, request_with_allowlist, stat};
+use super::http_request::{
+    allowed_hosts, request_with_allowlist, request_with_allowlist_and_timeout, stat,
+};
 use super::{execute, ServeFlags};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -243,18 +245,39 @@ async fn response_is_capped() {
     task.await.unwrap();
 }
 
+#[test]
+fn default_http_timeout_is_ten_seconds() {
+    assert_eq!(crate::tool_timeout(10), std::time::Duration::from_secs(10));
+}
+
 #[tokio::test]
 async fn response_times_out() {
-    let (url, task) = server(
-        b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_vec(),
-        11000,
-    )
-    .await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+    let task = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut buf = [0; 4096];
+        let _ = stream.read(&mut buf).await;
+        let _ = release_rx.await;
+    });
     let started = std::time::Instant::now();
-    let error = call(json!({"method":"GET", "url":url})).await.unwrap_err();
+    let error = request_with_allowlist_and_timeout(
+        Some(json!({"method":"GET", "url":url})),
+        "127.0.0.1",
+        std::time::Duration::from_millis(150),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(error.message, "HTTP request failed or timed out");
-    assert!(started.elapsed() >= std::time::Duration::from_secs(9));
-    task.abort();
+    assert!(started.elapsed() >= std::time::Duration::from_millis(100));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(3),
+        "response_times_out took {:?}, expected < 3s",
+        started.elapsed()
+    );
+    let _ = release_tx.send(());
+    task.await.unwrap();
 }
 
 #[cfg(unix)]

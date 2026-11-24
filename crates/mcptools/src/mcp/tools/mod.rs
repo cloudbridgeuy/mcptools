@@ -205,6 +205,11 @@ pub fn reserved_names() -> impl Iterator<Item = String> {
 }
 
 pub fn builtin_tools() -> Vec<Tool> {
+    static BUILTINS: std::sync::OnceLock<Vec<Tool>> = std::sync::OnceLock::new();
+    BUILTINS.get_or_init(build_builtin_tools).clone()
+}
+
+fn build_builtin_tools() -> Vec<Tool> {
     vec![
         Tool {
             name: "plan_close".into(),

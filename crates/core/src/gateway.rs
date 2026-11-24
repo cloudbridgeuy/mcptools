@@ -7,6 +7,13 @@ pub const DEFAULT_STARTUP_TIMEOUT_SECS: u64 = 30;
 pub const DEFAULT_TIMEOUT_SECS: u64 = 300;
 const MAX_TIMEOUT_SECS: u64 = 3600;
 
+/// Convert a whole-second timeout into a `Duration`, scaling each unit by
+/// `unit_ms` (defaulting to `1000` ms/s when `None` or `0`).
+pub fn timeout_duration(secs: u64, unit_ms: Option<u64>) -> std::time::Duration {
+    let unit = unit_ms.filter(|value| *value > 0).unwrap_or(1000);
+    std::time::Duration::from_millis(secs.saturating_mul(unit))
+}
+
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -621,6 +628,18 @@ pub fn merge_catalog(mut existing: Vec<CatalogEntry>, tools: &[GatewayTool]) -> 
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn timeout_duration_defaults_to_seconds_and_scales_when_unit_is_positive() {
+        use std::time::Duration;
+        assert_eq!(timeout_duration(30, None), Duration::from_secs(30));
+        assert_eq!(timeout_duration(30, Some(0)), Duration::from_secs(30));
+        assert_eq!(timeout_duration(3, Some(100)), Duration::from_millis(300));
+        assert_eq!(
+            timeout_duration(u64::MAX, Some(1000)),
+            Duration::from_millis(u64::MAX)
+        );
+    }
 
     #[test]
     fn timeout_defaults_to_three_hundred_seconds() {
