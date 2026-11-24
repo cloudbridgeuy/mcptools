@@ -287,22 +287,16 @@ pub fn parse_ranking(
 }
 
 pub const MIN_PROBABILITY: f64 = 0.05;
-pub const MAX_JEV_TOOLS: usize = 3;
 
 pub fn select(ranking: crate::find_tools::Ranking, k: usize) -> crate::find_tools::Ranking {
-    let mut tools: Vec<_> = ranking
+    let none = ranking.none;
+    let tools = ranking
         .tools
         .into_iter()
-        .filter(|t| t.score >= MIN_PROBABILITY)
+        .filter(|t| t.score >= MIN_PROBABILITY || t.score > none)
+        .take(k)
         .collect();
-    let cap = k.min(MAX_JEV_TOOLS);
-    if tools.len() > cap {
-        tools.truncate(cap);
-    }
-    crate::find_tools::Ranking {
-        none: ranking.none,
-        tools,
-    }
+    crate::find_tools::Ranking { none, tools }
 }
 
 #[cfg(test)]
@@ -727,10 +721,10 @@ mod tests {
     }
 
     #[test]
-    fn select_drops_below_floor_and_caps_at_max() {
+    fn select_drops_tools_below_both_floor_and_none() {
         let cat = build_catalog([("a", "s"), ("b", "s"), ("c", "s"), ("d", "s"), ("e", "s")]);
         let full = parse_ranking(
-            r#"{"answers":{"tool":{"probabilities":{"a":0.9,"b":0.06,"c":0.04,"d":0.03,"e":0.01,"none":0.0}}}}"#,
+            r#"{"answers":{"tool":{"probabilities":{"a":0.9,"b":0.06,"c":0.04,"d":0.03,"e":0.01,"none":0.04}}}}"#,
             &cat,
         )
         .unwrap();
@@ -738,6 +732,36 @@ mod tests {
         assert_eq!(sel.tools.len(), 2);
         assert_eq!(sel.tools[0].name, "a");
         assert_eq!(sel.tools[1].name, "b");
+    }
+
+    #[test]
+    fn select_returns_up_to_k_candidates_scored_above_none() {
+        let sel = select(
+            ranking(
+                0.0,
+                &[
+                    ("linear_issue_update", 0.96),
+                    ("jira_update", 0.01),
+                    ("c", 0.01),
+                    ("d", 0.01),
+                    ("e", 0.01),
+                ],
+            ),
+            5,
+        );
+        let names: Vec<_> = sel.tools.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec!["linear_issue_update", "jira_update", "c", "d", "e"]
+        );
+        let tied = select(ranking(0.01, &[("a", 0.98), ("b", 0.01)]), 5);
+        assert_eq!(tied.tools.len(), 1);
+        assert_eq!(
+            select(ranking(0.0, &[("a", 0.5), ("b", 0.5)]), 1)
+                .tools
+                .len(),
+            1
+        );
     }
 
     #[test]
