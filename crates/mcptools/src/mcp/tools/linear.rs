@@ -1107,6 +1107,83 @@ mod tests {
         );
     }
 
+    async fn issue_list_server_honoring_description_selection(
+        description: Option<&'static str>,
+    ) -> wiremock::MockServer {
+        use wiremock::{matchers::method, Mock, MockServer, Request, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(move |req: &Request| {
+                let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap();
+                let query = body["query"].as_str().unwrap_or("");
+                let mut node = serde_json::json!({
+                    "id": "issue-1820",
+                    "identifier": "GUZ-1820",
+                    "title": "Issue with description",
+                    "url": "https://linear.app/acme/issue/GUZ-1820",
+                    "state": {"name": "Todo"},
+                    "labels": {"nodes": []},
+                    "inverseRelations": {"nodes": []}
+                });
+                if query.contains("description") {
+                    node["description"] = match description {
+                        Some(text) => serde_json::json!(text),
+                        None => serde_json::Value::Null,
+                    };
+                }
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "data": {
+                        "issues": {
+                            "nodes": [node],
+                            "pageInfo": {"hasNextPage": false, "endCursor": null}
+                        }
+                    }
+                }))
+            })
+            .mount(&server)
+            .await;
+        server
+    }
+
+    #[tokio::test]
+    async fn issue_list_returns_description_and_accepts_nodes_description_field() {
+        let server =
+            issue_list_server_honoring_description_selection(Some("Long issue description")).await;
+        let cfg = crate::linear::config::LinearConfig {
+            api_key: "test".into(),
+        };
+        let client = crate::linear::client::build_client(&cfg).unwrap();
+        let url = format!("{}/graphql", server.uri());
+
+        let args: crate::linear::args::IssueListArgs =
+            serde_json::from_value(serde_json::json!({})).unwrap();
+        let full = super::issue_list(args, &client, &url).await.unwrap();
+        assert_eq!(
+            full["structuredContent"]["nodes"][0]["description"],
+            serde_json::json!("Long issue description")
+        );
+
+        let projected = list_with_fields(&server, serde_json::json!(["nodes.description"]))
+            .await
+            .unwrap();
+        assert_eq!(
+            projected["structuredContent"],
+            serde_json::json!({"nodes": [{"description": "Long issue description"}]})
+        );
+    }
+
+    #[tokio::test]
+    async fn issue_list_accepts_nodes_description_field_when_all_descriptions_are_null() {
+        let server = issue_list_server_honoring_description_selection(None).await;
+        let projected = list_with_fields(&server, serde_json::json!(["nodes.description"]))
+            .await
+            .unwrap();
+        assert_eq!(
+            projected["structuredContent"],
+            serde_json::json!({"nodes": [{}]})
+        );
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn comment_mutations_validate_and_require_write_permission() {
         let global = crate::Global {

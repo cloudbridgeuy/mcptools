@@ -7,9 +7,9 @@ pub const DEFAULT_HISTORY_LIMIT: u32 = 5;
 
 pub const ISSUE_QUERY: &str = "query ($id: String!, $historyFirst: Int!, $includeHistory: Boolean!) { issue(id: $id) { id identifier title description priorityLabel url state { name } project { id name } parent { identifier } labels(first: 25) { nodes { name } } inverseRelations(first: 25) { nodes { type issue { identifier state { name } } } } createdAt creator { name displayName } history(first: $historyFirst) @include(if: $includeHistory) { nodes { createdAt actor { name displayName } botActor { name } fromState { name } toState { name } fromTitle toTitle updatedDescription addedLabels { name } removedLabels { name } fromParent { identifier } toParent { identifier } fromAssignee { name displayName } toAssignee { name displayName } fromCycle { number name } toCycle { number name } fromProject { name } toProject { name } attachment { title } relationChanges { identifier type } } pageInfo { hasNextPage } } } }";
 
-pub const ISSUES_QUERY: &str = "query ($first: Int!, $after: String, $filter: IssueFilter) { issues(first: $first, after: $after, filter: $filter, orderBy: updatedAt) { nodes { id identifier title priorityLabel url state { name } project { id name } parent { identifier } labels(first: 25) { nodes { name } } inverseRelations(first: 25) { nodes { type issue { identifier state { name } } } } } pageInfo { hasNextPage endCursor } } }";
+pub const ISSUES_QUERY: &str = "query ($first: Int!, $after: String, $filter: IssueFilter) { issues(first: $first, after: $after, filter: $filter, orderBy: updatedAt) { nodes { id identifier title description priorityLabel url state { name } project { id name } parent { identifier } labels(first: 25) { nodes { name } } inverseRelations(first: 25) { nodes { type issue { identifier state { name } } } } } pageInfo { hasNextPage endCursor } } }";
 
-pub const ISSUES_SORT_QUERY: &str = "query ($first: Int!, $after: String, $filter: IssueFilter, $sort: [IssueSortInput!]) { issues(first: $first, after: $after, filter: $filter, sort: $sort) { nodes { id identifier title priorityLabel url state { name } project { id name } parent { identifier } labels(first: 25) { nodes { name } } inverseRelations(first: 25) { nodes { type issue { identifier state { name } } } } } pageInfo { hasNextPage endCursor } } }";
+pub const ISSUES_SORT_QUERY: &str = "query ($first: Int!, $after: String, $filter: IssueFilter, $sort: [IssueSortInput!]) { issues(first: $first, after: $after, filter: $filter, sort: $sort) { nodes { id identifier title description priorityLabel url state { name } project { id name } parent { identifier } labels(first: 25) { nodes { name } } inverseRelations(first: 25) { nodes { type issue { identifier state { name } } } } } pageInfo { hasNextPage endCursor } } }";
 
 pub fn issue_get_request(
     id: &str,
@@ -114,6 +114,27 @@ mod tests {
         assert_eq!(
             issue_list_continuation(&page, &["next".into()]).unwrap(),
             None
+        );
+    }
+
+    #[test]
+    fn issues_list_queries_select_description() {
+        let (default_query, _) =
+            issues_list_request(&IssueListFilter::default(), None, 25, None).unwrap();
+        assert!(
+            default_query.contains("description"),
+            "ISSUES_QUERY must select description, got: {default_query}"
+        );
+        let (sorted_query, _) = issues_list_request(
+            &IssueListFilter::default(),
+            Some(IssueSort::Priority),
+            25,
+            None,
+        )
+        .unwrap();
+        assert!(
+            sorted_query.contains("description"),
+            "ISSUES_SORT_QUERY must select description, got: {sorted_query}"
         );
     }
 }

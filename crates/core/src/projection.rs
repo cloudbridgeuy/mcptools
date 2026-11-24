@@ -19,8 +19,15 @@ pub fn project(
         let unknown_in_schema = schema.is_some_and(|root| {
             crosses_empty_array(&value, &segments) && !schema_allows(root, root, &segments)
         });
-        if leaves == 0 || unknown_in_schema {
+        if unknown_in_schema {
             return Err(ProjectionError { path: path.clone() });
+        }
+        if leaves == 0 {
+            if schema.is_some_and(|root| schema_declares(root, root, &segments)) {
+                scaffold(&mut out, &value, &segments);
+            } else {
+                return Err(ProjectionError { path: path.clone() });
+            }
         }
     }
     Ok(out)
@@ -39,16 +46,32 @@ fn crosses_empty_array(value: &serde_json::Value, segments: &[&str]) -> bool {
 }
 
 fn schema_allows(root: &serde_json::Value, node: &serde_json::Value, segments: &[&str]) -> bool {
+    schema_matches(root, node, segments, true)
+}
+
+fn schema_declares(root: &serde_json::Value, node: &serde_json::Value, segments: &[&str]) -> bool {
+    schema_matches(root, node, segments, false)
+}
+
+fn schema_matches(
+    root: &serde_json::Value,
+    node: &serde_json::Value,
+    segments: &[&str],
+    allow_open: bool,
+) -> bool {
     let Some((head, rest)) = segments.split_first() else {
         return true;
     };
+    if head.is_empty() {
+        return false;
+    }
     let Some(schema) = node.as_object() else {
-        return node == &serde_json::Value::Bool(true);
+        return allow_open && node == &serde_json::Value::Bool(true);
     };
     if let Some(reference) = schema.get("$ref").and_then(serde_json::Value::as_str) {
         return root
             .pointer(reference.trim_start_matches('#'))
-            .is_some_and(|target| schema_allows(root, target, segments));
+            .is_some_and(|target| schema_matches(root, target, segments, allow_open));
     }
     let variants = ["anyOf", "oneOf", "allOf"]
         .iter()
@@ -56,13 +79,13 @@ fn schema_allows(root: &serde_json::Value, node: &serde_json::Value, segments: &
         .flatten();
     if variants
         .into_iter()
-        .any(|variant| schema_allows(root, variant, segments))
+        .any(|variant| schema_matches(root, variant, segments, allow_open))
     {
         return true;
     }
     if schema
         .get("items")
-        .is_some_and(|items| schema_allows(root, items, segments))
+        .is_some_and(|items| schema_matches(root, items, segments, allow_open))
     {
         return true;
     }
@@ -70,16 +93,57 @@ fn schema_allows(root: &serde_json::Value, node: &serde_json::Value, segments: &
         .get("properties")
         .and_then(serde_json::Value::as_object)
         .and_then(|properties| properties.get(*head))
-        .is_some_and(|child| schema_allows(root, child, rest))
+        .is_some_and(|child| schema_matches(root, child, rest, allow_open))
     {
         return true;
     }
+    if !allow_open {
+        return false;
+    }
     match schema.get("additionalProperties") {
         Some(serde_json::Value::Bool(open)) => *open,
-        Some(extra) => schema_allows(root, extra, rest),
+        Some(extra) => schema_matches(root, extra, rest, allow_open),
         None => ["properties", "items", "anyOf", "oneOf", "allOf", "type"]
             .iter()
             .all(|key| !schema.contains_key(*key)),
+    }
+}
+
+fn scaffold(out: &mut serde_json::Value, value: &serde_json::Value, segments: &[&str]) {
+    let Some((head, rest)) = segments.split_first() else {
+        return;
+    };
+    match value {
+        serde_json::Value::Object(map) => {
+            if !out.is_object() {
+                *out = serde_json::Value::Object(serde_json::Map::new());
+            }
+            if !rest.is_empty() {
+                if let Some(child) = map.get(*head).filter(|v| v.is_object() || v.is_array()) {
+                    if let Some(sinks) = out.as_object_mut() {
+                        let sink = sinks
+                            .entry((*head).to_string())
+                            .or_insert(serde_json::Value::Null);
+                        scaffold(sink, child, rest);
+                    }
+                }
+            }
+        }
+        serde_json::Value::Array(items) => {
+            if !out.is_array() {
+                *out = serde_json::Value::Array(Vec::new());
+            }
+            if let Some(sinks) = out.as_array_mut() {
+                sinks.resize(
+                    items.len(),
+                    serde_json::Value::Object(serde_json::Map::new()),
+                );
+                for (sink, item) in sinks.iter_mut().zip(items) {
+                    scaffold(sink, item, segments);
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -345,5 +409,50 @@ mod tests {
         let schema = json!({"type": "object", "additionalProperties": true});
         let value = json!({"nodes": []});
         assert!(projected_with_schema(value, &["nodes.anything"], &schema).is_ok());
+    }
+
+    #[test]
+    fn non_empty_array_with_schema_declared_optional_field_absent_succeeds() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "nodes": {
+                    "type": "array",
+                    "items": {"$ref": "#/$defs/Node"}
+                },
+                "pageInfo": {"type": "object", "properties": {"hasNextPage": {"type": "boolean"}}}
+            },
+            "$defs": {
+                "Node": {
+                    "type": "object",
+                    "properties": {
+                        "identifier": {"type": "string"},
+                        "description": {"type": ["string", "null"]}
+                    }
+                }
+            }
+        });
+        let value = json!({
+            "nodes": [{"identifier": "GUZ-1"}, {"identifier": "GUZ-2"}],
+            "pageInfo": {"hasNextPage": false}
+        });
+        assert_eq!(
+            projected_with_schema(value.clone(), &["nodes.description"], &schema),
+            Ok(json!({"nodes": [{}, {}]}))
+        );
+        assert_eq!(
+            projected_with_schema(
+                value.clone(),
+                &["nodes.identifier", "nodes.description"],
+                &schema
+            ),
+            Ok(json!({"nodes": [{"identifier": "GUZ-1"}, {"identifier": "GUZ-2"}]}))
+        );
+        assert_eq!(
+            projected_with_schema(value, &["nodes.nope"], &schema),
+            Err(ProjectionError {
+                path: "nodes.nope".to_string()
+            })
+        );
     }
 }
