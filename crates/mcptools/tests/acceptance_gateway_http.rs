@@ -10,13 +10,12 @@ fn http_configured_timeout_limits_calls_but_not_discovery() {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    let started = std::time::Instant::now();
     thread::scope(|scope| {
         let handles: Vec<_> = [
             (1, None, false),
-            (10, None, true),
-            (1, Some(10), true),
-            (10, Some(1), false),
+            (600, None, true),
+            (1, Some(600), true),
+            (600, Some(1), false),
         ]
         .into_iter()
         .map(|(shared, upstream, succeeds)| {
@@ -82,7 +81,7 @@ fn http_configured_timeout_limits_calls_but_not_discovery() {
                                 if succeeds {
                                     thread::sleep(Duration::from_millis(200));
                                 } else {
-                                    let _ = release_rx.recv_timeout(Duration::from_secs(5));
+                                    let _ = release_rx.recv_timeout(Duration::from_secs(20));
                                 }
                                 serde_json::json!({"content":[{"type":"text","text":"ok"}]})
                             }
@@ -129,11 +128,6 @@ fn http_configured_timeout_limits_calls_but_not_discovery() {
             handle.join().unwrap();
         }
     });
-    assert!(
-        started.elapsed() < Duration::from_secs(10),
-        "http_configured_timeout_limits_calls_but_not_discovery took {:?}, expected < 10s",
-        started.elapsed()
-    );
 }
 
 #[test]
@@ -416,7 +410,6 @@ fn cached_read_only_call_revalidates_live_catalog_and_accepts_open_sse() {
     use std::io::{BufRead, BufReader};
     use std::process::Stdio;
     use std::sync::mpsc;
-    let total_started = std::time::Instant::now();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let connections = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -492,7 +485,9 @@ fn cached_read_only_call_revalidates_live_catalog_and_accepts_open_sse() {
                     );
                     write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{}\r\n", event.len(), event).unwrap();
                     stream.flush().unwrap();
-                    let _ = release_sse_rx.recv_timeout(std::time::Duration::from_secs(5));
+                    release_sse_rx
+                        .recv_timeout(std::time::Duration::from_secs(20))
+                        .expect("client must answer while the SSE stream is still open");
                 } else {
                     let body =
                         serde_json::json!({"jsonrpc":"2.0","id":request["id"],"result":result})
@@ -537,11 +532,6 @@ fn cached_read_only_call_revalidates_live_catalog_and_accepts_open_sse() {
     drop(input);
     assert!(child.wait().unwrap().success());
     server.join().unwrap();
-    assert!(
-        total_started.elapsed() < std::time::Duration::from_secs(8),
-        "cached_read_only_call_revalidates_live_catalog_and_accepts_open_sse took {:?}, expected < 8s",
-        total_started.elapsed()
-    );
 }
 
 #[test]
@@ -572,7 +562,9 @@ fn http_timeout_reports_prefix_without_secret() {
         let (mut stream, _) = listener.accept().unwrap();
         let mut bytes = [0; 4096];
         let _ = stream.read(&mut bytes);
-        let _ = release_rx.recv_timeout(std::time::Duration::from_secs(5));
+        release_rx
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("startup timeout must end the catalog while the upstream is still silent");
     });
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("config.toml");
@@ -597,11 +589,6 @@ fn http_timeout_reports_prefix_without_secret() {
     assert!(
         started.elapsed() >= std::time::Duration::from_millis(200),
         "expected startup timeout to elapse, took {:?}",
-        started.elapsed()
-    );
-    assert!(
-        started.elapsed() < std::time::Duration::from_secs(10),
-        "http_timeout_reports_prefix_without_secret took {:?}, expected < 10s",
         started.elapsed()
     );
 }

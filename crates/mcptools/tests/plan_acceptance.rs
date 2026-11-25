@@ -296,7 +296,6 @@ fn token(url: &str) -> Vec<u8> {
 
 #[tokio::test]
 async fn share_ttl_input_overrides_environment_and_clamps() {
-    let started = Instant::now();
     let home = tempfile::tempdir().unwrap();
     let path = home.path().to_str().unwrap();
     let mut mcp = common::spawn_server(&[
@@ -341,10 +340,114 @@ async fn share_ttl_input_overrides_environment_and_clamps() {
             (before + 61..=after + 61).contains(&share["expires_at_unix_secs"].as_u64().unwrap())
         );
     }
+}
+
+#[cfg(unix)]
+fn has_exited(pid: &str) -> bool {
+    let output = Command::new("/bin/ps")
+        .args(["-o", "stat=", "-p", pid])
+        .output()
+        .expect("run ps");
+    let state = String::from_utf8_lossy(&output.stdout);
+    state.trim().is_empty() || state.trim_start().starts_with('Z')
+}
+
+#[cfg(unix)]
+fn still_connected(stream: &std::net::TcpStream) -> bool {
+    stream.set_nonblocking(true).expect("nonblocking probe");
+    let open = matches!(
+        stream.peek(&mut [0]),
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
+    );
+    stream.set_nonblocking(false).expect("blocking probe");
+    open
+}
+
+#[cfg(unix)]
+fn count_probes_after_exit(
+    listener: std::net::TcpListener,
+    pid_file: PathBuf,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> usize {
+    use std::io::{Read, Write};
+    listener
+        .set_nonblocking(true)
+        .expect("nonblocking listener");
+    let mut late = 0;
+    loop {
+        let mut stream = match listener.accept() {
+            Ok((stream, _)) => stream,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                if stop.load(std::sync::atomic::Ordering::SeqCst) {
+                    return late;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            }
+            Err(error) => panic!("accept probe: {error}"),
+        };
+        stream.set_nonblocking(false).expect("blocking probe");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .expect("probe read timeout");
+        if !matches!(stream.read(&mut [0; 4096]), Ok(count) if count > 0) {
+            continue;
+        }
+        let exited = std::fs::read_to_string(&pid_file)
+            .ok()
+            .and_then(|text| text.strip_suffix('\n').map(has_exited))
+            .unwrap_or(false);
+        if exited && still_connected(&stream) {
+            late += 1;
+        }
+        let _ =
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn daemon_startup_wait_ends_when_the_daemon_exits() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().to_str().unwrap();
+    let pid_file = home.path().join("daemon.pid");
+    let tailscale = home.path().join("tailscale");
+    std::fs::write(
+        &tailscale,
+        format!("#!/bin/sh\necho $PPID > '{}'\nexit 1\n", pid_file.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&tailscale, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let probes = std::thread::spawn({
+        let pid_file = pid_file.clone();
+        let stop = stop.clone();
+        move || count_probes_after_exit(listener, pid_file, stop)
+    });
+    let mut mcp = common::spawn_server(&[
+        ("HOME", path),
+        ("XDG_DATA_HOME", path),
+        ("PATH", path),
+        ("MCPTOOLS_DIAGRAM_HOST", "127.0.0.1"),
+        ("MCPTOOLS_DIAGRAM_PORT", &port),
+    ])
+    .unwrap();
+    let written = mcp.tools_call("plan_write", plan()).await;
+    assert!(structured(&written)["warning"].is_string(), "{written}");
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    let late = probes.join().expect("probe stub thread");
+    let pid = std::fs::read_to_string(&pid_file).expect("daemon ran the fake tailscale");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !has_exited(pid.trim()) {
+        assert!(Instant::now() < deadline, "daemon {pid} did not exit");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     assert!(
-        started.elapsed() < Duration::from_secs(10),
-        "share_ttl_input_overrides_environment_and_clamps took {:?}, expected < 10s",
-        started.elapsed()
+        late <= 5,
+        "{late} readiness probes arrived after the daemon exited"
     );
 }
 

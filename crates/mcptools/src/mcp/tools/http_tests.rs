@@ -259,7 +259,15 @@ async fn response_times_out() {
         let (mut stream, _) = listener.accept().await.unwrap();
         let mut buf = [0; 4096];
         let _ = stream.read(&mut buf).await;
-        let _ = release_rx.await;
+        let late_answer_after = std::time::Duration::from_secs(5);
+        if tokio::time::timeout(late_answer_after, release_rx)
+            .await
+            .is_err()
+        {
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                .await;
+        }
     });
     let started = std::time::Instant::now();
     let error = request_with_allowlist_and_timeout(
@@ -271,11 +279,6 @@ async fn response_times_out() {
     .unwrap_err();
     assert_eq!(error.message, "HTTP request failed or timed out");
     assert!(started.elapsed() >= std::time::Duration::from_millis(100));
-    assert!(
-        started.elapsed() < std::time::Duration::from_secs(3),
-        "response_times_out took {:?}, expected < 3s",
-        started.elapsed()
-    );
     let _ = release_tx.send(());
     task.await.unwrap();
 }

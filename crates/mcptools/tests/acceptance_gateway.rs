@@ -137,13 +137,12 @@ fn config_check_rejects_invalid_gateway_timeouts() {
 
 #[test]
 fn stdio_configured_timeout_limits_calls_but_not_startup() {
-    let started = Instant::now();
     std::thread::scope(|scope| {
         let handles: Vec<_> = [
             (1, None, false),
-            (10, None, true),
-            (1, Some(10), true),
-            (10, Some(1), false),
+            (600, None, true),
+            (1, Some(600), true),
+            (600, Some(1), false),
         ]
         .into_iter()
         .map(|(shared, timeout, succeeds)| {
@@ -175,9 +174,10 @@ fn stdio_configured_timeout_limits_calls_but_not_startup() {
                 );
                 let mut session =
                     fixture.start_with_env(&[("MCPTOOLS_GATEWAY_TIMEOUT_UNIT_MS", "100")]);
+                let delay_secs = if succeeds { 0.25 } else { 20.0 };
                 let response = session.rpc(
                     "tools/call",
-                    json!({"name":"call_tool","arguments":{"name":"fake_echo","input":{"delay_secs":0.25}}}),
+                    json!({"name":"call_tool","arguments":{"name":"fake_echo","input":{"delay_secs":delay_secs}}}),
                 );
                 if succeeds {
                     assert_eq!(
@@ -207,11 +207,6 @@ fn stdio_configured_timeout_limits_calls_but_not_startup() {
             handle.join().unwrap();
         }
     });
-    assert!(
-        started.elapsed() < Duration::from_secs(10),
-        "stdio_configured_timeout_limits_calls_but_not_startup took {:?}, expected < 10s",
-        started.elapsed()
-    );
 }
 
 #[test]
