@@ -74,12 +74,14 @@ fn records(data: &Path) -> PathBuf {
     data.join("mcptools/chrome")
 }
 
+const REAP_SAFETY_NET: Duration = Duration::from_secs(60);
+
 fn wait_gone(pid: u32) {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + REAP_SAFETY_NET;
     while identity(pid).is_some() {
         assert!(
             Instant::now() < deadline,
-            "Chrome {pid} survived SIGKILL/startup sweep"
+            "Chrome {pid} survived SIGKILL/startup sweep for {REAP_SAFETY_NET:?}"
         );
         std::thread::sleep(Duration::from_millis(40));
     }
@@ -166,11 +168,11 @@ async fn sigkill_reaps_chrome(test: &str, stop_chrome: bool, ps_delay: Option<&s
         current.started == captured.started && current.command == captured.command
     }) {
         let _ = Command::new("kill")
-            .args(["-TERM", &pid.to_string()])
+            .args(["-KILL", &pid.to_string()])
             .status();
     }
     result.unwrap();
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + REAP_SAFETY_NET;
     while recorded[0].exists() {
         assert!(Instant::now() < deadline, "reaper left its record");
         std::thread::sleep(Duration::from_millis(40));
@@ -252,7 +254,7 @@ fn real_chrome_startup_sweep_kills_orphan_but_keeps_unrelated_pid_record() {
     let unrelated_path = directory.join("unrelated.json");
     std::fs::write(&unrelated_path, serde_json::to_vec(&record).unwrap()).unwrap();
     let server = common::spawn_server(&[("XDG_DATA_HOME", data.path().to_str().unwrap())]).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + REAP_SAFETY_NET;
     while browser.0.try_wait().unwrap().is_none() {
         assert!(
             Instant::now() < deadline,

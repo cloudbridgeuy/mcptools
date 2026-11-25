@@ -39,6 +39,8 @@ Tests run through [cargo-nextest](https://nexte.st) (test binaries in parallel, 
 
 A Chrome test launches a real Chrome. Its function name starts with `real_chrome_`. The single rule `default-filter = "not test(/(^|::)real_chrome_/)"` in `.config/nextest.toml` leaves them out of the default profile; the `nightly` profile uses `all()`. A new test that launches real Chrome must follow the prefix. Tests that use a fake `CHROME` script are not Chrome tests.
 
+The default profile stops at the first failing test. The `nightly` profile sets `fail-fast = false`, so it runs every test and reports all failures.
+
 Tests that share fixed ports or global state go in a nextest test group (`max-threads = 1`) in `.config/nextest.toml`. Never `#[ignore]` or delete a test to fix a parallel failure. `slow-timeout` reports slow tests in both profiles.
 
 nextest must be installed. When it is missing, lint prints the install command and exits 1:
