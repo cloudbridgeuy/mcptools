@@ -1,5 +1,5 @@
 use crate::prelude::*;
-use mcptools_core::gateway::{self, HttpResponseType, Upstream};
+use mcptools_core::gateway::{self, HttpResponseType, Incompatible, Upstream};
 use mcptools_core::gateway_status;
 use mcptools_core::oauth::{self, RefreshAction};
 use serde_json::{json, Value};
@@ -106,15 +106,35 @@ impl Client {
             client.secrets.dedup();
         }
         let started = async {
-            let result = client.request("initialize", json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"mcptools","version":env!("MCPTOOLS_VERSION")}}), super::startup_timeout()).await?;
-            let version = result["protocolVersion"].as_str().filter(|version| matches!(*version, "2024-11-05" | "2025-03-26" | "2025-06-18")).ok_or_else(|| eyre!("Upstream {} incompatible protocol", client.prefix))?;
-            if !result["capabilities"]["tools"].is_object() {
-                return Err(eyre!("Upstream {} incompatible tools", client.prefix));
-            }
+            let result = client
+                .request(
+                    "initialize",
+                    gateway::initialize_params(env!("MCPTOOLS_VERSION")),
+                    super::startup_timeout(),
+                )
+                .await?;
+            let version =
+                gateway::negotiate_initialize(&result).map_err(
+                    |incompatible| match incompatible {
+                        Incompatible::Protocol => {
+                            eyre!("Upstream {} incompatible protocol", client.prefix)
+                        }
+                        Incompatible::Tools => {
+                            eyre!("Upstream {} incompatible tools", client.prefix)
+                        }
+                    },
+                )?;
             client.protocol = Some(version.to_owned());
-            client.post(json!({"jsonrpc":"2.0","method":"notifications/initialized"}), None, super::startup_timeout()).await?;
+            client
+                .post(
+                    json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+                    None,
+                    super::startup_timeout(),
+                )
+                .await?;
             Ok(())
-        }.await;
+        }
+        .await;
         if let Err(error) = started {
             client.stop().await;
             return Err(error);

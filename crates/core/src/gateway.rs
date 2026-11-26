@@ -160,6 +160,33 @@ pub fn startup_catalog(
     })
 }
 
+pub const PROTOCOL_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Incompatible {
+    Protocol,
+    Tools,
+}
+
+pub fn initialize_params(client_version: &str) -> Value {
+    serde_json::json!({
+        "protocolVersion": PROTOCOL_VERSIONS[0],
+        "capabilities": {},
+        "clientInfo": {"name": "mcptools", "version": client_version}
+    })
+}
+
+pub fn negotiate_initialize(result: &Value) -> Result<&'static str, Incompatible> {
+    let version = PROTOCOL_VERSIONS
+        .into_iter()
+        .find(|version| result["protocolVersion"] == *version)
+        .ok_or(Incompatible::Protocol)?;
+    if !result["capabilities"]["tools"].is_object() {
+        return Err(Incompatible::Tools);
+    }
+    Ok(version)
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum HttpResponseType {
     Json,
@@ -630,6 +657,32 @@ pub fn merge_catalog(mut existing: Vec<CatalogEntry>, tools: &[GatewayTool]) -> 
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn initialize_requests_the_latest_supported_protocol_version() {
+        assert_eq!(initialize_params("1")["protocolVersion"], "2025-11-25");
+    }
+
+    #[test]
+    fn initialize_accepts_every_supported_version_the_server_answers_with() {
+        for version in ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"] {
+            let result = json!({"protocolVersion":version,"capabilities":{"tools":{}}});
+            assert_eq!(negotiate_initialize(&result), Ok(version));
+        }
+    }
+
+    #[test]
+    fn initialize_rejects_unknown_or_missing_versions_and_missing_tools() {
+        for result in [
+            json!({"protocolVersion":"2099-01-01","capabilities":{"tools":{}}}),
+            json!({"protocolVersion":20251125,"capabilities":{"tools":{}}}),
+            json!({"capabilities":{"tools":{}}}),
+        ] {
+            assert_eq!(negotiate_initialize(&result), Err(Incompatible::Protocol));
+        }
+        let result = json!({"protocolVersion":"2025-11-25","capabilities":{}});
+        assert_eq!(negotiate_initialize(&result), Err(Incompatible::Tools));
+    }
 
     #[test]
     fn timeout_duration_defaults_to_seconds_and_scales_when_unit_is_positive() {

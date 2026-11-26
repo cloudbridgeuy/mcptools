@@ -214,7 +214,12 @@ and `transport-child-process`, but adds another protocol model/transport layer
 and dependencies; it does not replace our custom lifecycle, cache or policy.
 The stdio client adds no SDK dependency; TOML configuration uses the `toml`
 crate. Supported protocol
-versions: 2024-11-05, 2025-03-26, 2025-06-18. Each request has a 4-MiB message
+versions: 2024-11-05, 2025-03-26, 2025-06-18, 2025-11-25. `initialize` requests
+2025-11-25. The connection uses the version in the response if it is in this
+list; HTTP then sends it as `MCP-Protocol-Version`. Any other version, or no
+`tools` capability, rejects the upstream. An HTTP response stream that closes
+before the response is not resumed with `Last-Event-ID`; the request fails.
+Each request has a 4-MiB message
 cap; tool calls use the configured timeout (default 300 seconds), and discovery
 has a fixed 30-second deadline and a 100-page cap. Calls to each
 upstream are serialized. Client `ping` is supported; other server-initiated

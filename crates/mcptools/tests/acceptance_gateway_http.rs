@@ -592,3 +592,100 @@ fn http_timeout_reports_prefix_without_secret() {
         started.elapsed()
     );
 }
+
+#[test]
+fn http_upstream_answering_with_latest_protocol_version_connects() {
+    use std::io::{BufRead, BufReader};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        let mut seen = Vec::new();
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = BufReader::new(&mut stream);
+            let mut headers = String::new();
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                let line = line.to_ascii_lowercase();
+                if let Some(value) = line.strip_prefix("content-length: ") {
+                    length = value.trim().parse::<usize>().unwrap();
+                }
+                headers.push_str(&line);
+            }
+            let mut bytes = vec![0; length];
+            reader.read_exact(&mut bytes).unwrap();
+            let request: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let method = request["method"].as_str().unwrap().to_owned();
+            let result = match method.as_str() {
+                "initialize" => {
+                    serde_json::json!({"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"tldraw-boards","title":"tldraw boards","version":"3.10.0"},"instructions":"Start with search_boards."})
+                }
+                "tools/list" => {
+                    serde_json::json!({"tools":[{"name":"search_boards","inputSchema":{"type":"object"}}]})
+                }
+                _ => serde_json::Value::Null,
+            };
+            let (status, body) = if request.get("id").is_some() {
+                (
+                    "200 OK",
+                    serde_json::json!({"jsonrpc":"2.0","id":request["id"],"result":result})
+                        .to_string(),
+                )
+            } else {
+                ("202 Accepted", String::new())
+            };
+            write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            let done = method == "tools/list";
+            seen.push((
+                method,
+                request["params"]["protocolVersion"]
+                    .as_str()
+                    .map(str::to_owned),
+                headers.contains("mcp-protocol-version: 2025-11-25"),
+            ));
+            if done {
+                break;
+            }
+        }
+        seen
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config.toml");
+    std::fs::write(
+        &config,
+        format!("[[gateway.upstreams]]\nprefix = 'tldraw'\nurl = 'http://{address}/mcp'\n"),
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mcptools"))
+        .env("MCPTOOLS_CONFIG", &config)
+        .args(["mcp", "catalog"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("tldraw_search_boards"));
+    assert_eq!(
+        server.join().unwrap(),
+        [
+            (
+                "initialize".to_owned(),
+                Some("2025-11-25".to_owned()),
+                false
+            ),
+            ("notifications/initialized".to_owned(), None, true),
+            ("tools/list".to_owned(), None, true),
+        ]
+    );
+}

@@ -446,19 +446,11 @@ impl StdioClient {
         let initialized = client
             .request(
                 "initialize",
-                json!({
-                    "protocolVersion": "2025-06-18",
-                    "capabilities": {},
-                    "clientInfo": {"name": "mcptools", "version": env!("MCPTOOLS_VERSION")}
-                }),
+                gateway::initialize_params(env!("MCPTOOLS_VERSION")),
                 startup_timeout(),
             )
             .await?;
-        if !matches!(
-            initialized["protocolVersion"].as_str(),
-            Some("2024-11-05" | "2025-03-26" | "2025-06-18")
-        ) || !initialized["capabilities"]["tools"].is_object()
-        {
+        if gateway::negotiate_initialize(&initialized).is_err() {
             return Err(eyre!(
                 "Upstream does not support a compatible tools protocol"
             ));
