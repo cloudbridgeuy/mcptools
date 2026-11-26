@@ -218,7 +218,7 @@ pub fn redirect_uri(
 }
 
 pub const DEFAULT_CLIENT_METADATA_URL: &str =
-    "https://raw.githubusercontent.com/cloudbridgeuy/mcptools/main/oauth/client-metadata.json";
+    "https://mcptools.cloudbridge.uy/oauth/client-metadata.json";
 pub const METADATA_REDIRECT_PORT: u16 = 33418;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1383,9 +1383,17 @@ mod tests {
     }
 
     #[test]
+    fn default_client_metadata_url_is_the_project_site() {
+        assert_eq!(
+            DEFAULT_CLIENT_METADATA_URL,
+            "https://mcptools.cloudbridge.uy/oauth/client-metadata.json"
+        );
+    }
+
+    #[test]
     fn repository_metadata_document_matches_the_constants() {
         let value: Value =
-            serde_json::from_str(include_str!("../../../oauth/client-metadata.json")).unwrap();
+            serde_json::from_str(include_str!("../../../site/oauth/client-metadata.json")).unwrap();
         let url = MetadataDocumentUrl::parse(DEFAULT_CLIENT_METADATA_URL).unwrap();
         let document = ClientMetadataDocument::parse(&value, &url).unwrap();
         assert_eq!(document.allows(&redirect(METADATA_REDIRECT_PORT)), Ok(()));

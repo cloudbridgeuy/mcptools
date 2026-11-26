@@ -1,5 +1,5 @@
 {
-  "client_id": "https://raw.githubusercontent.com/cloudbridgeuy/mcptools/main/oauth/client-metadata.json",
+  "client_id": "https://mcptools.cloudbridge.uy/oauth/client-metadata.json",
   "client_name": "mcptools",
   "redirect_uris": [
     "http://127.0.0.1:33418/callback",

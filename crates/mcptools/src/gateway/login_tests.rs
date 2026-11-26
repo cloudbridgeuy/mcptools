@@ -565,7 +565,7 @@ async fn unlisted_redirect_in_the_default_document_stops_the_login() {
     serve_document(
         &env,
         DEFAULT_CLIENT_METADATA_URL,
-        serde_json::from_str(include_str!("../../../../oauth/client-metadata.json")).unwrap(),
+        serde_json::from_str(include_str!("../../../../site/oauth/client-metadata.json")).unwrap(),
     )
     .await;
     let reason = failed_before_authorization(&env).await;
@@ -635,10 +635,7 @@ async fn metadata_document_login_binds_the_listed_port_by_default() {
         reason.contains(&format!("callback port {METADATA_REDIRECT_PORT}")),
         "{reason}"
     );
-    assert_eq!(
-        env.requests("/cloudbridgeuy/mcptools/main/oauth/client-metadata.json")
-            .await,
-        0
-    );
+    let default_url = reqwest::Url::parse(DEFAULT_CLIENT_METADATA_URL).unwrap();
+    assert_eq!(env.requests(default_url.path()).await, 0);
     shutdown().await;
 }

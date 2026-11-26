@@ -532,9 +532,11 @@ Login uses the callback port 33418 and the
 
 - **Cannot bind port 33418:** stop the process that uses the port. A different
   `redirect_port` also needs your own `client_metadata_url` document.
-- **Cannot fetch the client metadata document:** the default URL resolves only
-  after `oauth/client-metadata.json` is on the mcptools `main` branch.
-- **Rejected client (unverified):** `raw.githubusercontent.com` serves the file as
-  `text/plain` and caches it for about 5 minutes. If Clerk rejects it, host the
-  document as `application/json` and set `client_metadata_url`; its `client_id`
-  must equal that URL.
+- **Cannot fetch the client metadata document:** the default URL,
+  `https://mcptools.cloudbridge.uy/oauth/client-metadata.json`, fails the
+  self-check until the
+  [metadata site is deployed](mcp-server.md#deploying-the-metadata-site).
+- **`invalid_client`, "could not be resolved":** Clerk rejects a document served
+  as `text/plain`. The document must stay served as `application/json`. This
+  also applies to your own `client_metadata_url`; its `client_id` must equal
+  that URL.
