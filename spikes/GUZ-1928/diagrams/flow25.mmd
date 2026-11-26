@@ -1,0 +1,30 @@
+flowchart TD
+  start([Request]) --> auth{Token valid?}
+  auth -->|no| deny[Reject 401]
+  auth -->|yes| parse[/Parse source/]
+  parse --> kind{Diagram type}
+  kind -->|flowchart| render[[Render in Chrome]]
+  kind -->|sequence| render
+  kind -.->|other| unsupported>Unsupported]
+  subgraph chrome [Headless Chrome]
+    render --> svg[SVG]
+    svg --> db[(Diagram db)]
+    svg --> bounds{{Read bounds}}
+    db --> join((Join))
+    bounds --> join
+  end
+  join --> map[Map to ops]
+  map --> shapes[\Shape table\]
+  shapes --> batch[Split batches]
+  batch --> board{Board open?}
+  board -->|no| ask(Ask user)
+  ask -.-> board
+  board -->|yes| apply[apply_ops]
+  apply ==> info[get_page_info]
+  info --> shot[/Screenshot\]
+  shot --> good{Layout ok?}
+  good -->|no| fix[\Adjust scale/]
+  fix --> map
+  good -->|yes| done(((Done)))
+  deny --> log[(Audit log)]
+  unsupported --> log

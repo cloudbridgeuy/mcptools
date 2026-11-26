@@ -1,0 +1,350 @@
+{
+ "kind": "sequence",
+ "missing": [],
+ "participants": [
+  {
+   "id": "U",
+   "label": "User",
+   "type": "actor",
+   "heads": [
+    {
+     "x": 58.11,
+     "y": 0,
+     "w": 33.99,
+     "h": 67.96
+    },
+    {
+     "x": 58.11,
+     "y": 692,
+     "w": 33.99,
+     "h": 67.96
+    }
+   ],
+   "lifeline": [
+    {
+     "x": 75,
+     "y": 74
+    },
+    {
+     "x": 75,
+     "y": 686
+    }
+   ]
+  },
+  {
+   "id": "A",
+   "label": "Agent",
+   "type": "participant",
+   "heads": [
+    {
+     "x": 200,
+     "y": 0,
+     "w": 150,
+     "h": 74
+    },
+    {
+     "x": 200,
+     "y": 686,
+     "w": 150,
+     "h": 74
+    }
+   ],
+   "lifeline": [
+    {
+     "x": 275,
+     "y": 74
+    },
+    {
+     "x": 275,
+     "y": 686
+    }
+   ]
+  },
+  {
+   "id": "G",
+   "label": "Gateway",
+   "type": "participant",
+   "heads": [
+    {
+     "x": 400,
+     "y": 0,
+     "w": 150,
+     "h": 74
+    },
+    {
+     "x": 400,
+     "y": 686,
+     "w": 150,
+     "h": 74
+    }
+   ],
+   "lifeline": [
+    {
+     "x": 475,
+     "y": 74
+    },
+    {
+     "x": 475,
+     "y": 686
+    }
+   ]
+  },
+  {
+   "id": "T",
+   "label": "tldraw",
+   "type": "participant",
+   "heads": [
+    {
+     "x": 616,
+     "y": 0,
+     "w": 150,
+     "h": 74
+    },
+    {
+     "x": 616,
+     "y": 686,
+     "w": 150,
+     "h": 74
+    }
+   ],
+   "lifeline": [
+    {
+     "x": 691,
+     "y": 74
+    },
+    {
+     "x": 691,
+     "y": 686
+    }
+   ]
+  }
+ ],
+ "messages": [
+  {
+   "id": "i0",
+   "from": "U",
+   "to": "A",
+   "label": "draw this diagram",
+   "dashed": false,
+   "type": 0,
+   "points": [
+    {
+     "x": 76,
+     "y": 120
+    },
+    {
+     "x": 268,
+     "y": 120
+    }
+   ]
+  },
+  {
+   "id": "i1",
+   "from": "A",
+   "to": "G",
+   "label": "mermaid_to_tldraw",
+   "dashed": false,
+   "type": 0,
+   "points": [
+    {
+     "x": 276,
+     "y": 166
+    },
+    {
+     "x": 464,
+     "y": 166
+    }
+   ]
+  },
+  {
+   "id": "i3",
+   "from": "G",
+   "to": "G",
+   "label": "render in Chrome",
+   "dashed": false,
+   "type": 0,
+   "points": [
+    {
+     "x": 480,
+     "y": 212
+    },
+    {
+     "x": 504.82,
+     "y": 210.69
+    },
+    {
+     "x": 525,
+     "y": 222
+    },
+    {
+     "x": 504.82,
+     "y": 233.31
+    },
+    {
+     "x": 480,
+     "y": 232
+    }
+   ]
+  },
+  {
+   "id": "i4",
+   "from": "G",
+   "to": "T",
+   "label": "apply_ops",
+   "dashed": false,
+   "type": 0,
+   "points": [
+    {
+     "x": 480,
+     "y": 288
+    },
+    {
+     "x": 680,
+     "y": 288
+    }
+   ]
+  },
+  {
+   "id": "i6",
+   "from": "T",
+   "to": "G",
+   "label": "per-op results",
+   "dashed": true,
+   "type": 1,
+   "points": [
+    {
+     "x": 686,
+     "y": 334
+    },
+    {
+     "x": 486,
+     "y": 334
+    }
+   ]
+  },
+  {
+   "id": "i10",
+   "from": "G",
+   "to": "T",
+   "label": "get_cluster_screenshot",
+   "dashed": false,
+   "type": 0,
+   "points": [
+    {
+     "x": 480,
+     "y": 472
+    },
+    {
+     "x": 684,
+     "y": 472
+    }
+   ]
+  },
+  {
+   "id": "i11",
+   "from": "T",
+   "to": "G",
+   "label": "image",
+   "dashed": true,
+   "type": 1,
+   "points": [
+    {
+     "x": 690,
+     "y": 518
+    },
+    {
+     "x": 486,
+     "y": 518
+    }
+   ]
+  },
+  {
+   "id": "i13",
+   "from": "G",
+   "to": "A",
+   "label": "progress",
+   "dashed": false,
+   "type": 24,
+   "points": [
+    {
+     "x": 470,
+     "y": 574
+    },
+    {
+     "x": 282,
+     "y": 574
+    }
+   ]
+  },
+  {
+   "id": "i14",
+   "from": "G",
+   "to": "A",
+   "label": "shape ids",
+   "dashed": true,
+   "type": 1,
+   "points": [
+    {
+     "x": 470,
+     "y": 620
+    },
+    {
+     "x": 282,
+     "y": 620
+    }
+   ]
+  },
+  {
+   "id": "i16",
+   "from": "A",
+   "to": "U",
+   "label": "board url",
+   "dashed": true,
+   "type": 1,
+   "points": [
+    {
+     "x": 274,
+     "y": 666
+    },
+    {
+     "x": 82,
+     "y": 666
+    }
+   ]
+  }
+ ],
+ "notes": [
+  {
+   "id": "i8",
+   "text": "one batch per call",
+   "x": 450,
+   "y": 344,
+   "w": 266,
+   "h": 37
+  }
+ ],
+ "activations": [
+  {
+   "x": 470,
+   "y": 166,
+   "w": 10,
+   "h": 454
+  },
+  {
+   "x": 686,
+   "y": 290,
+   "w": 10,
+   "h": 44
+  }
+ ],
+ "frames": [
+  {
+   "id": "i12",
+   "title": "loop [until board is clean]",
+   "x": 460,
+   "y": 391,
+   "w": 242,
+   "h": 137
+  }
+ ]
+}

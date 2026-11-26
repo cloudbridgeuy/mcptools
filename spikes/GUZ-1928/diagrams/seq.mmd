@@ -1,0 +1,18 @@
+sequenceDiagram
+  actor U as User
+  participant A as Agent
+  participant G as Gateway
+  participant T as tldraw
+  U->>A: draw this diagram
+  A->>+G: mermaid_to_tldraw
+  G->>G: render in Chrome
+  G->>+T: apply_ops
+  T-->>-G: per-op results
+  Note over G,T: one batch per call
+  loop until board is clean
+    G->>T: get_cluster_screenshot
+    T-->>G: image
+  end
+  G-)A: progress
+  G-->>-A: shape ids
+  A-->>U: board url

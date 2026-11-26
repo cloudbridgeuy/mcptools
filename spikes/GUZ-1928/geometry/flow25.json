@@ -1,0 +1,990 @@
+{
+ "kind": "flowchart",
+ "missing": [],
+ "nodes": [
+  {
+   "id": "start",
+   "domId": "flowchart-start-0",
+   "text": "Request",
+   "shape": "stadium",
+   "x": 196.36,
+   "y": 12,
+   "w": 171.23,
+   "h": 45
+  },
+  {
+   "id": "auth",
+   "domId": "flowchart-auth-1",
+   "text": "Token valid?",
+   "shape": "diamond",
+   "x": 196.98,
+   "y": 97,
+   "w": 171,
+   "h": 171
+  },
+  {
+   "id": "deny",
+   "domId": "flowchart-deny-3",
+   "text": "Reject 401",
+   "shape": "square",
+   "x": 12,
+   "y": 508,
+   "w": 152,
+   "h": 45
+  },
+  {
+   "id": "parse",
+   "domId": "flowchart-parse-5",
+   "text": "Parse source",
+   "shape": "lean_right",
+   "x": 398.23,
+   "y": 369,
+   "w": 186,
+   "h": 36
+  },
+  {
+   "id": "kind",
+   "domId": "flowchart-kind-7",
+   "text": "Diagram type",
+   "shape": "diamond",
+   "x": 406.23,
+   "y": 445,
+   "w": 171,
+   "h": 171
+  },
+  {
+   "id": "render",
+   "domId": "flowchart-render-9",
+   "text": "Render in Chrome",
+   "shape": "subroutine",
+   "x": 448.25,
+   "y": 775,
+   "w": 164,
+   "h": 33
+  },
+  {
+   "id": "unsupported",
+   "domId": "flowchart-unsupported-13",
+   "text": "Unsupported",
+   "shape": "odd",
+   "x": 109,
+   "y": 929.59,
+   "w": 173.25,
+   "h": 45
+  },
+  {
+   "id": "svg",
+   "domId": "flowchart-svg-15",
+   "text": "SVG",
+   "shape": "square",
+   "x": 454.25,
+   "y": 832,
+   "w": 152,
+   "h": 45
+  },
+  {
+   "id": "db",
+   "domId": "flowchart-db-17",
+   "text": "Diagram db",
+   "shape": "cylinder",
+   "x": 346.25,
+   "y": 939.93,
+   "w": 144,
+   "h": 85.14
+  },
+  {
+   "id": "bounds",
+   "domId": "flowchart-bounds-19",
+   "text": "Read bounds",
+   "shape": "hexagon",
+   "x": 540.25,
+   "y": 937,
+   "w": 204,
+   "h": 91
+  },
+  {
+   "id": "join",
+   "domId": "flowchart-join-21",
+   "text": "Join",
+   "shape": "circle",
+   "x": 497.66,
+   "y": 1088,
+   "w": 65.18,
+   "h": 65.18
+  },
+  {
+   "id": "map",
+   "domId": "flowchart-map-25",
+   "text": "Map to ops",
+   "shape": "square",
+   "x": 454.25,
+   "y": 1253.94,
+   "w": 152,
+   "h": 45
+  },
+  {
+   "id": "shapes",
+   "domId": "flowchart-shapes-27",
+   "text": "Shape table",
+   "shape": "lean_left",
+   "x": 380.75,
+   "y": 1352.33,
+   "w": 186,
+   "h": 36
+  },
+  {
+   "id": "batch",
+   "domId": "flowchart-batch-29",
+   "text": "Split batches",
+   "shape": "square",
+   "x": 397.75,
+   "y": 1428.33,
+   "w": 152,
+   "h": 45
+  },
+  {
+   "id": "board",
+   "domId": "flowchart-board-31",
+   "text": "Board open?",
+   "shape": "diamond",
+   "x": 388.75,
+   "y": 1513.33,
+   "w": 171,
+   "h": 171
+  },
+  {
+   "id": "ask",
+   "domId": "flowchart-ask-33",
+   "text": "Ask user",
+   "shape": "round",
+   "x": 418.58,
+   "y": 1785.33,
+   "w": 150,
+   "h": 51
+  },
+  {
+   "id": "apply",
+   "domId": "flowchart-apply-37",
+   "text": "apply_ops",
+   "shape": "square",
+   "x": 226.58,
+   "y": 1788.33,
+   "w": 152,
+   "h": 45
+  },
+  {
+   "id": "info",
+   "domId": "flowchart-info-39",
+   "text": "get_page_info",
+   "shape": "square",
+   "x": 226.58,
+   "y": 1876.33,
+   "w": 152,
+   "h": 45
+  },
+  {
+   "id": "shot",
+   "domId": "flowchart-shot-41",
+   "text": "Screenshot",
+   "shape": "trapezoid",
+   "x": 209.58,
+   "y": 1961.33,
+   "w": 186,
+   "h": 36
+  },
+  {
+   "id": "good",
+   "domId": "flowchart-good-43",
+   "text": "Layout ok?",
+   "shape": "diamond",
+   "x": 217.58,
+   "y": 2037.33,
+   "w": 171,
+   "h": 171
+  },
+  {
+   "id": "fix",
+   "domId": "flowchart-fix-45",
+   "text": "Adjust scale",
+   "shape": "inv_trapezoid",
+   "x": 401.58,
+   "y": 2309.33,
+   "w": 231,
+   "h": 51
+  },
+  {
+   "id": "done",
+   "domId": "flowchart-done-49",
+   "text": "Done",
+   "shape": "doublecircle",
+   "x": 229.66,
+   "y": 2309.33,
+   "w": 95.51,
+   "h": 95.51
+  },
+  {
+   "id": "log",
+   "domId": "flowchart-log-51",
+   "text": "Audit log",
+   "shape": "cylinder",
+   "x": 69.81,
+   "y": 1227.18,
+   "w": 144,
+   "h": 85.15
+  }
+ ],
+ "groups": [
+  {
+   "id": "chrome",
+   "title": "Headless Chrome",
+   "x": 322.25,
+   "y": 727,
+   "w": 446,
+   "h": 450.18
+  }
+ ],
+ "edges": [
+  {
+   "id": "L_start_auth_0",
+   "from": "start",
+   "to": "auth",
+   "label": "",
+   "stroke": "normal",
+   "type": "arrow_point",
+   "points": [
+    {
+     "x": 281.98,
+     "y": 57
+    },
+    {
+     "x": 281.98,
+     "y": 97
+    }
+   ]
+  },
+  {
+   "id": "L_auth_deny_0",
+   "from": "auth",
+   "to": "deny",
+   "label": "no",
+   "stroke": "normal",
+   "type": "arrow_point",
+   "points": [
+    {
+     "x": 256.81,
+     "y": 242.83
+    },
+    {
+     "x": 256.81,
+     "y": 268
+    },
+    {
+     "x": 256.81,
+     "y": 288
+    },
+    {
+     "x": 88,
+     "y": 288
+    },
+    {
+     "x": 88,
+     "y": 387
+    },
+    {
+     "x": 88,
+     "y": 508
+    }
+   ]
+  },
+  {
+   "id": "L_auth_parse_0",
+   "from": "auth",
+   "to": "parse",
+   "label": "yes",
+   "stroke": "normal",
+   "type": "arrow_point",
+   "points": [
+    {
+     "x": 307.14,
+     "y": 242.83
+    },
+    {
+     "x": 307.14,
+     "y": 268
+    },
+    {
+     "x": 307.14,
+     "y": 288
+    },
+    {
+     "x": 491.23,
+     "y": 288
+    },
+    {
+     "x": 491.23,
+     "y": 369
+    }
+   ]
+  },
+  {
+   "id": "L_parse_kind_0",
+   "from": "parse",
+   "to": "kind",
+   "label": "",
+   "stroke": "normal",
+   "type": "arrow_point",
+   "points": [
+    {
+     "x": 491.23,
+     "y": 405
+    },
+    {
+     "x": 491.23,
+     "y": 445
+    }
+   ]
+  },
+  {
+   "id": "L_kind_render_0",
+   "from": "kind",
+   "to": "render",
+   "label": "flowchart",
+   "stroke": "normal",
+   "type": "arrow_point",
+   "points": [
+    {
+     "x": 491.23,
+     "y": 616
+    },
+    {
+     "x": 491.23,
+     "y": 697
+    },
+    {
+     "x": 506.52,
+     "y": 697
+    },
+    {
+     "x": 506.52,
+     "y": 717
+    },
+    {
+     "x": 506.52,
+     "y": 775
+    }
+   ]
+  },
+  {
+   "id": "L_kind_render_2",
+   "from": "kind",
+   "to": "render",
+   "label": "sequence",
+   "stroke": "normal",
+   "type": "arrow_point",
+   "points": [
+    {
+     "x": 528.98,
+     "y": 578.25
+    },
+    {
+     "x": 528.98,
+     "y": 616
+    },
+    {
+     "x": 528.98,
+     "y": 636
+    },
+    {
+     "x": 569.27,
+     "y": 636
+    },
+    {
+     "x": 569.27,
+     "y": 697
+    },
+    {
+     "x": 553.98,
+     "y": 697
+    },
+    {
+     "x": 553.98,
+     "y": 717
+    },
+    {
+     "x": 553.98,
+     "y": 775
+    }
+   ]
+  },
+  {
+   "id": "L_kind_unsupported_0",
+   "from": "kind",
+   "to": "unsupported",
+   "label": "other",
+   "stroke": "dotted",
+   "type": "arrow_point",
+   "points": [
+    {
+     "x": 453.48,
+     "y": 578.25
+    },
+    {
+     "x": 453.48,
+     "y": 616
+    },
+    {
+     "x": 453.48,
+     "y": 636
+    },
+    {
+     "x": 195.62,
+     "y": 636
+    },
+    {
+     "x": 195.62,
+     "y": 929.59
+    }
+   ]
+  },
+  {
+   "id": "L_render_svg_0",
+   "from": "render",
+   "to": "svg",
+   "label": "",
+   "stroke": "normal",
+   "type": "arrow_point",
+   "points": [
+    {
+     "x": 530.25,
+     "y": 808
+    },
+    {
+     "x": 530.25,
+     "y": 832
+    }
+   ]
+  },
+  {
+   "id": "L_svg_db_0",
+   "from": "svg",
+   "to": "db",
+   "label": "",
+   "stroke": "normal",
+   "type": "arrow_point",
+   "points": [
+    {
+     "x": 508.52,
+     "y": 877
+    },
+    {
+     "x": 508.52,
+     "y": 907
+    },
+    {
+     "x": 418.25,
+     "y": 907
+    },
+    {
+     "x": 418.25,
+     "y": 939.93
+    }
+   ]
+  },
+  {
+   "id": "L_svg_bounds_0",
+   "from": "svg",
+   "to": "bounds",
+   "label": "",
+   "stroke": "normal",
+   "type": "arrow_point",
+   "points": [
+    {
+     "x": 551.98,
+     "y": 877
+    },
+    {
+     "x": 551.98,
+     "y": 907
+    },
+    {
+     "x": 642.25,
+     "y": 907
+    },
+    {
+     "x": 642.25,
+     "y": 937
+    }
+   ]
+  },
+  {
+   "id": "L_db_join_0",
+   "from": "db",
+   "to": "join",
+   "label": "",
+   "stroke": "normal",
+   "type": "arrow_point",
+   "points": [
+    {
+     "x": 418.25,
+     "y": 1025.07
+    },
+    {
+     "x": 418.25,
+     "y": 1058
+    },
+    {
+     "x": 522.99,
+     "y": 1058
+    },
+    {
+     "x": 522.99,
+     "y": 1088
+    }
+   ]
+  },
+  {
+   "id": "L_bounds_join_0",
+   "from": "bounds",
+   "to": "join",
+   "label": "",
+   "stroke": "normal",
+   "type": "arrow_point",
+   "points": [
+    {
+     "x": 642.25,
+     "y": 1028
+    },
+    {
+     "x": 642.25,
+     "y": 1058
+    },
+    {
+     "x": 537.51,
+     "y": 1058
+    },
+    {
+     "x": 537.51,
+     "y": 1088
+    }
+   ]
+  },
+  {
+   "id": "L_join_map_0",
+   "from": "join",
+   "to": "map",
+   "label": "",
+   "stroke": "normal",
+   "type": "arrow_point",
+   "points": [
+    {
+     "x": 530.25,
+     "y": 1153.18
+    },
+    {
+     "x": 530.25,
+     "y": 1187.18
+    },
+    {
+     "x": 530.25,
+     "y": 1253.94
+    }
+   ]
+  },
+  {
+   "id": "L_map_shapes_0",
+   "from": "map",
+   "to": "shapes",
+   "label": "",
+   "stroke": "normal",
+   "type": "arrow_point",
+   "points": [
+    {
+     "x": 508.25,
+     "y": 1298.94
+    },
+    {
+     "x": 508.25,
+     "y": 1332.33
+    },
+    {
+     "x": 473.75,
+     "y": 1332.33
+    },
+    {
+     "x": 473.75,
+     "y": 1352.33
+    }
+   ]
+  },
+  {
+   "id": "L_shapes_batch_0",
+   "from": "shapes",
+   "to": "batch",
+   "label": "",
+   "stroke": "normal",
+   "type": "arrow_point",
+   "points": [
+    {
+     "x": 473.75,
+     "y": 1388.33
+    },
+    {
+     "x": 473.75,
+     "y": 1428.33
+    }
+   ]
+  },
+  {
+   "id": "L_batch_board_0",
+   "from": "batch",
+   "to": "board",
+   "label": "",
+   "stroke": "normal",
+   "type": "arrow_point",
+   "points": [
+    {
+     "x": 473.75,
+     "y": 1473.33
+    },
+    {
+     "x": 473.75,
+     "y": 1513.33
+    }
+   ]
+  },
+  {
+   "id": "L_board_ask_0",
+   "from": "board",
+   "to": "ask",
+   "label": "no",
+   "stroke": "normal",
+   "type": "arrow_point",
+   "points": [
+    {
+     "x": 473.75,
+     "y": 1684.33
+    },
+    {
+     "x": 473.75,
+     "y": 1765.33
+    },
+    {
+     "x": 471.92,
+     "y": 1765.33
+    },
+    {
+     "x": 471.92,
+     "y": 1785.33
+    }
+   ]
+  },
+  {
+   "id": "L_ask_board_0",
+   "from": "ask",
+   "to": "board",
+   "label": "",
+   "stroke": "dotted",
+   "type": "arrow_point",
+   "points": [
+    {
+     "x": 515.25,
+     "y": 1785.33
+    },
+    {
+     "x": 515.25,
+     "y": 1734.83
+    },
+    {
+     "x": 515.25,
+     "y": 1704.33
+    },
+    {
+     "x": 511.5,
+     "y": 1704.33
+    },
+    {
+     "x": 511.5,
+     "y": 1684.33
+    },
+    {
+     "x": 511.5,
+     "y": 1646.58
+    }
+   ]
+  },
+  {
+   "id": "L_board_apply_0",
+   "from": "board",
+   "to": "apply",
+   "label": "yes",
+   "stroke": "normal",
+   "type": "arrow_point",
+   "points": [
+    {
+     "x": 436,
+     "y": 1646.58
+    },
+    {
+     "x": 436,
+     "y": 1684.33
+    },
+    {
+     "x": 436,
+     "y": 1704.33
+    },
+    {
+     "x": 302.58,
+     "y": 1704.33
+    },
+    {
+     "x": 302.58,
+     "y": 1788.33
+    }
+   ]
+  },
+  {
+   "id": "L_apply_info_0",
+   "from": "apply",
+   "to": "info",
+   "label": "",
+   "stroke": "thick",
+   "type": "arrow_point",
+   "points": [
+    {
+     "x": 302.58,
+     "y": 1833.33
+    },
+    {
+     "x": 302.58,
+     "y": 1876.33
+    }
+   ]
+  },
+  {
+   "id": "L_info_shot_0",
+   "from": "info",
+   "to": "shot",
+   "label": "",
+   "stroke": "normal",
+   "type": "arrow_point",
+   "points": [
+    {
+     "x": 302.58,
+     "y": 1921.33
+    },
+    {
+     "x": 302.58,
+     "y": 1961.33
+    }
+   ]
+  },
+  {
+   "id": "L_shot_good_0",
+   "from": "shot",
+   "to": "good",
+   "label": "",
+   "stroke": "normal",
+   "type": "arrow_point",
+   "points": [
+    {
+     "x": 302.58,
+     "y": 1997.33
+    },
+    {
+     "x": 302.58,
+     "y": 2037.33
+    }
+   ]
+  },
+  {
+   "id": "L_good_fix_0",
+   "from": "good",
+   "to": "fix",
+   "label": "no",
+   "stroke": "normal",
+   "type": "arrow_point",
+   "points": [
+    {
+     "x": 327.75,
+     "y": 2183.16
+    },
+    {
+     "x": 327.75,
+     "y": 2208.33
+    },
+    {
+     "x": 327.75,
+     "y": 2228.33
+    },
+    {
+     "x": 386.63,
+     "y": 2228.33
+    },
+    {
+     "x": 386.63,
+     "y": 2289.33
+    },
+    {
+     "x": 481.92,
+     "y": 2289.33
+    },
+    {
+     "x": 481.92,
+     "y": 2309.33
+    }
+   ]
+  },
+  {
+   "id": "L_fix_map_0",
+   "from": "fix",
+   "to": "map",
+   "label": "",
+   "stroke": "normal",
+   "type": "arrow_point",
+   "points": [
+    {
+     "x": 552.25,
+     "y": 2309.33
+    },
+    {
+     "x": 552.25,
+     "y": 2289.33
+    },
+    {
+     "x": 588.58,
+     "y": 2289.33
+    },
+    {
+     "x": 588.58,
+     "y": 2258.83
+    },
+    {
+     "x": 588.58,
+     "y": 2122.83
+    },
+    {
+     "x": 588.58,
+     "y": 1979.33
+    },
+    {
+     "x": 588.58,
+     "y": 1898.83
+    },
+    {
+     "x": 588.58,
+     "y": 1810.83
+    },
+    {
+     "x": 588.58,
+     "y": 1734.83
+    },
+    {
+     "x": 588.58,
+     "y": 1598.83
+    },
+    {
+     "x": 588.58,
+     "y": 1450.83
+    },
+    {
+     "x": 588.58,
+     "y": 1370.33
+    },
+    {
+     "x": 588.58,
+     "y": 1332.33
+    },
+    {
+     "x": 552.25,
+     "y": 1332.33
+    },
+    {
+     "x": 552.25,
+     "y": 1298.94
+    }
+   ]
+  },
+  {
+   "id": "L_good_done_0",
+   "from": "good",
+   "to": "done",
+   "label": "yes",
+   "stroke": "normal",
+   "type": "arrow_point",
+   "points": [
+    {
+     "x": 277.42,
+     "y": 2183.16
+    },
+    {
+     "x": 277.42,
+     "y": 2208.33
+    },
+    {
+     "x": 277.42,
+     "y": 2309.33
+    }
+   ]
+  },
+  {
+   "id": "L_deny_log_0",
+   "from": "deny",
+   "to": "log",
+   "label": "",
+   "stroke": "normal",
+   "type": "arrow_point",
+   "points": [
+    {
+     "x": 88,
+     "y": 553
+    },
+    {
+     "x": 88,
+     "y": 666.5
+    },
+    {
+     "x": 88,
+     "y": 952.09
+    },
+    {
+     "x": 88,
+     "y": 1207.18
+    },
+    {
+     "x": 121.15,
+     "y": 1207.18
+    },
+    {
+     "x": 121.15,
+     "y": 1227.18
+    }
+   ]
+  },
+  {
+   "id": "L_unsupported_log_0",
+   "from": "unsupported",
+   "to": "log",
+   "label": "",
+   "stroke": "normal",
+   "type": "arrow_point",
+   "points": [
+    {
+     "x": 195.62,
+     "y": 974.59
+    },
+    {
+     "x": 195.62,
+     "y": 1207.18
+    },
+    {
+     "x": 162.48,
+     "y": 1207.18
+    },
+    {
+     "x": 162.48,
+     "y": 1227.18
+    }
+   ]
+  }
+ ]
+}
