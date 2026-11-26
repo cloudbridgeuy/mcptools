@@ -61,6 +61,8 @@ pub struct Upstream {
     pub token_endpoint: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub auth_params: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_metadata_url: Option<String>,
     #[serde(default)]
     pub args: Vec<String>,
     #[serde(default)]
@@ -1048,7 +1050,9 @@ mod tests {
         changed["upstreams"][0]["client_secret"] = serde_json::json!("second");
         assert_eq!(fingerprint(&first), fingerprint(&config(changed).unwrap()));
         assert_eq!(
-            crate::oauth::redirect_uri(&first.upstreams[0], 5555),
+            crate::oauth::redirect_uri(&first.upstreams[0], 5555)
+                .unwrap()
+                .to_string(),
             "https://example.com/return"
         );
         for (field, value) in [
@@ -1069,11 +1073,30 @@ mod tests {
         let mut local = first.upstreams[0].clone();
         local.redirect_uri = None;
         assert_eq!(
-            crate::oauth::redirect_uri(&local, 5555),
+            crate::oauth::redirect_uri(&local, 5555)
+                .unwrap()
+                .to_string(),
             "http://127.0.0.1:5555/callback"
         );
         local.redirect_port = Some(65535);
         assert!(crate::oauth::validate_settings(&local).is_ok());
+    }
+
+    #[test]
+    fn client_metadata_url_is_an_oauth_setting_that_keys_the_cache_only_when_set() {
+        let plain =
+            json!({"upstreams":[{"prefix":"a","url":"https://example.com","auth":"oauth"}]});
+        let mut with_url = plain.clone();
+        with_url["upstreams"][0]["client_metadata_url"] =
+            json!("https://client.example/client.json");
+        let plain = config(plain).unwrap();
+        let with_url = config(with_url).unwrap();
+        assert_ne!(fingerprint(&plain), fingerprint(&with_url));
+        assert!(serde_json::to_value(&plain).unwrap()["upstreams"][0]
+            .get("client_metadata_url")
+            .is_none());
+        let without_auth = json!({"upstreams":[{"prefix":"a","url":"https://example.com","client_metadata_url":"https://client.example/client.json"}]});
+        assert!(config(without_auth).is_err());
     }
 
     fn static_oauth(extra: serde_json::Value) -> serde_json::Value {
@@ -1150,7 +1173,12 @@ mod tests {
         )
         .unwrap();
         let serialized = serde_json::to_value(&with_defaults).unwrap();
-        for key in ["authorization_endpoint", "token_endpoint", "auth_params"] {
+        for key in [
+            "authorization_endpoint",
+            "token_endpoint",
+            "auth_params",
+            "client_metadata_url",
+        ] {
             assert!(serialized["upstreams"][0].get(key).is_none(), "{key}");
         }
     }

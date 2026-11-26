@@ -116,6 +116,17 @@ pub fn validate_settings(upstream: &crate::gateway::Upstream) -> Result<(), &'st
     }) {
         return Err("oauth auth_params must not be empty or override mcptools parameters");
     }
+    client_metadata_url(upstream).map_err(|error| match error {
+        MetadataUrlError::Invalid => {
+            "oauth client_metadata_url must be a URL without credentials or fragment"
+        }
+        MetadataUrlError::NotHttps => "oauth client_metadata_url must use HTTPS",
+        MetadataUrlError::RootPath => "oauth client_metadata_url must have a path",
+        MetadataUrlError::RequiresOAuth => "oauth client_metadata_url requires auth = oauth",
+        MetadataUrlError::ConflictsWithClientId => {
+            "oauth client_metadata_url cannot be set with client_id"
+        }
+    })?;
     Ok(())
 }
 
@@ -172,11 +183,261 @@ pub fn resolve_client_secret(
     }).transpose()
 }
 
-pub fn redirect_uri(upstream: &crate::gateway::Upstream, bound_port: u16) -> String {
-    upstream
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RedirectUri(Url);
+
+impl RedirectUri {
+    pub fn as_url(&self) -> &Url {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for RedirectUri {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.0.as_str())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum RedirectUriError {
+    #[error("Invalid OAuth redirect URI; set redirect_uri to an HTTPS URL")]
+    Invalid,
+}
+
+pub fn redirect_uri(
+    upstream: &crate::gateway::Upstream,
+    bound_port: u16,
+) -> Result<RedirectUri, RedirectUriError> {
+    let text = upstream
         .redirect_uri
         .clone()
-        .unwrap_or_else(|| format!("http://127.0.0.1:{bound_port}/callback"))
+        .unwrap_or_else(|| format!("http://127.0.0.1:{bound_port}/callback"));
+    safe_url(&text)
+        .map(RedirectUri)
+        .ok_or(RedirectUriError::Invalid)
+}
+
+pub const DEFAULT_CLIENT_METADATA_URL: &str =
+    "https://raw.githubusercontent.com/cloudbridgeuy/mcptools/main/oauth/client-metadata.json";
+pub const METADATA_REDIRECT_PORT: u16 = 33418;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientId(String);
+
+impl AsRef<str> for ClientId {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<ClientId> for String {
+    fn from(id: ClientId) -> Self {
+        id.0
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct ClientSecret(String);
+
+impl std::fmt::Debug for ClientSecret {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("ClientSecret(<redacted>)")
+    }
+}
+
+impl From<ClientSecret> for String {
+    fn from(secret: ClientSecret) -> Self {
+        secret.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegistrationEndpoint(Url);
+
+impl RegistrationEndpoint {
+    pub fn as_url(&self) -> &Url {
+        &self.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum MetadataUrlError {
+    #[error("oauth client_metadata_url must be a URL without credentials or fragment")]
+    Invalid,
+    #[error("oauth client_metadata_url must use HTTPS")]
+    NotHttps,
+    #[error("oauth client_metadata_url must have a path")]
+    RootPath,
+    #[error("oauth client_metadata_url requires auth = oauth")]
+    RequiresOAuth,
+    #[error("oauth client_metadata_url cannot be set with client_id")]
+    ConflictsWithClientId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MetadataDocumentUrl(Url);
+
+impl MetadataDocumentUrl {
+    pub fn parse(text: &str) -> Result<Self, MetadataUrlError> {
+        let url = Url::parse(text).map_err(|_| MetadataUrlError::Invalid)?;
+        if url.scheme() != "https" {
+            return Err(MetadataUrlError::NotHttps);
+        }
+        let url = safe_url(url.as_str()).ok_or(MetadataUrlError::Invalid)?;
+        if url.path() == "/" {
+            return Err(MetadataUrlError::RootPath);
+        }
+        Ok(Self(url))
+    }
+
+    pub fn as_url(&self) -> &Url {
+        &self.0
+    }
+
+    pub fn client_id(&self) -> ClientId {
+        ClientId(self.0.to_string())
+    }
+}
+
+impl std::fmt::Display for MetadataDocumentUrl {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.0.as_str())
+    }
+}
+
+pub fn client_metadata_url(
+    upstream: &crate::gateway::Upstream,
+) -> Result<Option<MetadataDocumentUrl>, MetadataUrlError> {
+    let Some(text) = &upstream.client_metadata_url else {
+        return Ok(None);
+    };
+    if upstream.auth.as_deref() != Some("oauth") {
+        return Err(MetadataUrlError::RequiresOAuth);
+    }
+    if upstream.client_id.is_some() {
+        return Err(MetadataUrlError::ConflictsWithClientId);
+    }
+    MetadataDocumentUrl::parse(text).map(Some)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClientStrategy {
+    Configured(ClientId),
+    Dynamic(RegistrationEndpoint),
+    MetadataDocument(MetadataDocumentUrl),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ClientStrategyError {
+    #[error("Configure client_id for this upstream or use an authorization server with dynamic client registration or client ID metadata documents")]
+    NoClientRoute,
+}
+
+pub fn client_strategy(
+    upstream: &crate::gateway::Upstream,
+    server: &ServerMetadata,
+) -> Result<ClientStrategy, ClientStrategyError> {
+    if let Some(id) = &upstream.client_id {
+        return Ok(ClientStrategy::Configured(ClientId(id.clone())));
+    }
+    if let Some(endpoint) = &server.registration_endpoint {
+        return Ok(ClientStrategy::Dynamic(endpoint.clone()));
+    }
+    if !server.metadata_document_supported {
+        return Err(ClientStrategyError::NoClientRoute);
+    }
+    client_metadata_url(upstream)
+        .and_then(|url| {
+            url.map_or_else(
+                || MetadataDocumentUrl::parse(DEFAULT_CLIENT_METADATA_URL),
+                Ok,
+            )
+        })
+        .map(ClientStrategy::MetadataDocument)
+        .map_err(|_| ClientStrategyError::NoClientRoute)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallbackPort {
+    Ephemeral,
+    Fixed(u16),
+}
+
+pub fn callback_port(
+    upstream: &crate::gateway::Upstream,
+    strategy: &ClientStrategy,
+) -> CallbackPort {
+    match (upstream.redirect_port, strategy) {
+        (Some(port), _) => CallbackPort::Fixed(port),
+        (None, ClientStrategy::MetadataDocument(_)) => CallbackPort::Fixed(METADATA_REDIRECT_PORT),
+        (None, ClientStrategy::Configured(_) | ClientStrategy::Dynamic(_)) => {
+            CallbackPort::Ephemeral
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct ClientMetadataDocument {
+    pub client_id: MetadataDocumentUrl,
+    pub redirect_uris: Vec<RedirectUri>,
+}
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum MetadataDocumentError {
+    #[error("The client metadata document is not a JSON object; check client_metadata_url")]
+    NotJson,
+    #[error("The client metadata document has no client_id; check client_metadata_url")]
+    MissingClientId,
+    #[error("The client metadata document client_id {found:?} does not equal its URL {expected}; fix the document or client_metadata_url")]
+    ClientIdMismatch {
+        expected: MetadataDocumentUrl,
+        found: String,
+    },
+    #[error(
+        "The client metadata document does not list the redirect URI {redirect} (listed: {}); set redirect_port to a listed port or use another client_metadata_url",
+        .listed.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
+    )]
+    RedirectNotListed {
+        redirect: RedirectUri,
+        listed: Vec<RedirectUri>,
+    },
+}
+
+impl ClientMetadataDocument {
+    pub fn parse(value: &Value, url: &MetadataDocumentUrl) -> Result<Self, MetadataDocumentError> {
+        if !value.is_object() {
+            return Err(MetadataDocumentError::NotJson);
+        }
+        let found =
+            field(value, "client_id").map_err(|_| MetadataDocumentError::MissingClientId)?;
+        if found != url.0.as_str() {
+            return Err(MetadataDocumentError::ClientIdMismatch {
+                expected: url.clone(),
+                found: found.to_owned(),
+            });
+        }
+        Ok(Self {
+            client_id: url.clone(),
+            redirect_uris: value["redirect_uris"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .filter_map(safe_url)
+                .map(RedirectUri)
+                .collect(),
+        })
+    }
+
+    pub fn allows(&self, redirect: &RedirectUri) -> Result<(), MetadataDocumentError> {
+        if self.redirect_uris.contains(redirect) {
+            return Ok(());
+        }
+        Err(MetadataDocumentError::RedirectNotListed {
+            redirect: redirect.clone(),
+            listed: self.redirect_uris.clone(),
+        })
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -289,7 +550,8 @@ pub fn discovery_urls(issuer: &str) -> Result<[Url; 2], &'static str> {
 pub struct ServerMetadata {
     authorization_endpoint: String,
     pub token_endpoint: String,
-    registration_endpoint: Option<String>,
+    registration_endpoint: Option<RegistrationEndpoint>,
+    metadata_document_supported: bool,
     auth_methods: Option<Vec<String>>,
 }
 
@@ -304,8 +566,15 @@ impl ServerMetadata {
             token_endpoint: endpoint(value, "token_endpoint", &issuer)?,
             registration_endpoint: value
                 .get("registration_endpoint")
-                .map(|_| endpoint(value, "registration_endpoint", &issuer))
+                .map(|_| {
+                    endpoint(value, "registration_endpoint", &issuer).and_then(|url| {
+                        safe_url(&url)
+                            .map(RegistrationEndpoint)
+                            .ok_or("Invalid OAuth endpoint")
+                    })
+                })
                 .transpose()?,
+            metadata_document_supported: value["client_id_metadata_document_supported"] == true,
             auth_methods: value
                 .get("token_endpoint_auth_methods_supported")
                 .map(|methods| {
@@ -321,6 +590,7 @@ impl ServerMetadata {
             authorization_endpoint: upstream.authorization_endpoint.clone()?,
             token_endpoint: upstream.token_endpoint.clone()?,
             registration_endpoint: None,
+            metadata_document_supported: false,
             auth_methods: None,
         })
     }
@@ -336,10 +606,6 @@ impl ServerMetadata {
         } else {
             Err("Unsupported OAuth client authentication method")
         }
-    }
-
-    pub fn registration_endpoint(&self) -> Result<&str, &'static str> {
-        self.registration_endpoint.as_deref().ok_or("Configure client_id for this upstream or use an authorization server with dynamic client registration")
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -374,17 +640,51 @@ impl ServerMetadata {
     }
 }
 
-pub fn registered_client(value: &Value) -> Result<(String, Option<String>), &'static str> {
-    let id = field(value, "client_id")?.to_owned();
+#[derive(Debug)]
+pub struct ClientIdentity {
+    pub id: ClientId,
+    pub secret: Option<ClientSecret>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum RegistrationError {
+    #[error(
+        "OAuth client registration returned invalid JSON; configure client_id for this upstream"
+    )]
+    NotJson,
+    #[error(
+        "OAuth client registration returned no client_id; configure client_id for this upstream"
+    )]
+    MissingClientId,
+    #[error("OAuth client registration returned no client_secret; configure client_id and client_secret for this upstream")]
+    MissingClientSecret,
+    #[error(
+        "Unsupported OAuth client authentication method; configure client_id for this upstream"
+    )]
+    UnsupportedAuthMethod,
+}
+
+pub fn registered_client(value: &Value) -> Result<ClientIdentity, RegistrationError> {
+    if !value.is_object() {
+        return Err(RegistrationError::NotJson);
+    }
+    let id = field(value, "client_id").map_err(|_| RegistrationError::MissingClientId)?;
     let secret = match value["token_endpoint_auth_method"]
         .as_str()
         .unwrap_or("none")
     {
         "none" => None,
-        "client_secret_post" => Some(field(value, "client_secret")?.to_owned()),
-        _ => return Err("Unsupported OAuth client authentication method"),
+        "client_secret_post" => Some(ClientSecret(
+            field(value, "client_secret")
+                .map_err(|_| RegistrationError::MissingClientSecret)?
+                .to_owned(),
+        )),
+        _ => return Err(RegistrationError::UnsupportedAuthMethod),
     };
-    Ok((id, secret))
+    Ok(ClientIdentity {
+        id: ClientId(id.to_owned()),
+        secret,
+    })
 }
 
 pub fn verifier(bytes: &[u8; 32]) -> String {
@@ -636,9 +936,10 @@ mod tests {
         assert!(metadata_url("https://example.com/mcp", "http://127.0.0.1/meta").is_err());
         let server = serde_json::json!({"issuer":issuer,"authorization_endpoint":"https://example.com/authorize","token_endpoint":"https://example.com/token"});
         let parsed = ServerMetadata::parse(&server, issuer).unwrap();
-        assert!(parsed
-            .registration_endpoint()
+        let unconfigured = oauth_upstream(serde_json::json!({}));
+        assert!(client_strategy(&unconfigured, &parsed)
             .unwrap_err()
+            .to_string()
             .contains("client_id"));
         assert!(ServerMetadata::parse(&server, "https://other.example").is_err());
         let verifier = verifier(&[0; 32]);
@@ -675,10 +976,10 @@ mod tests {
         assert!(
             registered_client(&serde_json::json!({"client_id":"public"}))
                 .unwrap()
-                .1
+                .secret
                 .is_none()
         );
-        assert_eq!(registered_client(&serde_json::json!({"client_id":"private","client_secret":"secret","token_endpoint_auth_method":"client_secret_post"})).unwrap().1.as_deref(), Some("secret"));
+        assert_eq!(registered_client(&serde_json::json!({"client_id":"private","client_secret":"secret","token_endpoint_auth_method":"client_secret_post"})).unwrap().secret.map(String::from).as_deref(), Some("secret"));
     }
 
     fn gmail_upstream() -> crate::gateway::Upstream {
@@ -807,6 +1108,327 @@ mod tests {
             basic_authorization("id: +", "secret/~*"),
             format!("Basic {}", STANDARD.encode("id%3A+%2B:secret%2F%7E*"))
         );
+    }
+
+    const DOCUMENT: &str = "https://client.example/oauth/client.json";
+
+    fn oauth_upstream(extra: Value) -> crate::gateway::Upstream {
+        let mut upstream =
+            serde_json::json!({"prefix":"remote","url":"https://example.com/mcp","auth":"oauth"});
+        for (key, value) in extra.as_object().unwrap() {
+            upstream[key] = value.clone();
+        }
+        serde_json::from_value(upstream).unwrap()
+    }
+
+    fn server(extra: Value) -> ServerMetadata {
+        let mut metadata = serde_json::json!({"issuer":"https://example.com","authorization_endpoint":"https://example.com/authorize","token_endpoint":"https://example.com/token"});
+        for (key, value) in extra.as_object().unwrap() {
+            metadata[key] = value.clone();
+        }
+        ServerMetadata::parse(&metadata, "https://example.com").unwrap()
+    }
+
+    fn both_routes() -> ServerMetadata {
+        server(
+            serde_json::json!({"registration_endpoint":"https://example.com/register","client_id_metadata_document_supported":true}),
+        )
+    }
+
+    fn document_url() -> MetadataDocumentUrl {
+        MetadataDocumentUrl::parse(DOCUMENT).unwrap()
+    }
+
+    fn redirect(port: u16) -> RedirectUri {
+        redirect_uri(&oauth_upstream(serde_json::json!({})), port).unwrap()
+    }
+
+    #[test]
+    fn client_strategy_prefers_a_configured_client_id() {
+        let upstream = oauth_upstream(serde_json::json!({"client_id":"configured"}));
+        let Ok(ClientStrategy::Configured(id)) = client_strategy(&upstream, &both_routes()) else {
+            panic!("expected the configured client");
+        };
+        assert_eq!(String::from(id), "configured");
+    }
+
+    #[test]
+    fn client_strategy_registers_when_both_routes_are_advertised() {
+        let Ok(ClientStrategy::Dynamic(endpoint)) =
+            client_strategy(&oauth_upstream(serde_json::json!({})), &both_routes())
+        else {
+            panic!("expected dynamic registration");
+        };
+        assert_eq!(endpoint.as_url().as_str(), "https://example.com/register");
+    }
+
+    #[test]
+    fn client_strategy_falls_back_to_the_metadata_document() {
+        let metadata = server(serde_json::json!({"client_id_metadata_document_supported":true}));
+        for (extra, expected) in [
+            (serde_json::json!({}), DEFAULT_CLIENT_METADATA_URL),
+            (
+                serde_json::json!({"client_metadata_url":DOCUMENT}),
+                DOCUMENT,
+            ),
+        ] {
+            assert_eq!(
+                client_strategy(&oauth_upstream(extra), &metadata),
+                Ok(ClientStrategy::MetadataDocument(
+                    MetadataDocumentUrl::parse(expected).unwrap()
+                ))
+            );
+        }
+        let invalid = oauth_upstream(serde_json::json!({"client_metadata_url":"nonsense"}));
+        assert_eq!(
+            client_strategy(&invalid, &metadata),
+            Err(ClientStrategyError::NoClientRoute)
+        );
+    }
+
+    #[test]
+    fn client_strategy_fails_without_any_route() {
+        let upstream = oauth_upstream(serde_json::json!({}));
+        for extra in [
+            serde_json::json!({}),
+            serde_json::json!({"client_id_metadata_document_supported":false}),
+            serde_json::json!({"client_id_metadata_document_supported":"true"}),
+        ] {
+            assert_eq!(
+                client_strategy(&upstream, &server(extra)),
+                Err(ClientStrategyError::NoClientRoute)
+            );
+        }
+        let fixed = ServerMetadata::fixed(&gmail_upstream()).unwrap();
+        assert_eq!(
+            client_strategy(&upstream, &fixed),
+            Err(ClientStrategyError::NoClientRoute)
+        );
+        let message = ClientStrategyError::NoClientRoute.to_string();
+        for option in [
+            "client_id",
+            "dynamic client registration",
+            "client ID metadata documents",
+        ] {
+            assert!(message.contains(option), "{message}");
+        }
+    }
+
+    #[test]
+    fn callback_port_is_fixed_only_when_configured_or_listed_by_the_document() {
+        let document = ClientStrategy::MetadataDocument(document_url());
+        let dynamic =
+            client_strategy(&oauth_upstream(serde_json::json!({})), &both_routes()).unwrap();
+        let configured = client_strategy(
+            &oauth_upstream(serde_json::json!({"client_id":"id"})),
+            &both_routes(),
+        )
+        .unwrap();
+        let unset = oauth_upstream(serde_json::json!({}));
+        let set = oauth_upstream(serde_json::json!({"redirect_port":8765}));
+        for strategy in [&dynamic, &configured] {
+            assert_eq!(callback_port(&unset, strategy), CallbackPort::Ephemeral);
+        }
+        assert_eq!(
+            callback_port(&unset, &document),
+            CallbackPort::Fixed(METADATA_REDIRECT_PORT)
+        );
+        for strategy in [&dynamic, &configured, &document] {
+            assert_eq!(callback_port(&set, strategy), CallbackPort::Fixed(8765));
+        }
+        assert_eq!(METADATA_REDIRECT_PORT, 33418);
+    }
+
+    #[test]
+    fn redirect_uri_rejects_unsafe_text() {
+        let upstream = oauth_upstream(
+            serde_json::json!({"redirect_port":1,"redirect_uri":"http://example.com/return"}),
+        );
+        assert_eq!(redirect_uri(&upstream, 1), Err(RedirectUriError::Invalid));
+        assert!(RedirectUriError::Invalid
+            .to_string()
+            .contains("redirect_uri"));
+    }
+
+    #[test]
+    fn metadata_document_urls_need_https_and_a_path() {
+        for (text, expected) in [
+            ("nonsense", MetadataUrlError::Invalid),
+            ("https://user@client.example/a", MetadataUrlError::Invalid),
+            ("https://:pass@client.example/a", MetadataUrlError::Invalid),
+            ("https://client.example/a#b", MetadataUrlError::Invalid),
+            ("http://client.example/a", MetadataUrlError::NotHttps),
+            ("http://127.0.0.1/a", MetadataUrlError::NotHttps),
+            ("https://client.example", MetadataUrlError::RootPath),
+            ("https://client.example/", MetadataUrlError::RootPath),
+            ("https://client.example/a/..", MetadataUrlError::RootPath),
+        ] {
+            assert_eq!(MetadataDocumentUrl::parse(text), Err(expected), "{text}");
+        }
+        let url = document_url();
+        assert_eq!(url.to_string(), DOCUMENT);
+        assert_eq!(String::from(url.client_id()), DOCUMENT);
+        assert!(MetadataDocumentUrl::parse(DEFAULT_CLIENT_METADATA_URL).is_ok());
+    }
+
+    #[test]
+    fn client_metadata_url_setting_is_typed_and_mapped_at_validation() {
+        assert_eq!(
+            client_metadata_url(&oauth_upstream(serde_json::json!({}))),
+            Ok(None)
+        );
+        assert_eq!(
+            client_metadata_url(&oauth_upstream(
+                serde_json::json!({"client_metadata_url":DOCUMENT})
+            )),
+            Ok(Some(document_url()))
+        );
+        for (extra, expected) in [
+            (
+                serde_json::json!({"client_metadata_url":"nonsense"}),
+                MetadataUrlError::Invalid,
+            ),
+            (
+                serde_json::json!({"client_metadata_url":"http://client.example/a"}),
+                MetadataUrlError::NotHttps,
+            ),
+            (
+                serde_json::json!({"client_metadata_url":"https://client.example"}),
+                MetadataUrlError::RootPath,
+            ),
+            (
+                serde_json::json!({"client_metadata_url":DOCUMENT,"auth":null}),
+                MetadataUrlError::RequiresOAuth,
+            ),
+            (
+                serde_json::json!({"client_metadata_url":DOCUMENT,"client_id":"id"}),
+                MetadataUrlError::ConflictsWithClientId,
+            ),
+        ] {
+            let upstream = oauth_upstream(extra);
+            assert_eq!(client_metadata_url(&upstream), Err(expected));
+            let message = expected.to_string();
+            assert!(message.contains("client_metadata_url"), "{message}");
+            assert_eq!(validate_settings(&upstream), Err(message.as_str()));
+        }
+    }
+
+    #[test]
+    fn metadata_document_must_name_its_own_url_and_list_the_redirect() {
+        let url = document_url();
+        let value = serde_json::json!({"client_id":DOCUMENT,"redirect_uris":["http://127.0.0.1:33418/callback", 7, "custom:/callback"]});
+        let document = ClientMetadataDocument::parse(&value, &url).unwrap();
+        assert_eq!(document.client_id, url);
+        assert_eq!(document.redirect_uris, vec![redirect(33418)]);
+        assert_eq!(document.allows(&redirect(33418)), Ok(()));
+        let unlisted = document.allows(&redirect(1234));
+        assert_eq!(
+            unlisted,
+            Err(MetadataDocumentError::RedirectNotListed {
+                redirect: redirect(1234),
+                listed: vec![redirect(33418)],
+            })
+        );
+        let message = unlisted.unwrap_err().to_string();
+        assert!(
+            message.contains("http://127.0.0.1:1234/callback")
+                && message.contains("http://127.0.0.1:33418/callback")
+                && message.contains("redirect_port"),
+            "{message}"
+        );
+        let empty = ClientMetadataDocument::parse(&serde_json::json!({"client_id":DOCUMENT}), &url)
+            .unwrap();
+        assert!(empty.allows(&redirect(33418)).is_err());
+    }
+
+    #[test]
+    fn metadata_document_rejects_bad_shapes_and_mismatched_ids() {
+        let url = document_url();
+        for (value, expected) in [
+            (serde_json::json!([]), MetadataDocumentError::NotJson),
+            (serde_json::json!("text"), MetadataDocumentError::NotJson),
+            (
+                serde_json::json!({}),
+                MetadataDocumentError::MissingClientId,
+            ),
+            (
+                serde_json::json!({"client_id":7}),
+                MetadataDocumentError::MissingClientId,
+            ),
+            (
+                serde_json::json!({"client_id":""}),
+                MetadataDocumentError::MissingClientId,
+            ),
+            (
+                serde_json::json!({"client_id":"https://client.example/oauth/client.json/"}),
+                MetadataDocumentError::ClientIdMismatch {
+                    expected: url.clone(),
+                    found: "https://client.example/oauth/client.json/".into(),
+                },
+            ),
+        ] {
+            assert_eq!(
+                ClientMetadataDocument::parse(&value, &url).err(),
+                Some(expected),
+                "{value}"
+            );
+        }
+        let message = MetadataDocumentError::ClientIdMismatch {
+            expected: url,
+            found: "\u{1b}[31m".into(),
+        }
+        .to_string();
+        assert!(!message.contains('\u{1b}'), "{message}");
+        assert!(message.contains(DOCUMENT), "{message}");
+    }
+
+    #[test]
+    fn repository_metadata_document_matches_the_constants() {
+        let value: Value =
+            serde_json::from_str(include_str!("../../../oauth/client-metadata.json")).unwrap();
+        let url = MetadataDocumentUrl::parse(DEFAULT_CLIENT_METADATA_URL).unwrap();
+        let document = ClientMetadataDocument::parse(&value, &url).unwrap();
+        assert_eq!(document.allows(&redirect(METADATA_REDIRECT_PORT)), Ok(()));
+        let listed: Vec<_> = document
+            .redirect_uris
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                format!("http://127.0.0.1:{METADATA_REDIRECT_PORT}/callback"),
+                format!("http://localhost:{METADATA_REDIRECT_PORT}/callback"),
+            ]
+        );
+        assert_eq!(value["client_id"], DEFAULT_CLIENT_METADATA_URL);
+        assert_eq!(value["client_name"], "mcptools");
+        assert_eq!(
+            value["grant_types"],
+            serde_json::json!(["authorization_code", "refresh_token"])
+        );
+        assert_eq!(value["response_types"], serde_json::json!(["code"]));
+        assert_eq!(value["token_endpoint_auth_method"], "none");
+    }
+
+    #[test]
+    fn registration_errors_are_typed_and_secrets_stay_out_of_debug() {
+        for (value, expected) in [
+            (serde_json::json!({}), RegistrationError::MissingClientId),
+            (
+                serde_json::json!({"client_id":"id","token_endpoint_auth_method":"client_secret_post"}),
+                RegistrationError::MissingClientSecret,
+            ),
+            (
+                serde_json::json!({"client_id":"id","token_endpoint_auth_method":"private_key_jwt"}),
+                RegistrationError::UnsupportedAuthMethod,
+            ),
+        ] {
+            assert_eq!(registered_client(&value).err(), Some(expected));
+            assert!(expected.to_string().contains("client_id"));
+        }
+        let identity = registered_client(&serde_json::json!({"client_id":"id","client_secret":"hidden-secret","token_endpoint_auth_method":"client_secret_post"})).unwrap();
+        assert!(!format!("{identity:?}").contains("hidden-secret"));
     }
 
     #[test]

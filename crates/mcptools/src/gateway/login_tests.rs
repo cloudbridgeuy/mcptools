@@ -1,6 +1,10 @@
 use super::*;
+use mcptools_core::oauth::{DEFAULT_CLIENT_METADATA_URL, METADATA_REDIRECT_PORT};
 use std::time::Instant;
-use wiremock::{matchers::any, Mock, MockServer, Request, ResponseTemplate};
+use wiremock::{
+    matchers::{any, method, path as url_path},
+    Mock, MockServer, Request, ResponseTemplate,
+};
 
 const CHILD: &str = "MCPTOOLS_LOGIN_TEST_CHILD";
 const HEADER_SECRET: &str = "secret-header-value";
@@ -65,6 +69,23 @@ fn respond(base: &str, request: &Request) -> ResponseTemplate {
             format!("Bearer resource_metadata=\"{base}/.well-known/oauth-protected-resource\""),
         ),
         ("POST", "/open") => rpc(request, "ping"),
+        ("POST", "/cimd/mcp") if authorization == format!("Bearer {ACCESS_TOKEN}") => {
+            rpc(request, "ping")
+        }
+        ("POST", "/cimd/mcp") => ResponseTemplate::new(401).insert_header(
+            "www-authenticate",
+            format!("Bearer resource_metadata=\"{base}/cimd-resource\""),
+        ),
+        ("GET", "/cimd-resource") => ResponseTemplate::new(200).set_body_json(
+            json!({"resource":format!("{base}/cimd/mcp"),"authorization_servers":[format!("{base}/cimd")]}),
+        ),
+        ("GET", "/.well-known/oauth-authorization-server/cimd") => ResponseTemplate::new(200)
+            .set_body_json(json!({
+                "issuer": format!("{base}/cimd"),
+                "authorization_endpoint": format!("{base}/authorize"),
+                "token_endpoint": format!("{base}/token"),
+                "client_id_metadata_document_supported": true,
+            })),
         ("POST", "/plain") if authorization == format!("Bearer {HEADER_SECRET}") => {
             rpc(request, "echo")
         }
@@ -440,5 +461,184 @@ async fn static_endpoint_login_skips_discovery_and_survives_refresh() {
         bodies[1]
     );
     assert!(!bodies[1].contains("resource="), "{}", bodies[1]);
+    shutdown().await;
+}
+
+const DOCUMENT_URL: &str = "https://client.invalid/oauth/client-metadata.json";
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+async fn cimd_env(settings: &str) -> Env {
+    let env = Env::start_with(|base| {
+        format!("\n[[gateway.upstreams]]\nprefix = 'cimd'\nurl = '{base}/cimd/mcp'\nauth = 'oauth'\nreadOnly = ['ping']\n{settings}\n")
+    })
+    .await;
+    oauth::DOCUMENT_ORIGIN
+        .set(reqwest::Url::parse(&env.server.uri()).unwrap())
+        .unwrap();
+    env
+}
+
+async fn serve_document(env: &Env, url: &str, document: Value) {
+    Mock::given(method("GET"))
+        .and(url_path(reqwest::Url::parse(url).unwrap().path()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(document))
+        .with_priority(1)
+        .mount(&env.server)
+        .await;
+}
+
+fn query(url: &str) -> std::collections::BTreeMap<String, String> {
+    reqwest::Url::parse(url)
+        .unwrap()
+        .query_pairs()
+        .into_owned()
+        .collect()
+}
+
+fn stored_upstream(env: &Env) -> Upstream {
+    serde_json::from_value(
+        json!({"prefix":"cimd","url":format!("{}/cimd/mcp", env.server.uri()),"auth":"oauth"}),
+    )
+    .unwrap()
+}
+
+async fn failed_before_authorization(env: &Env) -> String {
+    let result = login("cimd").await;
+    assert!(result["url"].is_null(), "{result}");
+    let failed = settled("cimd").await;
+    assert_eq!(failed["state"], "failed", "{failed}");
+    assert_eq!(env.requests("/token").await, 0);
+    assert_eq!(env.requests("/register").await, 0);
+    failed["reason"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn metadata_document_login_uses_the_document_url_as_client_id() {
+    if !isolated("metadata_document_login_uses_the_document_url_as_client_id").await {
+        return;
+    }
+    let port = free_port();
+    let env = cimd_env(&format!(
+        "redirect_port = {port}\nclient_metadata_url = '{DOCUMENT_URL}'"
+    ))
+    .await;
+    let redirect = format!("http://127.0.0.1:{port}/callback");
+    serve_document(
+        &env,
+        DOCUMENT_URL,
+        json!({"client_id":DOCUMENT_URL,"redirect_uris":[redirect]}),
+    )
+    .await;
+    let result = login("cimd").await;
+    assert_eq!(result["state"], "pending", "{result}");
+    let url = result["url"].as_str().unwrap().to_owned();
+    assert_eq!(query(&url)["client_id"], DOCUMENT_URL);
+    assert_eq!(query(&url)["redirect_uri"], redirect);
+    assert_eq!(env.requests("/oauth/client-metadata.json").await, 1);
+    deliver_callback(&url, "good").await;
+    assert_eq!(settled("cimd").await["state"], "ok");
+    assert_eq!(env.requests("/register").await, 0);
+    let bodies = token_bodies(&env).await;
+    let form: std::collections::BTreeMap<_, _> = query(&format!("http://127.0.0.1/?{}", bodies[0]));
+    assert_eq!(form["client_id"], DOCUMENT_URL);
+    assert!(!form.contains_key("client_secret"), "{}", bodies[0]);
+    let tokens = oauth::load(&stored_upstream(&env)).unwrap();
+    assert_eq!(tokens.client_id, DOCUMENT_URL);
+    assert_eq!(tokens.client_secret, None);
+    shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unlisted_redirect_in_the_default_document_stops_the_login() {
+    if !isolated("unlisted_redirect_in_the_default_document_stops_the_login").await {
+        return;
+    }
+    let port = free_port();
+    let env = cimd_env(&format!("redirect_port = {port}")).await;
+    serve_document(
+        &env,
+        DEFAULT_CLIENT_METADATA_URL,
+        serde_json::from_str(include_str!("../../../../oauth/client-metadata.json")).unwrap(),
+    )
+    .await;
+    let reason = failed_before_authorization(&env).await;
+    assert!(reason.contains("does not list"), "{reason}");
+    assert!(reason.contains(&format!(":{port}/callback")), "{reason}");
+    shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mismatched_document_client_id_stops_the_login() {
+    if !isolated("mismatched_document_client_id_stops_the_login").await {
+        return;
+    }
+    let port = free_port();
+    let env = cimd_env(&format!(
+        "redirect_port = {port}\nclient_metadata_url = '{DOCUMENT_URL}'"
+    ))
+    .await;
+    serve_document(
+        &env,
+        DOCUMENT_URL,
+        json!({"client_id":"https://other.invalid/client.json","redirect_uris":[]}),
+    )
+    .await;
+    let reason = failed_before_authorization(&env).await;
+    assert!(
+        reason.contains("https://other.invalid/client.json"),
+        "{reason}"
+    );
+    shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn missing_document_reports_the_status() {
+    if !isolated("missing_document_reports_the_status").await {
+        return;
+    }
+    let port = free_port();
+    let env = cimd_env(&format!(
+        "redirect_port = {port}\nclient_metadata_url = '{DOCUMENT_URL}'"
+    ))
+    .await;
+    let reason = failed_before_authorization(&env).await;
+    assert!(
+        reason.contains("client metadata document") && reason.contains("404"),
+        "{reason}"
+    );
+    shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn metadata_document_login_binds_the_listed_port_by_default() {
+    if !isolated("metadata_document_login_binds_the_listed_port_by_default").await {
+        return;
+    }
+    let env = cimd_env("").await;
+    let started = Instant::now();
+    let _held = loop {
+        match std::net::TcpListener::bind(("127.0.0.1", METADATA_REDIRECT_PORT)) {
+            Ok(listener) => break Some(listener),
+            Err(_) if started.elapsed() > Duration::from_secs(10) => break None,
+            Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
+        }
+    };
+    let reason = failed_before_authorization(&env).await;
+    assert!(
+        reason.contains(&format!("callback port {METADATA_REDIRECT_PORT}")),
+        "{reason}"
+    );
+    assert_eq!(
+        env.requests("/cloudbridgeuy/mcptools/main/oauth/client-metadata.json")
+            .await,
+        0
+    );
     shutdown().await;
 }

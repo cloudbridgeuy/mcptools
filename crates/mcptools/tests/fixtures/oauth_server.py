@@ -38,8 +38,10 @@ class Handler(BaseHTTPRequestHandler):
             metadata = {'issuer': issuer, 'authorization_endpoint': base + '/authorize', 'token_endpoint': base + '/token', 'code_challenge_methods_supported': ['S256']}
             if slack:
                 metadata['token_endpoint_auth_methods_supported'] = ['client_secret_basic'] if mode == 'slack-basic' else ['client_secret_post']
-            if mode != 'no-registration' and not slack:
+            if mode not in ('no-registration', 'cimd') and not slack:
                 metadata['registration_endpoint'] = base + '/register'
+            if mode == 'cimd':
+                metadata['client_id_metadata_document_supported'] = True
             self.send(200, metadata)
         else:
             self.send(404)

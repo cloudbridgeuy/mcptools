@@ -2,7 +2,10 @@ use crate::prelude::*;
 use mcptools_core::{
     gateway::Upstream,
     gateway_status::Credential,
-    oauth::{self, Tokens},
+    oauth::{
+        self, CallbackPort, ClientIdentity, ClientMetadataDocument, ClientStrategy,
+        MetadataDocumentError, MetadataDocumentUrl, RedirectUri, RegistrationError, Tokens,
+    },
 };
 use rand::TryRng;
 use reqwest::Client;
@@ -165,27 +168,50 @@ pub(super) fn now() -> u64 {
         .as_secs()
 }
 
-async fn json_response(mut response: reqwest::Response) -> Result<Value> {
+#[derive(Debug, thiserror::Error)]
+enum StatusOrTransport {
+    #[error("HTTP status {0}")]
+    Status(reqwest::StatusCode),
+    #[error("request failed")]
+    Transport,
+    #[error("response too large")]
+    TooLarge,
+}
+
+async fn bounded_body(
+    mut response: reqwest::Response,
+) -> std::result::Result<Vec<u8>, StatusOrTransport> {
     if !response.status().is_success() {
-        return Err(eyre!("OAuth endpoint rejected request"));
+        return Err(StatusOrTransport::Status(response.status()));
     }
     if response
         .content_length()
         .is_some_and(|size| size > 1024 * 1024)
     {
-        return Err(eyre!("OAuth response too large"));
+        return Err(StatusOrTransport::TooLarge);
     }
     let mut bytes = Vec::new();
     while let Some(chunk) = response
         .chunk()
         .await
-        .map_err(|_| eyre!("OAuth response failed"))?
+        .map_err(|_| StatusOrTransport::Transport)?
     {
         if bytes.len().saturating_add(chunk.len()) > 1024 * 1024 {
-            return Err(eyre!("OAuth response too large"));
+            return Err(StatusOrTransport::TooLarge);
         }
         bytes.extend_from_slice(&chunk);
     }
+    Ok(bytes)
+}
+
+async fn json_response(response: reqwest::Response) -> Result<Value> {
+    let bytes = bounded_body(response)
+        .await
+        .map_err(|failure| match failure {
+            StatusOrTransport::Status(_) => eyre!("OAuth endpoint rejected request"),
+            StatusOrTransport::TooLarge => eyre!("OAuth response too large"),
+            StatusOrTransport::Transport => eyre!("OAuth response failed"),
+        })?;
     serde_json::from_slice(&bytes).map_err(|_| eyre!("Invalid OAuth response"))
 }
 
@@ -262,6 +288,67 @@ async fn discover(client: &Client, resource: &str) -> Result<(oauth::ServerMetad
     Ok((server, resource))
 }
 
+#[derive(Debug, thiserror::Error)]
+enum ClientIdentityError {
+    #[error(transparent)]
+    Registration(#[from] RegistrationError),
+    #[error("OAuth registration failed ({0}); configure client_id for this upstream")]
+    RegistrationHttp(StatusOrTransport),
+    #[error("Cannot fetch the client metadata document ({0}); check that the client_metadata_url document is reachable")]
+    DocumentFetch(StatusOrTransport),
+    #[error(transparent)]
+    Document(#[from] MetadataDocumentError),
+}
+
+#[cfg(test)]
+pub(super) static DOCUMENT_ORIGIN: std::sync::OnceLock<reqwest::Url> = std::sync::OnceLock::new();
+
+fn document_address(url: &MetadataDocumentUrl) -> reqwest::Url {
+    #[cfg(test)]
+    if let Some(origin) = DOCUMENT_ORIGIN.get() {
+        let mut address = origin.clone();
+        address.set_path(url.as_url().path());
+        return address;
+    }
+    url.as_url().clone()
+}
+
+async fn client_identity(
+    client: &Client,
+    strategy: ClientStrategy,
+    redirect: &RedirectUri,
+) -> std::result::Result<ClientIdentity, ClientIdentityError> {
+    match strategy {
+        ClientStrategy::Configured(id) => Ok(ClientIdentity { id, secret: None }),
+        ClientStrategy::Dynamic(endpoint) => {
+            let response = client.post(endpoint.as_url().clone()).json(&json!({"client_name":"mcptools","redirect_uris":[redirect.to_string()],"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"token_endpoint_auth_method":"none"})).send().await.map_err(|_| ClientIdentityError::RegistrationHttp(StatusOrTransport::Transport))?;
+            let bytes = bounded_body(response)
+                .await
+                .map_err(ClientIdentityError::RegistrationHttp)?;
+            let registered: Value =
+                serde_json::from_slice(&bytes).map_err(|_| RegistrationError::NotJson)?;
+            Ok(oauth::registered_client(&registered)?)
+        }
+        ClientStrategy::MetadataDocument(url) => {
+            let response = client
+                .get(document_address(&url))
+                .send()
+                .await
+                .map_err(|_| ClientIdentityError::DocumentFetch(StatusOrTransport::Transport))?;
+            let bytes = bounded_body(response)
+                .await
+                .map_err(ClientIdentityError::DocumentFetch)?;
+            let document: Value =
+                serde_json::from_slice(&bytes).map_err(|_| MetadataDocumentError::NotJson)?;
+            ClientMetadataDocument::parse(&document, &url)?.allows(redirect)?;
+            Ok(ClientIdentity {
+                id: url.client_id(),
+                secret: None,
+            })
+        }
+    }
+}
+
 pub(super) async fn begin_login(
     upstream: &Upstream,
 ) -> Result<(
@@ -278,32 +365,30 @@ pub(super) async fn begin_login(
         Some(server) => (server, resource.to_owned()),
         None => discover(&client, resource).await?,
     };
-    let port = upstream.redirect_port.unwrap_or(0);
+    let strategy = oauth::client_strategy(upstream, &server)?;
+    let port = match oauth::callback_port(upstream, &strategy) {
+        CallbackPort::Ephemeral => 0,
+        CallbackPort::Fixed(port) => port,
+    };
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))
         .await
         .map_err(|_| eyre!("Cannot bind OAuth callback port {port} on 127.0.0.1"))?;
-    let redirect = oauth::redirect_uri(upstream, listener.local_addr()?.port());
-    let callback_url =
-        reqwest::Url::parse(&redirect).map_err(|_| eyre!("Invalid OAuth redirect URI"))?;
-    let (client_id, client_secret) = if let Some(id) = &upstream.client_id {
-        (id.clone(), None)
-    } else {
-        let registration = server
-            .registration_endpoint()
-            .map_err(|error| eyre!(error))?;
-        let response = client.post(registration).json(&json!({"client_name":"mcptools","redirect_uris":[redirect],"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"token_endpoint_auth_method":"none"})).send().await.map_err(|_| eyre!("OAuth registration failed"))?;
-        let registered = json_response(response).await?;
-        oauth::registered_client(&registered).map_err(|error| eyre!(error))?
-    };
+    let redirect = oauth::redirect_uri(upstream, listener.local_addr()?.port())?;
+    let redirect_text = match &strategy {
+        ClientStrategy::Configured(_) => upstream.redirect_uri.clone(),
+        ClientStrategy::Dynamic(_) | ClientStrategy::MetadataDocument(_) => None,
+    }
+    .unwrap_or_else(|| redirect.to_string());
+    let identity = client_identity(&client, strategy, &redirect).await?;
     let client_auth = server
-        .client_auth(upstream.client_secret.is_some() || client_secret.is_some())
+        .client_auth(upstream.client_secret.is_some() || identity.secret.is_some())
         .map_err(|error| eyre!(error))?;
     let verifier = random();
     let state = random();
     let url = server
         .authorization_url(
-            &client_id,
-            &redirect,
+            identity.id.as_ref(),
+            &redirect_text,
             &state,
             &verifier,
             oauth::resource_indicator(upstream, &resource),
@@ -339,7 +424,7 @@ pub(super) async fn begin_login(
                     &upstream.prefix,
                     target.unwrap_or_default(),
                     &state,
-                    callback_url.path(),
+                    redirect.as_url().path(),
                 );
                 let _ = socket.write_all(response.as_bytes()).await;
                 if let Some(code) = code {
@@ -352,8 +437,8 @@ pub(super) async fn begin_login(
         let tokens = Tokens {
             access_token: String::new(),
             refresh_token: None,
-            client_id,
-            client_secret,
+            client_id: identity.id.into(),
+            client_secret: identity.secret.map(String::from),
             client_auth,
             token_endpoint: server.token_endpoint,
             resource: resource.clone(),
@@ -362,7 +447,7 @@ pub(super) async fn begin_login(
         let mut form = vec![
             ("grant_type", "authorization_code"),
             ("code", code.as_str()),
-            ("redirect_uri", redirect.as_str()),
+            ("redirect_uri", redirect_text.as_str()),
             ("code_verifier", verifier.as_str()),
         ];
         form.extend(

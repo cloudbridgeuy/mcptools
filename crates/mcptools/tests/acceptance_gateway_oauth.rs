@@ -816,3 +816,121 @@ fn slack_http_success_with_error_does_not_store_credentials() {
         .any(|event| event["method"] == "token"));
     assert!(files(&fixture.dir.path().join("data")).is_empty());
 }
+
+#[test]
+fn config_accepts_and_validates_client_metadata_url() {
+    let fixture = Fixture::new("normal", false);
+    let check = |settings: &str| {
+        std::fs::write(
+            fixture.dir.path().join("config.toml"),
+            format!(
+                "[[gateway.upstreams]]\nprefix = 'remote'\nurl = '{}/mcp'\n{settings}\n",
+                fixture.base
+            ),
+        )
+        .unwrap();
+        let output = fixture.command(&["config", "check"]);
+        clean(&output);
+        output
+    };
+    let valid =
+        check("auth = 'oauth'\nclient_metadata_url = 'https://client.example/oauth/client.json'");
+    assert!(
+        valid.status.success(),
+        "{}",
+        String::from_utf8_lossy(&valid.stderr)
+    );
+    for (settings, reason) in [
+        ("auth = 'oauth'\nclient_metadata_url = 'not a url'", "URL"),
+        ("auth = 'oauth'\nclient_metadata_url = 'http://client.example/client.json'", "HTTPS"),
+        ("auth = 'oauth'\nclient_metadata_url = 'https://client.example'", "path"),
+        ("auth = 'oauth'\nclient_id = 'id'\nclient_metadata_url = 'https://client.example/client.json'", "client_id"),
+        ("client_metadata_url = 'https://client.example/client.json'", "auth = oauth"),
+    ] {
+        let output = check(settings);
+        assert!(!output.status.success(), "accepted: {settings}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains("client_metadata_url") && error.contains(reason),
+            "{settings}: {error}"
+        );
+    }
+}
+
+#[test]
+fn unfetchable_metadata_document_fails_before_the_browser() {
+    let fixture = Fixture::new("cimd", false);
+    let callback = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = callback.local_addr().unwrap().port();
+    drop(callback);
+    let mut config = std::fs::OpenOptions::new()
+        .append(true)
+        .open(fixture.dir.path().join("config.toml"))
+        .unwrap();
+    writeln!(
+        config,
+        "redirect_port = {port}\nclient_metadata_url = 'https://127.0.0.1:1/client.json'"
+    )
+    .unwrap();
+    let output = fixture.command(&["gateway", "login", "remote"]);
+    clean(&output);
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("client metadata document"), "{error}");
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("/authorize?"));
+    assert!(!fixture.browser.exists());
+    assert!(!fixture
+        .events()
+        .iter()
+        .any(|event| event["method"] == "register" || event["method"] == "token"));
+}
+
+#[test]
+fn missing_client_route_error_names_every_option() {
+    let fixture = Fixture::new("no-registration", false);
+    let output = fixture.command(&["gateway", "login", "remote"]);
+    clean(&output);
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    for option in [
+        "client_id",
+        "dynamic client registration",
+        "client ID metadata documents",
+    ] {
+        assert!(error.contains(option), "{option}: {error}");
+    }
+    assert!(!fixture.browser.exists());
+}
+
+#[test]
+fn configured_redirect_uri_text_reaches_the_provider_unchanged() {
+    let fixture = Fixture::new("normal", true);
+    let callback = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = callback.local_addr().unwrap().port();
+    drop(callback);
+    let mut config = std::fs::OpenOptions::new()
+        .append(true)
+        .open(fixture.dir.path().join("config.toml"))
+        .unwrap();
+    writeln!(
+        config,
+        "redirect_port = {port}\nredirect_uri = 'https://oauth.example.test'"
+    )
+    .unwrap();
+    let mut child = fixture
+        .process(&["gateway", "login", "remote"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(
+        line.contains("redirect_uri=https%3A%2F%2Foauth.example.test&"),
+        "{line}"
+    );
+}

@@ -492,3 +492,49 @@ calls were not exercised.
   client.
 - **Plan requirement (unverified):** third-party guides say Honeycomb Intelligence
   must be enabled for the account. Not confirmed here.
+
+## tldraw
+
+**Unverified live:** no login or tool call against tldraw was run. Tool names are
+`tldraw_<upstream>`.
+
+The tldraw MCP server uses OAuth through `clerk.tldraw.com`, which advertises
+client ID metadata documents and no dynamic registration. No `client_id`,
+`client_secret` or `redirect_uri` is needed. Add to the config printed by
+`mcptools config path`:
+
+```toml
+[[gateway.upstreams]]
+prefix = "tldraw"
+url = "https://mcp.tldraw.com/mcp"
+auth = "oauth"
+```
+
+Every tool needs `allowWrites: true` until you add `readOnly` entries. Restrict
+config access, check it, then log in and finish authorization within 3 minutes:
+
+```bash
+chmod 600 "$(mcptools config path)"
+mcptools config check
+mcptools gateway login tldraw
+```
+
+Restart the MCP client, then inspect the catalog:
+
+```bash
+mcptools mcp catalog | grep tldraw
+```
+
+Login uses the callback port 33418 and the
+[default client metadata document](mcp-server.md#oauth-http-upstreams).
+
+**Common errors and limits**
+
+- **Cannot bind port 33418:** stop the process that uses the port. A different
+  `redirect_port` also needs your own `client_metadata_url` document.
+- **Cannot fetch the client metadata document:** the default URL resolves only
+  after `oauth/client-metadata.json` is on the mcptools `main` branch.
+- **Rejected client (unverified):** `raw.githubusercontent.com` serves the file as
+  `text/plain` and caches it for about 5 minutes. If Clerk rejects it, host the
+  document as `application/json` and set `client_metadata_url`; its `client_id`
+  must equal that URL.
