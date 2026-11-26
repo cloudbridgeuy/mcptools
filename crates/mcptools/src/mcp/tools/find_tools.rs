@@ -434,6 +434,25 @@ pub async fn handle_find_tools(
 }
 
 #[cfg(test)]
+pub(crate) fn isolate_jev_env() {
+    for (key, _) in std::env::vars_os() {
+        if key.to_str().is_some_and(|key| key.starts_with("JEV_")) {
+            std::env::remove_var(key);
+        }
+    }
+    for key in [
+        "MCPTOOLS_JEV_PER_TOOL",
+        "OPENCODE_API_KEY",
+        "OPENROUTER_API_KEY",
+        "AI_GATEWAY_API_KEY",
+        "TYPESAFE_API_KEY",
+    ] {
+        std::env::remove_var(key);
+    }
+    std::env::set_var("MCPTOOLS_CONFIG", "/dev/null");
+}
+
+#[cfg(test)]
 mod find_tools_tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -465,6 +484,7 @@ mod find_tools_tests {
 
     #[tokio::test]
     async fn find_tools_attaches_declaration() {
+        isolate_jev_env();
         let result = find_tools("close GUZ-22", 5).await.unwrap();
         let registered = super::super::registered_tools();
         for found in &result.tools {
@@ -476,6 +496,7 @@ mod find_tools_tests {
 
     #[tokio::test]
     async fn golden_recall_at_5_meets_threshold() {
+        isolate_jev_env();
         let rows = parse_golden();
         let in_scope: Vec<_> = rows.iter().filter(|(_, _, k)| k == "in_scope").collect();
         let mut hits = 0;
@@ -494,6 +515,7 @@ mod find_tools_tests {
 
     #[tokio::test]
     async fn required_rows_each_pass() {
+        isolate_jev_env();
         let rows = parse_golden();
         let required: Vec<_> = rows.iter().filter(|(_, _, k)| k == "required").collect();
         let mut none_scores = vec![];
@@ -523,12 +545,14 @@ mod find_tools_tests {
 
     #[tokio::test]
     async fn close_guz_22_ranks_linear_issue_update_in_top_5() {
+        isolate_jev_env();
         let res = find_tools("close GUZ-22", 5).await.unwrap();
         assert!(res.tools.iter().any(|t| t.name == "linear_issue_update"));
     }
 
     #[tokio::test]
     async fn unrelated_rows_score_higher_none_than_close_guz_22() {
+        isolate_jev_env();
         let rows = parse_golden();
         let unrelated: Vec<_> = rows.iter().filter(|(_, _, k)| k == "unrelated").collect();
         let close_none = find_tools("close GUZ-22", 5).await.unwrap().none;
@@ -546,6 +570,7 @@ mod find_tools_tests {
 
     #[tokio::test]
     async fn mcp_call_matches_shell_result() {
+        isolate_jev_env();
         let task = "close GUZ-22";
         let k = 5;
         let global = crate::Global {
@@ -606,6 +631,7 @@ mod find_tools_tests {
 
     #[tokio::test]
     async fn rank_carries_auth_notices() {
+        isolate_jev_env();
         let out = query_with(args(Some("close GUZ-22"), false), false, false, notice())
             .await
             .unwrap();
@@ -652,6 +678,7 @@ mod find_tools_tests {
 
     #[tokio::test]
     async fn usage_switches_by_code_mode() {
+        isolate_jev_env();
         let global = test_global();
         let args = Some(serde_json::json!({
             "name": "find_tools",
@@ -675,6 +702,7 @@ mod find_tools_tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn nested_find_tools_usage_follows_flags_inside_execute() {
+        isolate_jev_env();
         let global = test_global();
         let args = Some(serde_json::json!({
             "name": "execute",

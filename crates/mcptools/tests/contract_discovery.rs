@@ -45,6 +45,8 @@ fn without_jev_env(command: &mut Command) -> &mut Command {
         .env_remove("TYPESAFE_API_KEY")
         .env_remove("LINEAR_API_KEY")
         .env_remove("OPENAI_API_KEY")
+        .env_remove("MCPTOOLS_JEV_PER_TOOL")
+        .env("MCPTOOLS_CONFIG", "/dev/null")
 }
 
 #[test]

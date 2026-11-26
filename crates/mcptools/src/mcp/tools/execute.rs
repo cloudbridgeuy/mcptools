@@ -100,7 +100,7 @@ mod tests {
         for key in keys {
             std::env::remove_var(key);
         }
-        std::env::remove_var("JEV_PROVIDER");
+        crate::mcp::tools::find_tools::isolate_jev_env();
     }
 
     async fn call(
@@ -200,6 +200,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn tool_calls_field_counts_calls_not_runs() {
+        clear_offline_env();
         let global = global_with(&[]);
         let code = "await find_tools({task: 'jira'}); await find_tools({task: 'linear'}); await find_tools({task: 'pdf'}); return 1";
         let executed = call("execute", json!({"code": code}), &global)

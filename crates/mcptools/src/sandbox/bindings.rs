@@ -212,10 +212,10 @@ mod tests {
             "JIRA_BASE_URL",
             "JIRA_EMAIL",
             "JIRA_API_TOKEN",
-            "JEV_PROVIDER",
         ] {
             std::env::remove_var(key);
         }
+        crate::mcp::tools::find_tools::isolate_jev_env();
     }
 
     #[test]
