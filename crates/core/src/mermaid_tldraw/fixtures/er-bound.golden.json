@@ -97,8 +97,8 @@
    "id": "t-cs-id_entity-CUSTOMER-0_entity-ORDER-1_0",
    "text": "1",
    "at": {
-    "x": 909,
-    "y": 310
+    "x": 1030,
+    "y": 348
    },
    "size": "s"
   },
@@ -108,8 +108,8 @@
    "id": "t-ce-id_entity-CUSTOMER-0_entity-ORDER-1_0",
    "text": "0..*",
    "at": {
-    "x": 838,
-    "y": 447
+    "x": 898,
+    "y": 409
    },
    "size": "s"
   },
@@ -126,8 +126,8 @@
    "id": "t-cs-id_entity-ORDER-1_entity-LINE_ITEM-2_1",
    "text": "1",
    "at": {
-    "x": 648,
-    "y": 795
+    "x": 622,
+    "y": 780
    },
    "size": "s"
   },
@@ -137,8 +137,8 @@
    "id": "t-ce-id_entity-ORDER-1_entity-LINE_ITEM-2_1",
    "text": "1..*",
    "at": {
-    "x": 521,
-    "y": 937
+    "x": 478,
+    "y": 883
    },
    "size": "s"
   },
@@ -155,8 +155,8 @@
    "id": "t-cs-id_entity-PRODUCT-3_entity-LINE_ITEM-2_2",
    "text": "1",
    "at": {
-    "x": 257,
-    "y": 780
+    "x": 267,
+    "y": 782
    },
    "size": "s"
   },
@@ -166,8 +166,8 @@
    "id": "t-ce-id_entity-PRODUCT-3_entity-LINE_ITEM-2_2",
    "text": "0..*",
    "at": {
-    "x": 284,
-    "y": 905
+    "x": 250,
+    "y": 903
    },
    "size": "s"
   },
@@ -185,8 +185,8 @@
    "id": "t-cs-id_entity-CUSTOMER-0_entity-ADDRESS-4_3",
    "text": "0..*",
    "at": {
-    "x": 1249,
-    "y": 326
+    "x": 1141,
+    "y": 355
    },
    "size": "s"
   },
@@ -196,8 +196,8 @@
    "id": "t-ce-id_entity-CUSTOMER-0_entity-ADDRESS-4_3",
    "text": "0..1",
    "at": {
-    "x": 1360,
-    "y": 496
+    "x": 1307,
+    "y": 474
    },
    "size": "s"
   },
@@ -214,8 +214,8 @@
    "id": "t-cs-id_entity-ORDER-1_entity-INVOICE-5_4",
    "text": "0..1",
    "at": {
-    "x": 849,
-    "y": 806
+    "x": 805,
+    "y": 815
    },
    "size": "s"
   },
@@ -225,8 +225,8 @@
    "id": "t-ce-id_entity-ORDER-1_entity-INVOICE-5_4",
    "text": "1",
    "at": {
-    "x": 908,
-    "y": 988
+    "x": 860,
+    "y": 998
    },
    "size": "s"
   }

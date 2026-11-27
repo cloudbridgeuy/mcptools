@@ -186,4 +186,152 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn real_chrome_gateway_classes_fit_their_text_and_frames() {
+        let source = include_str!("../../core/src/mermaid_tldraw/fixtures/gateway.mmd");
+        let geometry = extract(source).expect("gateway extract failed");
+        let mcptools_core::mermaid_tldraw::Geometry::Class(class) = &geometry else {
+            panic!("expected class geometry");
+        };
+        assert_eq!(class.classes.len(), 17);
+        assert_eq!(class.namespaces.len(), 4);
+        let upstream = class
+            .classes
+            .iter()
+            .find(|node| node.id == "Upstream")
+            .expect("Upstream");
+        let config = class
+            .namespaces
+            .iter()
+            .find(|group| group.id == "config")
+            .expect("config");
+        let b = upstream.bounds;
+        let n = config.bounds;
+        assert!(
+            b.x >= n.x && b.y >= n.y && b.x + b.w <= n.x + n.w && b.y + b.h <= n.y + n.h,
+            "Upstream not inside config extraction"
+        );
+        for routes in [Routes::Bound, Routes::Path] {
+            let options = Options {
+                prefix: "rc".into(),
+                scale: 1.0,
+                origin: Point { x: 0.0, y: 0.0 },
+                routes,
+            };
+            let planned = plan(&geometry, &options);
+            let shapes: Vec<_> = planned
+                .ops
+                .iter()
+                .filter_map(|op| match op {
+                    mcptools_core::mermaid_tldraw::Op::Shape(shape) => Some(shape),
+                    _ => None,
+                })
+                .collect();
+            for node in &class.classes {
+                let shape = shapes
+                    .iter()
+                    .find(|shape| shape.id == format!("rc-c-{}", node.id))
+                    .expect("class shape");
+                let text = shape.text.as_deref().expect("class text");
+                let chars = ((shape.w - 40).max(11) / 11) as usize;
+                let lines: usize = text
+                    .lines()
+                    .map(|line| line.chars().count().max(1).div_ceil(chars))
+                    .sum();
+                let needed = lines as i64 * 24 + 32;
+                assert!(
+                    shape.h >= needed,
+                    "{} height {} < required {needed}",
+                    node.id,
+                    shape.h
+                );
+                for namespace in &class.namespaces {
+                    let n = namespace.bounds;
+                    let b = node.bounds;
+                    if b.x >= n.x && b.y >= n.y && b.x + b.w <= n.x + n.w && b.y + b.h <= n.y + n.h
+                    {
+                        let frame = shapes
+                            .iter()
+                            .find(|shape| shape.id == format!("rc-g-{}", namespace.id))
+                            .expect("namespace frame");
+                        assert!(
+                            frame.at.x <= shape.at.x
+                                && frame.at.y <= shape.at.y
+                                && frame.at.x + frame.w >= shape.at.x + shape.w
+                                && frame.at.y + frame.h >= shape.at.y + shape.h,
+                            "{} outside {}",
+                            node.id,
+                            namespace.id
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn real_chrome_gateway_bound_label_tracks_its_rendered_edge() {
+        use mcptools_core::mermaid_tldraw::{Geometry, Op};
+        let geometry = extract(include_str!(
+            "../../core/src/mermaid_tldraw/fixtures/gateway.mmd"
+        ))
+        .expect("gateway extract failed");
+        let Geometry::Class(class) = &geometry else {
+            panic!("expected class geometry");
+        };
+        let relation = class
+            .relations
+            .iter()
+            .find(|relation| relation.label == "upstream index")
+            .expect("upstream index relation");
+        let planned = plan(
+            &geometry,
+            &Options {
+                prefix: "rc".into(),
+                scale: 1.0,
+                origin: Point { x: 0.0, y: 0.0 },
+                routes: Routes::Bound,
+            },
+        );
+        let shape = |id: &str| {
+            planned
+                .ops
+                .iter()
+                .find_map(|op| match op {
+                    Op::Shape(shape) if shape.id == format!("rc-c-{id}") => Some(shape),
+                    _ => None,
+                })
+                .expect("relation endpoint")
+        };
+        let from = shape(&relation.from);
+        let to = shape(&relation.to);
+        let label = planned
+            .ops
+            .iter()
+            .find_map(|op| match op {
+                Op::Label(label) if label.id == format!("rc-et-{}", relation.id) => Some(label),
+                _ => None,
+            })
+            .expect("relation label");
+        let (ax, ay) = (
+            from.at.x as f64 + from.w as f64 / 2.0,
+            from.at.y as f64 + from.h as f64 / 2.0,
+        );
+        let (bx, by) = (
+            to.at.x as f64 + to.w as f64 / 2.0,
+            to.at.y as f64 + to.h as f64 / 2.0,
+        );
+        let (x, y) = (
+            label.at.x as f64 + label.text.chars().count() as f64 * 5.5,
+            label.at.y as f64 + 12.0,
+        );
+        let (dx, dy) = (bx - ax, by - ay);
+        let t = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+        let distance = (x - ax - t * dx).hypot(y - ay - t * dy);
+        assert!(
+            (12.0..=100.0).contains(&distance),
+            "label is {distance}px from rendered edge"
+        );
+    }
 }

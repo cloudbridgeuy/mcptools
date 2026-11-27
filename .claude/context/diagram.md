@@ -142,7 +142,7 @@ Daemon saves serialize revision checks and replacements with each other, not
 with external writers. Use one writer per plan; atomic rename prevents partial
 JSON, not lost updates across processes or mixed files after an I/O failure.
 
-## mermaid_to_tldraw (GUZ-1931, GUZ-1942, GUZ-1945)
+## mermaid_to_tldraw (GUZ-1931, GUZ-1942, GUZ-1945, GUZ-1947)
 
 `mermaid_to_tldraw {boardId, source, origin?, scale?, routes?, prefix?}` renders Mermaid `flowchart`/`graph`, `sequenceDiagram`, `stateDiagram`/`stateDiagram-v2`, `classDiagram` or `erDiagram` source in headless Chrome (bundled Mermaid 11.12.0), reads node, edge, lifeline and frame geometry, maps it to tldraw `apply_ops` and applies it through the gateway `tldraw_apply_ops`. It needs `allowWrites` and a visible tldraw board tab. Other diagram types return an `unsupported diagram type` error. It never takes a screenshot; above about 200 shapes `tldraw_get_cluster_screenshot` fails, so screenshot smaller clusters.
 
@@ -173,7 +173,9 @@ State, class and ER output (GUZ-1942):
 - **ER (`erDiagram`):** entity boxes with alias/name and attribute rows (`type name KEYS "comment"`), identifying (solid) and non-identifying (dashed) relationship lines with endpoint cardinality labels (`1`, `0..1`, `1..*`, `0..*`).
 - **HTML entity decoding (GUZ-1945):** named (`&lt;`, `&gt;`, `&amp;`, `&quot;`, `&apos;`, `&nbsp;`, `&laquo;`, `&raquo;`) and decimal/hex numeric entities are decoded in a single pass in `crates/core` across all class, state, and ER labels (including class generics such as `Option~String~` -> `Option<String>`, generic class names via `n.text`, annotations, attributes, methods, notes, group/namespace titles, relation/transition labels, and cardinalities).
 - **Minimum box width (GUZ-1945):** every text-bearing box is widened centered on Mermaid's position to at least the estimated width of its longest whitespace-delimited word (`11px/char + 40px` horizontal padding) so tldraw's Draw font does not break words mid-word; widening runs before the multi-line height growth check and emits a warning if it creates a new overlap with a neighbour.
-- Multi-line boxes emit a warning when estimated wrapped text height exceeds box height (tldraw may grow the shape). Unknown sub-features skip with a warning rather than panicking.
+- **Box height (GUZ-1947)**. Class and ER boxes grow after width adjustment. The estimate uses 11 px per character to wrap words, 24 px per visual line, and 32 px vertical padding. Divider lines count as text. Class namespace frames grow to leave at least 16 px around their enclosed class boxes. Multi-line boxes still emit a warning when the estimated height exceeds the planned size.
+- **Edge labels (GUZ-1947)**. Standalone class and ER labels and routed state labels sit beside the rendered segment. Bound class labels and bound ER cardinalities use the fitted endpoint boxes to locate that segment. Cardinalities sit near the ends, clear of the arrowhead and other labels on the same relation. Bound ER and state relation text uses tldraw's arrow labels.
+- Unknown sub-features emit warnings and are skipped.
 
 ## Share-window verification (GUZ-1187)
 

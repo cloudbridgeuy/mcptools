@@ -474,13 +474,12 @@ fn multiline_boxes_warn_when_tldraw_may_grow_shape() {
         origin: Point { x: 0.0, y: 0.0 },
         routes: Routes::Bound,
     };
-    for raw in [STATE, CLASS, ER] {
-        let plan = plan(&geometry(raw), &compact);
-        assert!(
-            plan.warnings.iter().any(|w| w.contains("tldraw may grow")),
-            "expected multi-line grow warning, got {:?}",
-            plan.warnings
-        );
+    let state = plan(&geometry(STATE), &compact);
+    assert!(state.warnings.iter().any(|w| w.contains("tldraw may grow")));
+    for id in ["class", "er"] {
+        let mut warnings = Vec::new();
+        check_multiline_growth(id, "title\n---\nattribute", 100, 30, &mut warnings);
+        assert!(warnings.iter().any(|w| w.contains("tldraw may grow")));
     }
 }
 
@@ -809,5 +808,236 @@ fn decode_html_entities_handles_named_numeric_edge_cases_and_utf8() {
     assert_eq!(
         decode_html_entities("«&éééééééééééééé»"),
         "«&éééééééééééééé»"
+    );
+}
+
+fn gateway_class_geometry() -> Geometry {
+    serde_json::from_value(json!({
+        "kind": "class", "missing": [], "skipped": [], "notes": [], "relations": [],
+        "namespaces": [{"id": "config", "title": "config", "x": 0, "y": 0, "w": 220, "h": 200}],
+        "classes": [{"id": "Upstream", "name": "Upstream", "annotations": [],
+            "attributes": ["+String prefix", "+Option<String> command", "+Option<String> url", "+Option<String> auth", "+Vec<String> scopes", "+BTreeSet readOnly", "+BTreeSet spend", "+Option<u64> timeout_secs"],
+            "methods": [], "x": 20, "y": 30, "w": 180, "h": 150}]
+    })).expect("gateway geometry")
+}
+
+fn compact_options(routes: Routes) -> Options {
+    Options {
+        prefix: "t".into(),
+        scale: 1.0,
+        origin: Point { x: 0.0, y: 0.0 },
+        routes,
+    }
+}
+
+fn required_text_height(text: &str, width: i64) -> i64 {
+    let chars = ((width - 40).max(11) / 11) as usize;
+    let lines: usize = text
+        .lines()
+        .map(|line| line.chars().count().max(1).div_ceil(chars))
+        .sum();
+    lines as i64 * 24 + 32
+}
+
+#[test]
+fn gateway_class_fits_all_wrapped_text_and_dividers() {
+    let plan = plan(&gateway_class_geometry(), &compact_options(Routes::Bound));
+    let shape = plan
+        .ops
+        .iter()
+        .find_map(|op| match op {
+            Op::Shape(shape) if shape.id == "t-c-Upstream" => Some(shape),
+            _ => None,
+        })
+        .expect("Upstream shape");
+    let needed = required_text_height(shape.text.as_deref().expect("class text"), shape.w);
+    assert!(
+        shape.h >= needed,
+        "class height {} < required {needed}",
+        shape.h
+    );
+}
+
+#[test]
+fn gateway_namespace_contains_grown_class() {
+    let plan = plan(&gateway_class_geometry(), &compact_options(Routes::Bound));
+    let shape = |id: &str| {
+        plan.ops
+            .iter()
+            .find_map(|op| match op {
+                Op::Shape(shape) if shape.id == id => Some(shape),
+                _ => None,
+            })
+            .expect("shape")
+    };
+    let class = shape("t-c-Upstream");
+    let frame = shape("t-g-config");
+    let needed =
+        required_text_height(class.text.as_deref().expect("class text"), class.w).max(class.h);
+    assert!(
+        frame.at.x <= class.at.x
+            && frame.at.y <= class.at.y
+            && frame.at.x + frame.w >= class.at.x + class.w
+            && frame.at.y + frame.h >= class.at.y + needed,
+        "frame {frame:?} does not contain class at required height {needed}"
+    );
+}
+
+fn label_clears_segment(label: &Label, a: Board, b: Board) -> bool {
+    let left = label.at.x as f64;
+    let top = label.at.y as f64;
+    let right = left + label.text.chars().count() as f64 * 11.0;
+    let bottom = top + 24.0;
+    let (ax, ay, bx, by) = (a.x as f64, a.y as f64, b.x as f64, b.y as f64);
+    let dx = bx - ax;
+    let dy = by - ay;
+    let mut near: f64 = 0.0;
+    let mut far: f64 = 1.0;
+    for (p, q) in [
+        (-dx, ax - left),
+        (dx, right - ax),
+        (-dy, ay - top),
+        (dy, bottom - ay),
+    ] {
+        if p == 0.0 {
+            if q < 0.0 {
+                return true;
+            }
+        } else if p < 0.0 {
+            near = near.max(q / p);
+        } else {
+            far = far.min(q / p);
+        }
+    }
+    near > far
+}
+
+fn assert_label_clears_route(plan: &Plan, label_id: &str, segments: &[(Board, Board)]) {
+    let label = plan
+        .ops
+        .iter()
+        .find_map(|op| match op {
+            Op::Label(label) if label.id == label_id => Some(label),
+            _ => None,
+        })
+        .expect("relation label");
+    for &(a, b) in segments {
+        assert!(
+            label_clears_segment(label, a, b),
+            "label {label_id} {label:?} intersects segment {a:?} to {b:?}"
+        );
+    }
+}
+
+fn routed_segments(plan: &Plan) -> Vec<(Board, Board)> {
+    let path = plan
+        .ops
+        .iter()
+        .find_map(|op| match op {
+            Op::Path(path) if path.id == "t-r-r" => Some(path),
+            _ => None,
+        })
+        .expect("route");
+    let mut segments: Vec<_> = path
+        .points
+        .windows(2)
+        .map(|points| (points[0], points[1]))
+        .collect();
+    if let Some(Op::Connect(Connect {
+        from: Endpoint::Point { point: a },
+        to: Endpoint::Point { point: b },
+        ..
+    })) = plan.ops.iter().find(|op| op.id() == "t-e-r")
+    {
+        segments.push((*a, *b));
+        let dx = (b.x - a.x) as f64;
+        let dy = (b.y - a.y) as f64;
+        let len = dx.hypot(dy);
+        if len > 0.0 {
+            let ux = dx / len;
+            let uy = dy / len;
+            for side in [-1.0, 1.0] {
+                segments.push((
+                    *b,
+                    Board {
+                        x: (b.x as f64 - 12.0 * ux + side * 8.0 * uy).round() as i64,
+                        y: (b.y as f64 - 12.0 * uy - side * 8.0 * ux).round() as i64,
+                    },
+                ));
+            }
+        }
+    }
+    segments
+}
+
+#[test]
+fn routed_class_labels_clear_path_and_arrow() {
+    let geo: Geometry = serde_json::from_value(json!({
+        "kind": "class", "classes": [
+            {"id":"A", "name":"A", "x":0, "y":0, "w":80, "h":60},
+            {"id":"B", "name":"B", "x":240, "y":100, "w":80, "h":60}],
+        "notes": [], "namespaces": [], "relations": [{"id":"r", "from":"A", "to":"B", "label":"uses", "endArrow":"dependency", "endCard":"0..*", "points":[{"x":80,"y":30},{"x":200,"y":30},{"x":200,"y":130},{"x":240,"y":130}], "labelAt":{"x":140,"y":30}, "endCardAt":{"x":230,"y":130}}]
+    })).expect("class geometry");
+    let plan = plan(&geo, &compact_options(Routes::Path));
+    let segments = routed_segments(&plan);
+    assert_label_clears_route(&plan, "t-et-r", &segments);
+    assert_label_clears_route(&plan, "t-ce-r", &segments);
+}
+
+#[test]
+fn routed_er_labels_clear_path() {
+    let geo: Geometry = serde_json::from_value(json!({
+        "kind":"er", "entities":[{"id":"A","name":"A","x":0,"y":0,"w":80,"h":60},{"id":"B","name":"B","x":240,"y":100,"w":80,"h":60}],
+        "relationships":[{"id":"r","from":"A","to":"B","label":"contains","fromCard":"zero_or_more","toCard":"only_one","points":[{"x":80,"y":30},{"x":200,"y":30},{"x":200,"y":130},{"x":240,"y":130}],"labelAt":{"x":140,"y":30}}]
+    })).expect("ER geometry");
+    let plan = plan(&geo, &compact_options(Routes::Path));
+    let segments = routed_segments(&plan);
+    for id in ["t-et-r", "t-cs-r", "t-ce-r"] {
+        assert_label_clears_route(&plan, id, &segments);
+    }
+}
+
+#[test]
+fn routed_state_label_clears_path_and_arrow() {
+    let geo: Geometry = serde_json::from_value(json!({
+        "kind":"state", "groups":[], "nodes":[{"id":"A","kind":"state","text":"A","x":0,"y":0,"w":80,"h":60},{"id":"B","kind":"state","text":"B","x":240,"y":100,"w":80,"h":60}],
+        "edges":[{"id":"r","from":"A","to":"B","label":"transition","points":[{"x":80,"y":30},{"x":200,"y":30},{"x":200,"y":130},{"x":240,"y":130}],"labelAt":{"x":140,"y":30}}]
+    })).expect("state geometry");
+    let plan = plan(&geo, &compact_options(Routes::Path));
+    assert_label_clears_route(&plan, "t-et-r", &routed_segments(&plan));
+}
+
+#[test]
+fn short_bound_composition_labels_do_not_overlap() {
+    let geo: Geometry = serde_json::from_value(json!({
+        "kind": "class", "classes": [
+            {"id":"A", "name":"A", "x":0, "y":0, "w":80, "h":60},
+            {"id":"B", "name":"B", "x":140, "y":0, "w":80, "h":60}],
+        "notes": [], "namespaces": [], "relations": [{"id":"r", "from":"A", "to":"B", "label":"", "startArrow":"composition", "endCard":"0..*", "points":[{"x":80,"y":30},{"x":140,"y":30}]}]
+    })).expect("class geometry");
+    let plan = plan(&geo, &compact_options(Routes::Bound));
+    let label = |id: &str| {
+        plan.ops
+            .iter()
+            .find_map(|op| match op {
+                Op::Label(label) if label.id == id => Some(label),
+                _ => None,
+            })
+            .expect("relation label")
+    };
+    let composition = label("t-et-r");
+    let card = label("t-ce-r");
+    let width = |label: &Label| label.text.chars().count() as i64 * 11;
+    assert!(
+        composition.at.x + width(composition) <= card.at.x
+            || card.at.x + width(card) <= composition.at.x
+            || composition.at.y + 24 <= card.at.y
+            || card.at.y + 24 <= composition.at.y,
+        "composition {composition:?} overlaps cardinality {card:?}"
+    );
+    assert_label_clears_route(
+        &plan,
+        "t-ce-r",
+        &[(Board { x: 40, y: 30 }, Board { x: 180, y: 30 })],
     );
 }

@@ -1,0 +1,126 @@
+classDiagram
+  namespace config {
+    class Config {
+      +Option~u64~ timeout_secs
+      +Vec~Upstream~ upstreams
+      +request_timeout_secs()
+    }
+    class Upstream {
+      +String prefix
+      +Option~String~ command
+      +Option~String~ url
+      +Option~String~ auth
+      +Vec~String~ scopes
+      +BTreeSet readOnly
+      +BTreeSet spend
+      +Option~u64~ timeout_secs
+    }
+  }
+  namespace catalog {
+    class UpstreamTool {
+      +String name
+      +String description
+      +Value input_schema
+    }
+    class GatewayTool {
+      +String name
+      +usize upstream
+      +String original_name
+      +bool requires_writes
+      +bool requires_spend
+    }
+    class Cache {
+      +u32 version
+      +String fingerprint
+      +Vec tools
+    }
+    class StartupCatalog {
+      +Vec~GatewayTool~ tools
+      +Vec~String~ warnings
+    }
+    class StartupFailure {
+      <<enumeration>>
+      Connect
+      Discover
+      Headers
+    }
+  }
+  namespace status {
+    class Row {
+      +String name
+      +Transport transport
+      +AuthKind auth
+      +String state
+      +Option~String~ reason
+    }
+    class Transport {
+      <<enumeration>>
+      Stdio
+      Http
+    }
+    class AuthKind {
+      <<enumeration>>
+      Oauth
+      Header
+      None
+    }
+    class Probe {
+      <<enumeration>>
+      Initialized
+      Unreachable
+      LoginRequired
+      Rejected
+      Incompatible
+    }
+    class State {
+      <<enumeration>>
+      Ok
+      Expired
+      Refreshable
+      NotLoggedIn
+      Failed
+      Unreachable
+    }
+    class Credential {
+      <<enumeration>>
+      Missing
+      Valid
+    }
+  }
+  namespace login {
+    class LoginBook {
+      -BTreeMap entries
+      +begin(name) Begin
+    }
+    class LoginState {
+      <<enumeration>>
+      Starting
+      Pending
+      Ok
+      Failed
+    }
+    class Begin {
+      <<enumeration>>
+      Spawn
+      Reuse
+    }
+    class LoginOutput {
+      +String name
+      +String state
+      +Option~String~ url
+    }
+  }
+  Config *-- "0..*" Upstream
+  StartupCatalog *-- "0..*" GatewayTool
+  Cache o-- "0..*" UpstreamTool
+  GatewayTool ..> Upstream : upstream index
+  GatewayTool ..> UpstreamTool : built from
+  StartupFailure ..> StartupCatalog : warnings
+  Row --> Transport
+  Row --> AuthKind
+  Probe ..> State : classified as
+  Credential ..> State : classified as
+  State ..> Row : rendered into
+  LoginBook o-- LoginState
+  LoginBook ..> Begin : begin()
+  LoginState ..> LoginOutput : login_output()

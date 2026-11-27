@@ -302,34 +302,244 @@ pub(crate) fn check_multiline_growth(
     }
 }
 
-pub(crate) fn centered_label(id: String, text: &str, center: Point, layout: &Layout) -> Op {
-    let middle = layout.at(center);
+fn fit_multiline_shapes(ops: &mut [Op]) {
+    for op in ops {
+        let Op::Shape(shape) = op else { continue };
+        let Some(text) = &shape.text else { continue };
+        if !text.contains('\n') {
+            continue;
+        }
+        let capacity = ((shape.w as f64 - BOX_PADDING_X) / WORD_CHAR_WIDTH)
+            .floor()
+            .max(1.0) as usize;
+        let lines: usize = text
+            .split('\n')
+            .map(|line| {
+                let mut lines = 1;
+                let mut used = 0;
+                for word in line.split_whitespace() {
+                    let len = word.chars().count();
+                    if used > 0 && used + 1 + len > capacity {
+                        lines += 1;
+                        used = 0;
+                    }
+                    used += usize::from(used > 0) + len;
+                }
+                lines.max(line.chars().count().max(1).div_ceil(capacity))
+            })
+            .sum();
+        shape.h = shape.h.max(lines as i64 * LINE_HEIGHT + BOX_PADDING_Y);
+    }
+}
+
+fn shape_bounds(ops: &[Op], id: &str) -> Option<Rect> {
+    ops.iter().find_map(|op| match op {
+        Op::Shape(s) if s.id == id => Some(Rect {
+            x: s.at.x,
+            y: s.at.y,
+            w: s.w,
+            h: s.h,
+        }),
+        _ => None,
+    })
+}
+
+fn bound_route(a: Rect, b: Rect) -> Vec<Point> {
+    let center = |r: Rect| Point {
+        x: r.x as f64 + r.w as f64 / 2.0,
+        y: r.y as f64 + r.h as f64 / 2.0,
+    };
+    let (a_center, b_center) = (center(a), center(b));
+    let clip = |r: Rect, from: Point, to: Point| {
+        let (dx, dy) = (to.x - from.x, to.y - from.y);
+        let t = (r.w as f64 / 2.0 / dx.abs())
+            .min(r.h as f64 / 2.0 / dy.abs())
+            .min(1.0);
+        Point {
+            x: from.x + dx * t,
+            y: from.y + dy * t,
+        }
+    };
+    if a_center == b_center {
+        return vec![a_center, b_center];
+    }
+    vec![clip(a, a_center, b_center), clip(b, b_center, a_center)]
+}
+
+fn route_label(
+    id: String,
+    text: &str,
+    route: &[Point],
+    preferred: Option<Point>,
+    endpoint: Option<bool>,
+    obstacles: &[Op],
+    endpoint_bounds: &[Rect],
+) -> Op {
+    let segments: Vec<_> = route
+        .windows(2)
+        .filter_map(|pair| {
+            let dx = pair[1].x - pair[0].x;
+            let dy = pair[1].y - pair[0].y;
+            let length = dx.hypot(dy);
+            (length > 0.0).then_some((pair[0], dx, dy, length))
+        })
+        .collect();
+    if segments.is_empty() {
+        return label(
+            id,
+            text,
+            Board {
+                x: round(route[0].x),
+                y: round(route[0].y),
+            },
+        );
+    }
+    let selected = if let Some(start) = endpoint {
+        if start {
+            segments[0]
+        } else {
+            segments[segments.len() - 1]
+        }
+    } else if let Some(p) = preferred {
+        *segments
+            .iter()
+            .min_by(|a, b| {
+                let distance = |(origin, dx, dy, len): &(Point, f64, f64, f64)| {
+                    let t = (((p.x - origin.x) * dx + (p.y - origin.y) * dy) / (len * len))
+                        .clamp(0.0, 1.0);
+                    (p.x - origin.x - dx * t).hypot(p.y - origin.y - dy * t)
+                };
+                distance(a).total_cmp(&distance(b))
+            })
+            .expect("nonempty segments")
+    } else {
+        *segments
+            .iter()
+            .max_by(|a, b| a.3.total_cmp(&b.3))
+            .expect("nonempty segments")
+    };
+    let (origin, dx, dy, length) = selected;
+    let t = match endpoint {
+        Some(true) => (32.0 / length).min(0.5),
+        Some(false) => 1.0 - (32.0 / length).min(0.5),
+        None => preferred
+            .map(|p| {
+                (((p.x - origin.x) * dx + (p.y - origin.y) * dy) / (length * length))
+                    .clamp(0.0, 1.0)
+            })
+            .unwrap_or(0.5),
+    };
+    let anchor = Point {
+        x: origin.x + dx * t,
+        y: origin.y + dy * t,
+    };
+    let (nx, ny) = (-dy / length, dx / length);
+    let (w, h) = (
+        text_width(text) / CHAR_WIDTH * WORD_CHAR_WIDTH,
+        text_height(text) as f64,
+    );
+    let offset = (nx.abs() * w + ny.abs() * h) / 2.0 + if endpoint.is_some() { 16.0 } else { 8.0 };
+    let candidate = |sign: f64, extra: f64| Point {
+        x: anchor.x + sign * nx * (offset + extra),
+        y: anchor.y + sign * ny * (offset + extra),
+    };
+    let collisions = |p: Point| {
+        let segment_hits = segments
+            .iter()
+            .filter(|(a, dx, dy, _)| {
+                let (min_x, max_x, min_y, max_y) = (
+                    p.x - w / 2.0 - 2.0,
+                    p.x + w / 2.0 + 2.0,
+                    p.y - h / 2.0 - 2.0,
+                    p.y + h / 2.0 + 2.0,
+                );
+                let mut lo: f64 = 0.0;
+                let mut hi: f64 = 1.0;
+                for (origin, delta, min, max) in
+                    [(a.x, *dx, min_x, max_x), (a.y, *dy, min_y, max_y)]
+                {
+                    if delta.abs() < f64::EPSILON {
+                        if origin < min || origin > max {
+                            return false;
+                        }
+                    } else {
+                        let t1 = (min - origin) / delta;
+                        let t2 = (max - origin) / delta;
+                        lo = lo.max(t1.min(t2));
+                        hi = hi.min(t1.max(t2));
+                    }
+                }
+                lo <= hi
+            })
+            .count();
+        let left = p.x - w / 2.0 - 4.0;
+        let right = p.x + w / 2.0 + 4.0;
+        let top = p.y - h / 2.0 - 4.0;
+        let bottom = p.y + h / 2.0 + 4.0;
+        let label_hits = obstacles
+            .iter()
+            .filter(|op| match op {
+                Op::Label(label) => {
+                    let x = label.at.x as f64;
+                    let y = label.at.y as f64;
+                    let width = text_width(&label.text) / CHAR_WIDTH * WORD_CHAR_WIDTH;
+                    left < x + width
+                        && x < right
+                        && top < y + text_height(&label.text) as f64
+                        && y < bottom
+                }
+                _ => false,
+            })
+            .count();
+        let box_hits = endpoint_bounds
+            .iter()
+            .filter(|r| {
+                left < (r.x + r.w) as f64
+                    && (r.x as f64) < right
+                    && top < (r.y + r.h) as f64
+                    && (r.y as f64) < bottom
+            })
+            .count();
+        (segment_hits + label_hits, box_hits)
+    };
+    let mut center = candidate(1.0, 0.0);
+    for step in 0..=100 {
+        let extra = step as f64 * 8.0;
+        let (left, right) = (candidate(1.0, extra), candidate(-1.0, extra));
+        let (left_hits, right_hits) = (collisions(left), collisions(right));
+        center = if right_hits < left_hits { right } else { left };
+        if left_hits.0 == 0 || right_hits.0 == 0 {
+            break;
+        }
+    }
     label(
         id,
         text,
         Board {
-            x: round(middle.x as f64 - text_width(text) / 2.0),
-            y: round(middle.y as f64 - text_height(text) as f64 / 2.0),
+            x: round(center.x - w / 2.0),
+            y: round(center.y - h / 2.0),
         },
     )
 }
 
-pub(crate) fn endpoint_card_center(route: &[Point], at_start: bool) -> Point {
-    let (a, b) = if at_start {
-        (route[0], route[1])
-    } else {
-        (route[route.len() - 1], route[route.len() - 2])
-    };
-    let (dx, dy) = (b.x - a.x, b.y - a.y);
-    let len = dx.hypot(dy);
-    if len == 0.0 {
-        return a;
-    }
-    let (ux, uy) = (dx / len, dy / len);
-    let step = (len * 0.30).min(26.0);
+fn board_route(route: &[Point], layout: &Layout) -> Vec<Point> {
+    route
+        .iter()
+        .map(|p| {
+            let p = layout.at(*p);
+            Point {
+                x: p.x as f64,
+                y: p.y as f64,
+            }
+        })
+        .collect()
+}
+
+fn board_point(point: Point, layout: &Layout) -> Point {
+    let p = layout.at(point);
     Point {
-        x: a.x + ux * step - uy * 10.0,
-        y: a.y + uy * step + ux * 10.0,
+        x: p.x as f64,
+        y: p.y as f64,
     }
 }
 
@@ -383,12 +593,15 @@ pub(crate) fn routed_arrow_ops(
         arrow_between_points(layout.id("e", edge_id), elbow, tip, dash),
     ];
     if !edge_label.is_empty() {
-        let center = label_at.unwrap_or_else(|| shaping::longest_segment_midpoint(route));
-        ops.push(centered_label(
+        let route = board_route(route, layout);
+        ops.push(route_label(
             layout.id("et", edge_id),
             edge_label,
-            center,
-            layout,
+            &route,
+            label_at.map(|p| board_point(p, layout)),
+            None,
+            &[],
+            &[],
         ));
     }
     ops

@@ -161,8 +161,8 @@
    "id": "t-et-id_BaseRepo_SqlOrderRepo_1",
    "text": "«extends»",
    "at": {
-    "x": 619,
-    "y": 395
+    "x": 501,
+    "y": 336
    },
    "size": "s"
   },
@@ -179,8 +179,8 @@
    "id": "t-et-id_Repository_SqlOrderRepo_2",
    "text": "«implements»",
    "at": {
-    "x": 238,
-    "y": 367
+    "x": 279,
+    "y": 402
    },
    "size": "s"
   },
@@ -196,8 +196,8 @@
    "id": "t-et-id_Order_LineItem_3",
    "text": "«composition» contains",
    "at": {
-    "x": 857,
-    "y": 1139
+    "x": 672,
+    "y": 1179
    },
    "size": "s"
   },
@@ -207,8 +207,8 @@
    "id": "t-cs-id_Order_LineItem_3",
    "text": "1",
    "at": {
-    "x": 934,
-    "y": 1127
+    "x": 876,
+    "y": 1122
    },
    "size": "s"
   },
@@ -218,8 +218,8 @@
    "id": "t-ce-id_Order_LineItem_3",
    "text": "1..*",
    "at": {
-    "x": 993,
-    "y": 1170
+    "x": 938,
+    "y": 1152
    },
    "size": "s"
   },
@@ -235,8 +235,8 @@
    "id": "t-et-id_LineItem_Money_4",
    "text": "«aggregation» priced in",
    "at": {
-    "x": 851,
-    "y": 1540
+    "x": 600,
+    "y": 1450
    },
    "size": "s"
   },
@@ -246,8 +246,8 @@
    "id": "t-cs-id_LineItem_Money_4",
    "text": "0..*",
    "at": {
-    "x": 956,
-    "y": 1482
+    "x": 866,
+    "y": 1497
    },
    "size": "s"
   },
@@ -257,8 +257,8 @@
    "id": "t-ce-id_LineItem_Money_4",
    "text": "1",
    "at": {
-    "x": 828,
-    "y": 1643
+    "x": 753,
+    "y": 1553
    },
    "size": "s"
   },
@@ -274,8 +274,8 @@
    "id": "t-et-id_SqlOrderRepo_Order_5",
    "text": "persists",
    "at": {
-    "x": 626,
-    "y": 703
+    "x": 581,
+    "y": 753
    },
    "size": "s"
   },
@@ -292,8 +292,8 @@
    "id": "t-et-id_SqlOrderRepo_Money_6",
    "text": "formats",
    "at": {
-    "x": 400,
-    "y": 1139
+    "x": 505,
+    "y": 1128
    },
    "size": "s"
   },
@@ -329,7 +329,7 @@
    "id": "t-et-id_Order_Money_7",
    "text": "currency",
    "at": {
-    "x": 635,
+    "x": 582,
     "y": 1321
    },
    "size": "s"

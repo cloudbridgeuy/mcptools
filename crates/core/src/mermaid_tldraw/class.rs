@@ -1,10 +1,11 @@
 use std::collections::HashMap;
 
-use super::shaping::{clean_route, longest_segment_midpoint};
+use super::shaping::clean_route;
 use super::{
-    arrow_between_points, centered_label, dashed_if, decode_html_entities, endpoint_card_center,
-    group_frame_ops, pair_key, path, routed_arrow_ops, ClassGeometry, ClassNode, ClassRelation,
-    Color, Connect, Dash, Endpoint, Geo, Layout, Op, Point, Routes, Verb,
+    arrow_between_points, board_point, board_route, bound_route, dashed_if, decode_html_entities,
+    fit_multiline_shapes, group_frame_ops, pair_key, path, route_label, routed_arrow_ops,
+    shape_bounds, widen_narrow_boxes, ClassGeometry, ClassNode, ClassRelation, Color, Connect,
+    Dash, Endpoint, Geo, Layout, Op, Point, Routes, Verb,
 };
 
 #[derive(Clone, Copy)]
@@ -175,6 +176,49 @@ pub(super) fn map(class: &ClassGeometry, layout: &Layout) -> (Vec<Op>, Vec<Strin
         ));
     }
 
+    widen_narrow_boxes(&mut ops, &mut warnings);
+    fit_multiline_shapes(&mut ops);
+    for ns in &class.namespaces {
+        let frame_id = layout.id("g", &ns.id);
+        let Some(mut frame) = shape_bounds(&ops, &frame_id) else {
+            continue;
+        };
+        let original_frame = frame;
+        for cls in &class.classes {
+            let c = cls.bounds;
+            let n = ns.bounds;
+            if c.x >= n.x && c.y >= n.y && c.x + c.w <= n.x + n.w && c.y + c.h <= n.y + n.h {
+                if let Some(child) = shape_bounds(&ops, &layout.id("c", &cls.id)) {
+                    let left = frame.x.min(child.x - 16);
+                    let top = frame.y.min(child.y - 16);
+                    let right = (frame.x + frame.w).max(child.x + child.w + 16);
+                    let bottom = (frame.y + frame.h).max(child.y + child.h + 16);
+                    frame = super::Rect {
+                        x: left,
+                        y: top,
+                        w: right - left,
+                        h: bottom - top,
+                    };
+                }
+            }
+        }
+        for op in &mut ops {
+            match op {
+                Op::Shape(shape) if shape.id == frame_id => {
+                    shape.at.x = frame.x;
+                    shape.at.y = frame.y;
+                    shape.w = frame.w;
+                    shape.h = frame.h;
+                }
+                Op::Label(label) if label.id == layout.id("gt", &ns.id) => {
+                    label.at.x += frame.x - original_frame.x;
+                    label.at.y += frame.y - original_frame.y;
+                }
+                _ => {}
+            }
+        }
+    }
+
     let mut pair_sizes: HashMap<(&str, &str), usize> = HashMap::new();
     for rel in &class.relations {
         if !rel.note {
@@ -192,6 +236,7 @@ pub(super) fn map(class: &ClassGeometry, layout: &Layout) -> (Vec<Op>, Vec<Strin
             ));
             continue;
         };
+        let relation_start = ops.len();
         let route = clean_route(&rel.points);
         if rel.note {
             if route.len() >= 2 {
@@ -209,6 +254,42 @@ pub(super) fn map(class: &ClassGeometry, layout: &Layout) -> (Vec<Op>, Vec<Strin
 
         let dash = dashed_if(rel.dashed);
         let (kind, display_label) = classify_relation(rel, &mut warnings);
+        let routed = match kind {
+            RelationKind::Directed { .. } => {
+                (layout.options.routes == Routes::Path
+                    || pair_sizes
+                        .get(&pair_key(&rel.from, &rel.to))
+                        .copied()
+                        .unwrap_or(0)
+                        > 1
+                    || rel.from == rel.to)
+                    && route.len() > 2
+            }
+            _ => true,
+        };
+        let endpoints = (
+            shape_bounds(&ops, &layout.id(from_anchor.kind(), &rel.from)),
+            shape_bounds(&ops, &layout.id(to_anchor.kind(), &rel.to)),
+        );
+        let endpoint_bounds: Vec<_> = if routed {
+            Vec::new()
+        } else {
+            [
+                (!matches!(from_anchor, Anchor::Namespace))
+                    .then_some(endpoints.0)
+                    .flatten(),
+                (!matches!(to_anchor, Anchor::Namespace))
+                    .then_some(endpoints.1)
+                    .flatten(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect()
+        };
+        let actual_route = match (routed, endpoints) {
+            (false, (Some(a), Some(b))) => bound_route(a, b),
+            _ => board_route(&route, layout),
+        };
         match kind {
             RelationKind::Undirected => {
                 if route.len() >= 2 {
@@ -219,14 +300,14 @@ pub(super) fn map(class: &ClassGeometry, layout: &Layout) -> (Vec<Op>, Vec<Strin
                         None,
                     ));
                     if !display_label.is_empty() {
-                        let center = rel
-                            .label_at
-                            .unwrap_or_else(|| longest_segment_midpoint(&route));
-                        ops.push(centered_label(
+                        ops.push(route_label(
                             layout.id("et", &rel.id),
                             &display_label,
-                            center,
-                            layout,
+                            &actual_route,
+                            rel.label_at.map(|p| board_point(p, layout)),
+                            None,
+                            &[],
+                            &endpoint_bounds,
                         ));
                     }
                 } else {
@@ -257,14 +338,14 @@ pub(super) fn map(class: &ClassGeometry, layout: &Layout) -> (Vec<Op>, Vec<Strin
                         dash,
                     ));
                     if !display_label.is_empty() {
-                        let center = rel
-                            .label_at
-                            .unwrap_or_else(|| longest_segment_midpoint(&route));
-                        ops.push(centered_label(
+                        ops.push(route_label(
                             layout.id("et", &rel.id),
                             &display_label,
-                            center,
-                            layout,
+                            &actual_route,
+                            rel.label_at.map(|p| board_point(p, layout)),
+                            None,
+                            &[],
+                            &endpoint_bounds,
                         ));
                     }
                 } else {
@@ -289,14 +370,7 @@ pub(super) fn map(class: &ClassGeometry, layout: &Layout) -> (Vec<Op>, Vec<Strin
                     route.clone()
                 };
                 let self_loop = rel.from == rel.to;
-                let parallel = pair_sizes
-                    .get(&pair_key(&rel.from, &rel.to))
-                    .copied()
-                    .unwrap_or(0)
-                    > 1;
-                if (layout.options.routes == Routes::Path || parallel || self_loop)
-                    && oriented.len() > 2
-                {
+                if routed {
                     if self_loop {
                         warnings.push(format!("relation {} is a self-loop; drawn as path", rel.id));
                     }
@@ -317,44 +391,46 @@ pub(super) fn map(class: &ClassGeometry, layout: &Layout) -> (Vec<Op>, Vec<Strin
                         text: None,
                         dash,
                     }));
-                    if !display_label.is_empty() && !route.is_empty() {
-                        let center = rel
-                            .label_at
-                            .unwrap_or_else(|| longest_segment_midpoint(&route));
-                        ops.push(centered_label(
+                    if !display_label.is_empty() && actual_route.len() >= 2 {
+                        ops.push(route_label(
                             layout.id("et", &rel.id),
                             &display_label,
-                            center,
-                            layout,
+                            &actual_route,
+                            None,
+                            None,
+                            &[],
+                            &endpoint_bounds,
                         ));
                     }
                 }
             }
         }
 
-        if !rel.start_card.is_empty() && route.len() >= 2 {
-            let start_card = decode_html_entities(&rel.start_card);
-            let center = rel
-                .start_card_at
-                .unwrap_or_else(|| endpoint_card_center(&route, true));
-            ops.push(centered_label(
-                layout.id("cs", &rel.id),
-                &start_card,
-                center,
-                layout,
-            ));
-        }
-        if !rel.end_card.is_empty() && route.len() >= 2 {
-            let end_card = decode_html_entities(&rel.end_card);
-            let center = rel
-                .end_card_at
-                .unwrap_or_else(|| endpoint_card_center(&route, false));
-            ops.push(centered_label(
-                layout.id("ce", &rel.id),
-                &end_card,
-                center,
-                layout,
-            ));
+        if actual_route.len() >= 2 {
+            if !rel.start_card.is_empty() {
+                let text = decode_html_entities(&rel.start_card);
+                ops.push(route_label(
+                    layout.id("cs", &rel.id),
+                    &text,
+                    &actual_route,
+                    None,
+                    Some(true),
+                    &ops[relation_start..],
+                    &endpoint_bounds,
+                ));
+            }
+            if !rel.end_card.is_empty() {
+                let text = decode_html_entities(&rel.end_card);
+                ops.push(route_label(
+                    layout.id("ce", &rel.id),
+                    &text,
+                    &actual_route,
+                    None,
+                    Some(false),
+                    &ops[relation_start..],
+                    &endpoint_bounds,
+                ));
+            }
         }
     }
 

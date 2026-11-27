@@ -1,9 +1,10 @@
 use std::collections::{HashMap, HashSet};
 
-use super::shaping::{clean_route, longest_segment_midpoint};
+use super::shaping::clean_route;
 use super::{
-    centered_label, dashed_if, decode_html_entities, endpoint_card_center, pair_key, path, Connect,
-    Endpoint, ErEntity, ErGeometry, Geo, Layout, Op, Routes, Verb,
+    board_point, board_route, bound_route, dashed_if, decode_html_entities, fit_multiline_shapes,
+    pair_key, path, route_label, shape_bounds, widen_narrow_boxes, Connect, Endpoint, ErEntity,
+    ErGeometry, Geo, Layout, Op, Routes, Verb,
 };
 
 fn format_entity_body(entity: &ErEntity) -> String {
@@ -84,6 +85,9 @@ pub(super) fn map(er: &ErGeometry, layout: &Layout) -> (Vec<Op>, Vec<String>) {
         ));
     }
 
+    widen_narrow_boxes(&mut ops, &mut warnings);
+    fit_multiline_shapes(&mut ops);
+
     let mut pair_sizes: HashMap<(&str, &str), usize> = HashMap::new();
     for rel in &er.relationships {
         *pair_sizes.entry(pair_key(&rel.from, &rel.to)).or_default() += 1;
@@ -97,6 +101,7 @@ pub(super) fn map(er: &ErGeometry, layout: &Layout) -> (Vec<Op>, Vec<String>) {
             ));
             continue;
         }
+        let relation_start = ops.len();
         let route = clean_route(&rel.points);
         let dash = dashed_if(!rel.identifying);
         let self_loop = rel.from == rel.to;
@@ -106,7 +111,22 @@ pub(super) fn map(er: &ErGeometry, layout: &Layout) -> (Vec<Op>, Vec<String>) {
             .unwrap_or(0)
             > 1;
         let rel_label = decode_html_entities(&rel.label);
-        if (layout.options.routes == Routes::Path || parallel || self_loop) && route.len() > 2 {
+        let routed =
+            (layout.options.routes == Routes::Path || parallel || self_loop) && route.len() > 2;
+        let endpoints = (
+            shape_bounds(&ops, &layout.id("en", &rel.from)),
+            shape_bounds(&ops, &layout.id("en", &rel.to)),
+        );
+        let endpoint_bounds: Vec<_> = if routed {
+            Vec::new()
+        } else {
+            [endpoints.0, endpoints.1].into_iter().flatten().collect()
+        };
+        let actual_route = match (routed, endpoints) {
+            (false, (Some(a), Some(b))) => bound_route(a, b),
+            _ => board_route(&route, layout),
+        };
+        if routed {
             if self_loop {
                 warnings.push(format!(
                     "relationship {} is a self-loop; drawn as path",
@@ -120,14 +140,14 @@ pub(super) fn map(er: &ErGeometry, layout: &Layout) -> (Vec<Op>, Vec<String>) {
                 None,
             ));
             if !rel_label.is_empty() {
-                let center = rel
-                    .label_at
-                    .unwrap_or_else(|| longest_segment_midpoint(&route));
-                ops.push(centered_label(
+                ops.push(route_label(
                     layout.id("et", &rel.id),
                     &rel_label,
-                    center,
-                    layout,
+                    &actual_route,
+                    rel.label_at.map(|p| board_point(p, layout)),
+                    None,
+                    &[],
+                    &endpoint_bounds,
                 ));
             }
         } else {
@@ -144,21 +164,29 @@ pub(super) fn map(er: &ErGeometry, layout: &Layout) -> (Vec<Op>, Vec<String>) {
         let from_card =
             decode_html_entities(cardinality_label(&rel.from_card, &rel.id, &mut warnings));
         let to_card = decode_html_entities(cardinality_label(&rel.to_card, &rel.id, &mut warnings));
-        if !from_card.is_empty() && route.len() >= 2 {
-            ops.push(centered_label(
-                layout.id("cs", &rel.id),
-                &from_card,
-                endpoint_card_center(&route, true),
-                layout,
-            ));
-        }
-        if !to_card.is_empty() && route.len() >= 2 {
-            ops.push(centered_label(
-                layout.id("ce", &rel.id),
-                &to_card,
-                endpoint_card_center(&route, false),
-                layout,
-            ));
+        if actual_route.len() >= 2 {
+            if !from_card.is_empty() {
+                ops.push(route_label(
+                    layout.id("cs", &rel.id),
+                    &from_card,
+                    &actual_route,
+                    None,
+                    Some(true),
+                    &ops[relation_start..],
+                    &endpoint_bounds,
+                ));
+            }
+            if !to_card.is_empty() {
+                ops.push(route_label(
+                    layout.id("ce", &rel.id),
+                    &to_card,
+                    &actual_route,
+                    None,
+                    Some(false),
+                    &ops[relation_start..],
+                    &endpoint_bounds,
+                ));
+            }
         }
     }
 
