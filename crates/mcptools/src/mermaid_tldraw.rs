@@ -96,3 +96,46 @@ pub async fn run(request: Request, limit: usize) -> Result<MermaidToTldrawOutput
         warnings: planned.warnings,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mcptools_core::mermaid_tldraw::{Options, Point, Routes};
+
+    #[test]
+    fn real_chrome_mermaid_extract_state_class_and_er() {
+        let samples = [
+            (
+                "state",
+                "stateDiagram-v2\nstate C <<choice>>\n[*] --> A\nA --> C : check\nC --> [*]\n",
+            ),
+            (
+                "class",
+                "classDiagram\nclass Base {\n+id string\n}\nclass Sub {\n+run() void\n}\nBase <|-- Sub\n",
+            ),
+            (
+                "er",
+                "erDiagram\nUSER ||--o{ POST : writes\nUSER {\nuuid id PK\n}\nPOST {\nuuid id PK\n}\n",
+            ),
+        ];
+        let options = Options {
+            prefix: "rc".into(),
+            scale: 1.5,
+            origin: Point { x: 0.0, y: 0.0 },
+            routes: Routes::Bound,
+        };
+        for (kind, source) in samples {
+            let geometry = extract(source).unwrap_or_else(|e| panic!("{kind} extract failed: {e}"));
+            let planned = plan(&geometry, &options);
+            assert!(!planned.ops.is_empty(), "{kind} produced no ops");
+            assert!(
+                !planned
+                    .warnings
+                    .iter()
+                    .any(|w| w.starts_with("extraction missing:")),
+                "{kind} had missing extraction selectors: {:?}",
+                planned.warnings
+            );
+        }
+    }
+}

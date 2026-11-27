@@ -1,0 +1,339 @@
+{
+ "ops": [
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-g-Billing",
+   "at": {
+    "x": 508,
+    "y": 770
+   },
+   "w": 694,
+   "h": 726,
+   "size": "s",
+   "color": "grey",
+   "dash": "dashed"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-gt-Billing",
+   "text": "Billing",
+   "at": {
+    "x": 520,
+    "y": 776
+   },
+   "size": "s"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-c-Order",
+   "at": {
+    "x": 641,
+    "y": 808
+   },
+   "w": 415,
+   "h": 288,
+   "size": "s",
+   "text": "Order\n---\n+string id\n-Money total\n---\n+addItem(item: LineItem) : void\n+submit() : bool"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-c-LineItem",
+   "at": {
+    "x": 825,
+    "y": 1207
+   },
+   "w": 295,
+   "h": 252,
+   "size": "s",
+   "text": "LineItem\n---\n+string sku\n+int qty\n---\n+subtotal() : Money"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-c-Repository",
+   "at": {
+    "x": 112,
+    "y": 62
+   },
+   "w": 379,
+   "h": 261,
+   "size": "s",
+   "text": "«interface»\nRepository\n---\n+find(id: string) : Order\n+save(order: Order) : void"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-c-BaseRepo",
+   "at": {
+    "x": 566,
+    "y": 67
+   },
+   "w": 277,
+   "h": 252,
+   "size": "s",
+   "text": "«abstract»\nBaseRepo\n---\n#string dsn\n---\n+connect() : void"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-c-SqlOrderRepo",
+   "at": {
+    "x": 306,
+    "y": 434
+   },
+   "w": 394,
+   "h": 225,
+   "size": "s",
+   "text": "SqlOrderRepo\n---\n+find(id: string) : Order\n+save(order: Order) : void"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-c-Money",
+   "at": {
+    "x": 554,
+    "y": 1607
+   },
+   "w": 246,
+   "h": 216,
+   "size": "s",
+   "text": "Money\n---\n+int cents\n+string currency"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-note-note0",
+   "at": {
+    "x": 968,
+    "y": 520
+   },
+   "w": 178,
+   "h": 54,
+   "size": "s",
+   "text": "Aggregate root",
+   "color": "yellow"
+  },
+  {
+   "op": "path",
+   "id": "t-e-edgeNote1",
+   "points": [
+    {
+     "x": 1057,
+     "y": 574
+    },
+    {
+     "x": 1056,
+     "y": 739
+    },
+    {
+     "x": 1043,
+     "y": 778
+    },
+    {
+     "x": 1014,
+     "y": 808
+    }
+   ],
+   "dash": "dashed",
+   "color": "grey"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-id_BaseRepo_SqlOrderRepo_1",
+   "from": "t-c-SqlOrderRepo",
+   "to": "t-c-BaseRepo"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-et-id_BaseRepo_SqlOrderRepo_1",
+   "text": "«extends»",
+   "at": {
+    "x": 619,
+    "y": 395
+   },
+   "size": "s"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-id_Repository_SqlOrderRepo_2",
+   "from": "t-c-SqlOrderRepo",
+   "to": "t-c-Repository",
+   "dash": "dashed"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-et-id_Repository_SqlOrderRepo_2",
+   "text": "«implements»",
+   "at": {
+    "x": 238,
+    "y": 367
+   },
+   "size": "s"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-id_Order_LineItem_3",
+   "from": "t-c-Order",
+   "to": "t-c-LineItem"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-et-id_Order_LineItem_3",
+   "text": "«composition» contains",
+   "at": {
+    "x": 857,
+    "y": 1139
+   },
+   "size": "s"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-cs-id_Order_LineItem_3",
+   "text": "1",
+   "at": {
+    "x": 934,
+    "y": 1127
+   },
+   "size": "s"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-ce-id_Order_LineItem_3",
+   "text": "1..*",
+   "at": {
+    "x": 993,
+    "y": 1170
+   },
+   "size": "s"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-id_LineItem_Money_4",
+   "from": "t-c-LineItem",
+   "to": "t-c-Money"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-et-id_LineItem_Money_4",
+   "text": "«aggregation» priced in",
+   "at": {
+    "x": 851,
+    "y": 1540
+   },
+   "size": "s"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-cs-id_LineItem_Money_4",
+   "text": "0..*",
+   "at": {
+    "x": 956,
+    "y": 1482
+   },
+   "size": "s"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-ce-id_LineItem_Money_4",
+   "text": "1",
+   "at": {
+    "x": 828,
+    "y": 1643
+   },
+   "size": "s"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-id_SqlOrderRepo_Order_5",
+   "from": "t-c-SqlOrderRepo",
+   "to": "t-c-Order"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-et-id_SqlOrderRepo_Order_5",
+   "text": "persists",
+   "at": {
+    "x": 626,
+    "y": 703
+   },
+   "size": "s"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-id_SqlOrderRepo_Money_6",
+   "from": "t-c-SqlOrderRepo",
+   "to": "t-c-Money",
+   "dash": "dashed"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-et-id_SqlOrderRepo_Money_6",
+   "text": "formats",
+   "at": {
+    "x": 400,
+    "y": 1139
+   },
+   "size": "s"
+  },
+  {
+   "op": "path",
+   "id": "t-r-id_Order_Money_7",
+   "points": [
+    {
+     "x": 725,
+     "y": 1096
+    },
+    {
+     "x": 699,
+     "y": 1130
+    },
+    {
+     "x": 685,
+     "y": 1172
+    },
+    {
+     "x": 679,
+     "y": 1215
+    },
+    {
+     "x": 677,
+     "y": 1607
+    }
+   ]
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-et-id_Order_Money_7",
+   "text": "currency",
+   "at": {
+    "x": 635,
+    "y": 1321
+   },
+   "size": "s"
+  }
+ ],
+ "warnings": []
+}

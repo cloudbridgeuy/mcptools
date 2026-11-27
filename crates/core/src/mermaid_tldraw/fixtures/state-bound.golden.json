@@ -1,0 +1,444 @@
+{
+ "ops": [
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-g-Active",
+   "at": {
+    "x": 637,
+    "y": 386
+   },
+   "w": 346,
+   "h": 515,
+   "size": "s",
+   "color": "grey",
+   "dash": "dashed"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-gt-Active",
+   "text": "Active",
+   "at": {
+    "x": 649,
+    "y": 392
+   },
+   "size": "s"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "diamond",
+   "id": "t-n-Check",
+   "at": {
+    "x": 391,
+    "y": 62
+   },
+   "w": 42,
+   "h": 42,
+   "size": "s"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-n-Split",
+   "at": {
+    "x": 679,
+    "y": 238
+   },
+   "w": 105,
+   "h": 15,
+   "size": "s",
+   "color": "grey"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-n-Join",
+   "at": {
+    "x": 679,
+    "y": 1064
+   },
+   "w": 105,
+   "h": 15,
+   "size": "s",
+   "color": "grey"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "ellipse",
+   "id": "t-n-root_start",
+   "at": {
+    "x": 140,
+    "y": 235
+   },
+   "w": 21,
+   "h": 21,
+   "size": "s"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-n-Idle",
+   "at": {
+    "x": 191,
+    "y": 602
+   },
+   "w": 179,
+   "h": 83,
+   "size": "s",
+   "text": "Waiting for job\nReady for input"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-n-Failed",
+   "at": {
+    "x": 236,
+    "y": 215
+   },
+   "w": 90,
+   "h": 60,
+   "size": "s",
+   "text": "Failed"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-n-Audit",
+   "at": {
+    "x": 481,
+    "y": 613
+   },
+   "w": 81,
+   "h": 60,
+   "size": "s",
+   "text": "Audit"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "ellipse",
+   "id": "t-n-Active_start",
+   "at": {
+    "x": 808,
+    "y": 442
+   },
+   "w": 21,
+   "h": 21,
+   "size": "s"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-n-Running",
+   "at": {
+    "x": 764,
+    "y": 576
+   },
+   "w": 109,
+   "h": 60,
+   "size": "s",
+   "text": "Running"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-n-Paused",
+   "at": {
+    "x": 705,
+    "y": 784
+   },
+   "w": 98,
+   "h": 60,
+   "size": "s",
+   "text": "Paused"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "ellipse",
+   "id": "t-n-Active_end",
+   "at": {
+    "x": 910,
+    "y": 804
+   },
+   "w": 21,
+   "h": 21,
+   "size": "s"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "ellipse",
+   "id": "t-ne-Active_end",
+   "at": {
+    "x": 915,
+    "y": 809
+   },
+   "w": 11,
+   "h": 11,
+   "size": "s"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-n-Done",
+   "at": {
+    "x": 692,
+    "y": 1279
+   },
+   "w": 78,
+   "h": 60,
+   "size": "s",
+   "text": "Done"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "ellipse",
+   "id": "t-n-root_end",
+   "at": {
+    "x": 721,
+    "y": 1414
+   },
+   "w": 21,
+   "h": 21,
+   "size": "s"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "ellipse",
+   "id": "t-ne-root_end",
+   "at": {
+    "x": 726,
+    "y": 1419
+   },
+   "w": 11,
+   "h": 11,
+   "size": "s"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-n-Idle----note-15",
+   "at": {
+    "x": 165,
+    "y": 1013
+   },
+   "w": 232,
+   "h": 117,
+   "size": "s",
+   "text": "Accepts new jobs\nfrom the queue",
+   "color": "yellow"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-edge0",
+   "from": "t-n-root_start",
+   "to": "t-n-Idle"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-edge1",
+   "from": "t-n-Idle",
+   "to": "t-n-Check",
+   "text": "submit"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-edge2",
+   "from": "t-n-Check",
+   "to": "t-n-Split",
+   "text": "valid"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-edge3",
+   "from": "t-n-Check",
+   "to": "t-n-Failed",
+   "text": "invalid"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-edge4",
+   "from": "t-n-Split",
+   "to": "t-g-Active"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-edge5",
+   "from": "t-n-Split",
+   "to": "t-n-Audit"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-edge6",
+   "from": "t-n-Active_start",
+   "to": "t-n-Running"
+  },
+  {
+   "op": "path",
+   "id": "t-r-edge7",
+   "points": [
+    {
+     "x": 791,
+     "y": 637
+    },
+    {
+     "x": 761,
+     "y": 667
+    },
+    {
+     "x": 738,
+     "y": 703
+    },
+    {
+     "x": 733,
+     "y": 744
+    }
+   ]
+  },
+  {
+   "op": "connect",
+   "id": "t-e-edge7",
+   "from": {
+    "point": {
+     "x": 733,
+     "y": 744
+    }
+   },
+   "to": {
+    "point": {
+     "x": 745,
+     "y": 785
+    }
+   }
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-et-edge7",
+   "text": "pause",
+   "at": {
+    "x": 693,
+    "y": 698
+   },
+   "size": "s"
+  },
+  {
+   "op": "path",
+   "id": "t-r-edge8",
+   "points": [
+    {
+     "x": 773,
+     "y": 785
+    },
+    {
+     "x": 810,
+     "y": 715
+    },
+    {
+     "x": 818,
+     "y": 676
+    }
+   ]
+  },
+  {
+   "op": "connect",
+   "id": "t-e-edge8",
+   "from": {
+    "point": {
+     "x": 818,
+     "y": 676
+    }
+   },
+   "to": {
+    "point": {
+     "x": 819,
+     "y": 637
+    }
+   }
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-et-edge8",
+   "text": "resume",
+   "at": {
+    "x": 788,
+    "y": 698
+   },
+   "size": "s"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-edge9",
+   "from": "t-n-Running",
+   "to": "t-n-Active_end"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-edge10",
+   "from": "t-g-Active",
+   "to": "t-n-Join"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-edge11",
+   "from": "t-n-Audit",
+   "to": "t-n-Join"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-edge12",
+   "from": "t-n-Join",
+   "to": "t-n-Done",
+   "text": "complete"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-edge13",
+   "from": "t-n-Done",
+   "to": "t-n-root_end"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-edge14",
+   "from": "t-n-Failed",
+   "to": "t-n-Idle",
+   "text": "retry"
+  },
+  {
+   "op": "path",
+   "id": "t-e-Idle-Idle----note-15",
+   "points": [
+    {
+     "x": 280,
+     "y": 685
+    },
+    {
+     "x": 280,
+     "y": 1013
+    }
+   ],
+   "dash": "dashed",
+   "color": "grey"
+  }
+ ],
+ "warnings": [
+  "shape 't-n-Idle' multi-line text (~128px) exceeds box height (83px); tldraw may grow it"
+ ]
+}

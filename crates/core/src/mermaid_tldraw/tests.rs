@@ -3,9 +3,15 @@ use serde_json::{json, Value};
 
 const FLOW25: &str = include_str!("fixtures/flow25.json");
 const SEQ: &str = include_str!("fixtures/seq.json");
+const STATE: &str = include_str!("fixtures/state.json");
+const CLASS: &str = include_str!("fixtures/class.json");
+const ER: &str = include_str!("fixtures/er.json");
 const FLOW25_BOUND: &str = include_str!("fixtures/flow25-bound.golden.json");
 const FLOW25_PATH: &str = include_str!("fixtures/flow25-path.golden.json");
 const SEQ_BOUND: &str = include_str!("fixtures/seq-bound.golden.json");
+const STATE_BOUND: &str = include_str!("fixtures/state-bound.golden.json");
+const CLASS_BOUND: &str = include_str!("fixtures/class-bound.golden.json");
+const ER_BOUND: &str = include_str!("fixtures/er-bound.golden.json");
 
 fn geometry(raw: &str) -> Geometry {
     serde_json::from_str(raw).expect("fixture geometry")
@@ -323,4 +329,218 @@ fn validate_accepts_origin_scale_routes_and_prefix() {
     assert_eq!(request.options.scale, 1.5);
     assert_eq!(request.options.origin, Point { x: 10.0, y: 20.0 });
     assert_eq!(request.options.prefix, "my-diagram");
+}
+
+#[test]
+fn state_matches_golden_ops() {
+    let plan = plan(&geometry(STATE), &options(Routes::Bound));
+    assert_golden(&plan, STATE_BOUND);
+}
+
+#[test]
+fn class_matches_golden_ops() {
+    let plan = plan(&geometry(CLASS), &options(Routes::Bound));
+    assert_golden(&plan, CLASS_BOUND);
+}
+
+#[test]
+fn er_matches_golden_ops() {
+    let plan = plan(&geometry(ER), &options(Routes::Bound));
+    assert_golden(&plan, ER_BOUND);
+}
+
+#[test]
+fn state_covers_start_end_choice_fork_join_composite_and_note() {
+    let plan = plan(&geometry(STATE), &options(Routes::Bound));
+    let ops = ops_json(&plan);
+    assert_eq!(by_id(&ops, "t-n-root_start")["geo"], "ellipse");
+    assert_eq!(by_id(&ops, "t-n-root_end")["geo"], "ellipse");
+    assert_eq!(by_id(&ops, "t-ne-root_end")["geo"], "ellipse");
+    assert_eq!(by_id(&ops, "t-n-Check")["geo"], "diamond");
+    assert_eq!(by_id(&ops, "t-n-Split")["geo"], "rectangle");
+    assert_eq!(by_id(&ops, "t-n-Join")["geo"], "rectangle");
+    assert_eq!(by_id(&ops, "t-g-Active")["dash"], "dashed");
+    assert_eq!(by_id(&ops, "t-gt-Active")["text"], "Active");
+    let note = by_id(&ops, "t-n-Idle----note-15");
+    assert_eq!(note["color"], "yellow");
+    assert!(note["text"].as_str().unwrap().contains("Accepts new jobs"));
+    // Antiparallel Running <-> Paused transitions are routed so both labels survive
+    assert_eq!(by_id(&ops, "t-et-edge7")["text"], "pause");
+    assert_eq!(by_id(&ops, "t-et-edge8")["text"], "resume");
+}
+
+#[test]
+fn class_renders_stacked_text_uml_relations_and_cardinalities() {
+    let plan = plan(&geometry(CLASS), &options(Routes::Bound));
+    let ops = ops_json(&plan);
+    let repo = by_id(&ops, "t-c-Repository")["text"].as_str().unwrap();
+    assert!(repo.starts_with("«interface»\nRepository\n---\n"));
+    let order = by_id(&ops, "t-c-Order")["text"].as_str().unwrap();
+    assert!(order.contains("+string id") && order.contains("+submit() : bool"));
+    // Inheritance points subclass -> superclass with standalone label
+    let ext = by_id(&ops, "t-e-id_BaseRepo_SqlOrderRepo_1");
+    assert_eq!(ext["from"], "t-c-SqlOrderRepo");
+    assert_eq!(ext["to"], "t-c-BaseRepo");
+    assert!(ext.get("text").is_none());
+    assert_eq!(
+        by_id(&ops, "t-et-id_BaseRepo_SqlOrderRepo_1")["text"],
+        "«extends»"
+    );
+    // Realization is dashed and points implementor -> interface
+    let impl_edge = by_id(&ops, "t-e-id_Repository_SqlOrderRepo_2");
+    assert_eq!(impl_edge["from"], "t-c-SqlOrderRepo");
+    assert_eq!(impl_edge["to"], "t-c-Repository");
+    assert_eq!(impl_edge["dash"], "dashed");
+    assert!(impl_edge.get("text").is_none());
+    assert_eq!(
+        by_id(&ops, "t-et-id_Repository_SqlOrderRepo_2")["text"],
+        "«implements»"
+    );
+    // Composition and aggregation markers + cardinalities
+    assert_eq!(
+        by_id(&ops, "t-et-id_Order_LineItem_3")["text"],
+        "«composition» contains"
+    );
+    assert_eq!(by_id(&ops, "t-cs-id_Order_LineItem_3")["text"], "1");
+    assert_eq!(by_id(&ops, "t-ce-id_Order_LineItem_3")["text"], "1..*");
+    assert_eq!(
+        by_id(&ops, "t-et-id_LineItem_Money_4")["text"],
+        "«aggregation» priced in"
+    );
+    assert_eq!(by_id(&ops, "t-cs-id_LineItem_Money_4")["text"], "0..*");
+    assert_eq!(by_id(&ops, "t-ce-id_LineItem_Money_4")["text"], "1");
+    // Plain undirected link draws as path without arrowhead
+    assert_eq!(by_id(&ops, "t-r-id_Order_Money_7")["op"], "path");
+    assert_eq!(by_id(&ops, "t-et-id_Order_Money_7")["text"], "currency");
+}
+
+#[test]
+fn er_renders_entity_attributes_cardinalities_and_identifying_style() {
+    let plan = plan(&geometry(ER), &options(Routes::Bound));
+    let ops = ops_json(&plan);
+    let customer = by_id(&ops, "t-en-entity-CUSTOMER-0")["text"]
+        .as_str()
+        .unwrap();
+    assert!(customer.starts_with("Client Account\n---\n"));
+    assert!(customer.contains("uuid id PK \"primary key\""));
+    assert_eq!(by_id(&ops, "t-en-entity-INVOICE-5")["text"], "INVOICE");
+    let places = by_id(&ops, "t-e-id_entity-CUSTOMER-0_entity-ORDER-1_0");
+    assert!(places.get("dash").is_none());
+    assert_eq!(places["text"], "places");
+    assert_eq!(
+        by_id(&ops, "t-cs-id_entity-CUSTOMER-0_entity-ORDER-1_0")["text"],
+        "1"
+    );
+    assert_eq!(
+        by_id(&ops, "t-ce-id_entity-CUSTOMER-0_entity-ORDER-1_0")["text"],
+        "0..*"
+    );
+    let ships = by_id(&ops, "t-e-id_entity-CUSTOMER-0_entity-ADDRESS-4_3");
+    assert_eq!(ships["dash"], "dashed");
+    assert_eq!(
+        by_id(&ops, "t-cs-id_entity-CUSTOMER-0_entity-ADDRESS-4_3")["text"],
+        "0..*"
+    );
+    assert_eq!(
+        by_id(&ops, "t-ce-id_entity-CUSTOMER-0_entity-ADDRESS-4_3")["text"],
+        "0..1"
+    );
+}
+
+#[test]
+fn only_geos_tldraw_accepts_are_emitted_for_state_class_and_er() {
+    let accepted = ["rectangle", "ellipse", "diamond", "hexagon", "cloud"];
+    for raw in [STATE, CLASS, ER] {
+        for routes in [Routes::Bound, Routes::Path] {
+            let plan = plan(&geometry(raw), &options(routes));
+            let ids: std::collections::BTreeSet<&str> = plan.ops.iter().map(Op::id).collect();
+            assert_eq!(ids.len(), plan.ops.len(), "unique op ids");
+            for op in ops_json(&plan) {
+                if let Some(geo) = op.get("geo") {
+                    assert!(accepted.contains(&geo.as_str().expect("geo name")), "{geo}");
+                }
+                assert!(op.get("bend").is_none() && op.get("labelPosition").is_none());
+            }
+        }
+    }
+}
+
+#[test]
+fn multiline_boxes_warn_when_tldraw_may_grow_shape() {
+    let compact = Options {
+        prefix: "t".into(),
+        scale: 1.0,
+        origin: Point { x: 0.0, y: 0.0 },
+        routes: Routes::Bound,
+    };
+    for raw in [STATE, CLASS, ER] {
+        let plan = plan(&geometry(raw), &compact);
+        assert!(
+            plan.warnings.iter().any(|w| w.contains("tldraw may grow")),
+            "expected multi-line grow warning, got {:?}",
+            plan.warnings
+        );
+    }
+}
+
+#[test]
+fn unknown_subfeatures_skip_with_warning_never_panic() {
+    let state_unknown: Geometry = serde_json::from_value(json!({
+        "kind": "state",
+        "missing": ["path#edge99"],
+        "skipped": ["state concurrency divider"],
+        "nodes": [
+            {"id": "A", "kind": "state", "text": "A", "x": 0, "y": 0, "w": 80, "h": 40},
+            {"id": "X", "kind": "historyStar", "text": "H*", "x": 100, "y": 0, "w": 20, "h": 20}
+        ],
+        "groups": [],
+        "edges": [
+            {"id": "e1", "from": "A", "to": "X", "label": "go", "note": false, "points": [{"x": 80, "y": 20}, {"x": 100, "y": 20}], "labelAt": null}
+        ]
+    }))
+    .unwrap();
+    let sp = plan(&state_unknown, &options(Routes::Bound));
+    assert!(sp.warnings.iter().any(|w| w.contains("path#edge99")));
+    assert!(sp
+        .warnings
+        .iter()
+        .any(|w| w.contains("concurrency divider")));
+    assert!(sp.warnings.iter().any(|w| w.contains("historyStar")));
+    assert!(sp.warnings.iter().any(|w| w.contains("e1")));
+
+    let class_unknown: Geometry = serde_json::from_value(json!({
+        "kind": "class",
+        "missing": [],
+        "skipped": ["class node shape genericBox"],
+        "classes": [
+            {"id": "A", "name": "A", "annotations": [], "attributes": [], "methods": [], "x": 0, "y": 0, "w": 100, "h": 60},
+            {"id": "B", "name": "B", "annotations": [], "attributes": [], "methods": [], "x": 200, "y": 0, "w": 100, "h": 60}
+        ],
+        "notes": [],
+        "namespaces": [],
+        "relations": [
+            {"id": "r1", "from": "A", "to": "B", "label": "uses", "startArrow": "none", "endArrow": "mystery", "startCard": "", "endCard": "", "dashed": false, "note": false, "points": [{"x": 100, "y": 30}, {"x": 200, "y": 30}], "labelAt": null, "startCardAt": null, "endCardAt": null}
+        ]
+    }))
+    .unwrap();
+    let cp = plan(&class_unknown, &options(Routes::Bound));
+    assert!(cp.warnings.iter().any(|w| w.contains("genericBox")));
+    assert!(cp.warnings.iter().any(|w| w.contains("mystery")));
+
+    let er_unknown: Geometry = serde_json::from_value(json!({
+        "kind": "er",
+        "missing": [],
+        "skipped": ["er node shape unknownGroup"],
+        "entities": [
+            {"id": "E1", "name": "E1", "alias": "", "attributes": [], "x": 0, "y": 0, "w": 100, "h": 60},
+            {"id": "E2", "name": "E2", "alias": "", "attributes": [], "x": 200, "y": 0, "w": 100, "h": 60}
+        ],
+        "relationships": [
+            {"id": "rel1", "from": "E1", "to": "E2", "label": "links", "fromCard": "weird_card", "toCard": "only_one", "identifying": true, "points": [{"x": 100, "y": 30}, {"x": 200, "y": 30}], "labelAt": null}
+        ]
+    }))
+    .unwrap();
+    let ep = plan(&er_unknown, &options(Routes::Bound));
+    assert!(ep.warnings.iter().any(|w| w.contains("unknownGroup")));
+    assert!(ep.warnings.iter().any(|w| w.contains("weird_card")));
 }

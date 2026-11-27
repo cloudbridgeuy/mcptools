@@ -1,0 +1,235 @@
+{
+ "ops": [
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-en-entity-CUSTOMER-0",
+   "at": {
+    "x": 892,
+    "y": 62
+   },
+   "w": 427,
+   "h": 257,
+   "size": "s",
+   "text": "Client Account\n---\nuuid id PK \"primary key\"\nstring email UK\nstring name"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-en-entity-ORDER-1",
+   "at": {
+    "x": 650,
+    "y": 470
+   },
+   "w": 386,
+   "h": 321,
+   "size": "s",
+   "text": "ORDER\n---\nuuid id PK\nuuid customer_id FK\ntimestamp created_at\nstring status"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-en-entity-LINE_ITEM-2",
+   "at": {
+    "x": 166,
+    "y": 942
+   },
+   "w": 338,
+   "h": 321,
+   "size": "s",
+   "text": "LINE_ITEM\n---\nuuid id PK,FK\nuuid order_id FK\nuuid product_id FK\nint quantity"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-en-entity-PRODUCT-3",
+   "at": {
+    "x": 112,
+    "y": 502
+   },
+   "w": 327,
+   "h": 257,
+   "size": "s",
+   "text": "PRODUCT\n---\nuuid id PK\nstring sku UK\nint price_cents"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-en-entity-ADDRESS-4",
+   "at": {
+    "x": 1247,
+    "y": 534
+   },
+   "w": 240,
+   "h": 192,
+   "size": "s",
+   "text": "ADDRESS\n---\nuuid id PK\nstring city"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-en-entity-INVOICE-5",
+   "at": {
+    "x": 826,
+    "y": 1039
+   },
+   "w": 146,
+   "h": 126,
+   "size": "s",
+   "text": "INVOICE"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-id_entity-CUSTOMER-0_entity-ORDER-1_0",
+   "from": "t-en-entity-CUSTOMER-0",
+   "to": "t-en-entity-ORDER-1",
+   "text": "places"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-cs-id_entity-CUSTOMER-0_entity-ORDER-1_0",
+   "text": "1",
+   "at": {
+    "x": 909,
+    "y": 310
+   },
+   "size": "s"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-ce-id_entity-CUSTOMER-0_entity-ORDER-1_0",
+   "text": "0..*",
+   "at": {
+    "x": 838,
+    "y": 447
+   },
+   "size": "s"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-id_entity-ORDER-1_entity-LINE_ITEM-2_1",
+   "from": "t-en-entity-ORDER-1",
+   "to": "t-en-entity-LINE_ITEM-2",
+   "text": "contains"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-cs-id_entity-ORDER-1_entity-LINE_ITEM-2_1",
+   "text": "1",
+   "at": {
+    "x": 648,
+    "y": 795
+   },
+   "size": "s"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-ce-id_entity-ORDER-1_entity-LINE_ITEM-2_1",
+   "text": "1..*",
+   "at": {
+    "x": 521,
+    "y": 937
+   },
+   "size": "s"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-id_entity-PRODUCT-3_entity-LINE_ITEM-2_2",
+   "from": "t-en-entity-PRODUCT-3",
+   "to": "t-en-entity-LINE_ITEM-2",
+   "text": "appears in"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-cs-id_entity-PRODUCT-3_entity-LINE_ITEM-2_2",
+   "text": "1",
+   "at": {
+    "x": 257,
+    "y": 780
+   },
+   "size": "s"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-ce-id_entity-PRODUCT-3_entity-LINE_ITEM-2_2",
+   "text": "0..*",
+   "at": {
+    "x": 284,
+    "y": 905
+   },
+   "size": "s"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-id_entity-CUSTOMER-0_entity-ADDRESS-4_3",
+   "from": "t-en-entity-CUSTOMER-0",
+   "to": "t-en-entity-ADDRESS-4",
+   "text": "ships to",
+   "dash": "dashed"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-cs-id_entity-CUSTOMER-0_entity-ADDRESS-4_3",
+   "text": "0..*",
+   "at": {
+    "x": 1249,
+    "y": 326
+   },
+   "size": "s"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-ce-id_entity-CUSTOMER-0_entity-ADDRESS-4_3",
+   "text": "0..1",
+   "at": {
+    "x": 1360,
+    "y": 496
+   },
+   "size": "s"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-id_entity-ORDER-1_entity-INVOICE-5_4",
+   "from": "t-en-entity-ORDER-1",
+   "to": "t-en-entity-INVOICE-5",
+   "text": "billed by"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-cs-id_entity-ORDER-1_entity-INVOICE-5_4",
+   "text": "0..1",
+   "at": {
+    "x": 849,
+    "y": 806
+   },
+   "size": "s"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-ce-id_entity-ORDER-1_entity-INVOICE-5_4",
+   "text": "1",
+   "at": {
+    "x": 908,
+    "y": 988
+   },
+   "size": "s"
+  }
+ ],
+ "warnings": []
+}

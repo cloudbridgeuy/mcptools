@@ -1,8 +1,11 @@
+mod class;
+mod er;
 mod flow;
 mod geometry;
 mod ops;
 mod sequence;
 mod shaping;
+mod state;
 
 #[cfg(test)]
 mod tests;
@@ -86,6 +89,8 @@ pub struct Request {
 
 const CHAR_WIDTH: f64 = 10.5;
 const LINE_HEIGHT: i64 = 24;
+const BOX_PADDING_X: f64 = 40.0;
+const BOX_PADDING_Y: i64 = 32;
 const MAX_ORIGIN: f64 = 10_000_000.0;
 const MAX_PREFIX_CHARS: usize = 32;
 
@@ -104,6 +109,125 @@ pub(crate) fn text_width(text: &str) -> f64 {
 
 pub(crate) fn text_height(text: &str) -> i64 {
     LINE_HEIGHT * (text.matches('\n').count() as i64 + 1)
+}
+
+pub(crate) fn estimated_box_height(text: &str, box_w: i64) -> i64 {
+    let inner_w = (box_w as f64 - BOX_PADDING_X).max(CHAR_WIDTH);
+    let chars_per_line = (inner_w / CHAR_WIDTH).floor().max(1.0) as usize;
+    let lines: usize = text
+        .split('\n')
+        .map(|line| line.chars().count().max(1).div_ceil(chars_per_line))
+        .sum();
+    lines as i64 * LINE_HEIGHT + BOX_PADDING_Y
+}
+
+pub(crate) fn check_multiline_growth(
+    shape_id: &str,
+    text: &str,
+    w: i64,
+    h: i64,
+    warnings: &mut Vec<String>,
+) {
+    if !text.contains('\n') {
+        return;
+    }
+    let needed = estimated_box_height(text, w);
+    if needed > h {
+        warnings.push(format!(
+            "shape '{shape_id}' multi-line text (~{needed}px) exceeds box height ({h}px); tldraw may grow it"
+        ));
+    }
+}
+
+pub(crate) fn centered_label(id: String, text: &str, center: Point, layout: &Layout) -> Op {
+    let middle = layout.at(center);
+    label(
+        id,
+        text,
+        Board {
+            x: round(middle.x as f64 - text_width(text) / 2.0),
+            y: round(middle.y as f64 - text_height(text) as f64 / 2.0),
+        },
+    )
+}
+
+pub(crate) fn endpoint_card_center(route: &[Point], at_start: bool) -> Point {
+    let (a, b) = if at_start {
+        (route[0], route[1])
+    } else {
+        (route[route.len() - 1], route[route.len() - 2])
+    };
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let len = dx.hypot(dy);
+    if len == 0.0 {
+        return a;
+    }
+    let (ux, uy) = (dx / len, dy / len);
+    let step = (len * 0.30).min(26.0);
+    Point {
+        x: a.x + ux * step - uy * 10.0,
+        y: a.y + uy * step + ux * 10.0,
+    }
+}
+
+pub(crate) fn pair_key<'a>(from: &'a str, to: &'a str) -> (&'a str, &'a str) {
+    if from <= to {
+        (from, to)
+    } else {
+        (to, from)
+    }
+}
+
+pub(crate) fn group_frame_ops(group: &FlowGroup, layout: &Layout) -> [Op; 2] {
+    [
+        layout.shape(
+            layout.id("g", &group.id),
+            Geo::Rectangle,
+            group.bounds,
+            None,
+            Some(Color::Grey),
+            Some(Dash::Dashed),
+        ),
+        label(
+            layout.id("gt", &group.id),
+            &group.title,
+            layout.at(Point {
+                x: group.bounds.x + 8.0,
+                y: group.bounds.y + 4.0,
+            }),
+        ),
+    ]
+}
+
+pub(crate) fn routed_arrow_ops(
+    edge_id: &str,
+    edge_label: &str,
+    label_at: Option<Point>,
+    route: &[Point],
+    layout: &Layout,
+    dash: Option<Dash>,
+) -> Vec<Op> {
+    let boards: Vec<_> = route.iter().map(|point| layout.at(*point)).collect();
+    let (elbow, tip) = (boards[boards.len() - 2], boards[boards.len() - 1]);
+    let mut ops = vec![
+        path(
+            layout.id("r", edge_id),
+            boards[..boards.len() - 1].to_vec(),
+            dash,
+            None,
+        ),
+        arrow_between_points(layout.id("e", edge_id), elbow, tip, dash),
+    ];
+    if !edge_label.is_empty() {
+        let center = label_at.unwrap_or_else(|| shaping::longest_segment_midpoint(route));
+        ops.push(centered_label(
+            layout.id("et", edge_id),
+            edge_label,
+            center,
+            layout,
+        ));
+    }
+    ops
 }
 
 pub(crate) struct Layout<'a> {
@@ -260,10 +384,16 @@ pub fn plan(geometry: &Geometry, options: &Options) -> Plan {
     let (ops, mut warnings) = match geometry {
         Geometry::Flowchart(flow) => flow::map(flow, &layout),
         Geometry::Sequence(sequence) => sequence::map(sequence, &layout),
+        Geometry::State(state) => state::map(state, &layout),
+        Geometry::Class(class) => class::map(class, &layout),
+        Geometry::Er(er) => er::map(er, &layout),
     };
     let missing = match geometry {
         Geometry::Flowchart(flow) => &flow.missing,
         Geometry::Sequence(sequence) => &sequence.missing,
+        Geometry::State(state) => &state.missing,
+        Geometry::Class(class) => &class.missing,
+        Geometry::Er(er) => &er.missing,
     };
     let mut all: Vec<String> = missing
         .iter()

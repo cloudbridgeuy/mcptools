@@ -237,8 +237,8 @@ fn build_builtin_tools() -> Vec<Tool> {
         },
         Tool {
             name: "mermaid_to_tldraw".into(),
-            description: "Render Mermaid flowchart or sequence source in headless Chrome (bundled Mermaid 11.12.0), map its geometry to tldraw ops and apply them to a board through tldraw_apply_ops in batches (env MCPTOOLS_MERMAID_OP_LIMIT or [mcp].mermaid_op_limit, default 200). routes 'bound' (default) draws arrows bound to shapes; 'path' draws Mermaid's own routes as paths. Never takes a screenshot; above ~200 shapes tldraw_get_cluster_screenshot fails, so screenshot smaller clusters. Other diagram types fail. Requires allowWrites and a visible tldraw board tab.".into(),
-            summary: "Draw a Mermaid flowchart or sequence diagram on a tldraw board",
+            description: "Render Mermaid flowchart, sequence, state, class or ER source in headless Chrome (bundled Mermaid 11.12.0), map its geometry to tldraw ops and apply them to a board through tldraw_apply_ops in batches (env MCPTOOLS_MERMAID_OP_LIMIT or [mcp].mermaid_op_limit, default 200). routes 'bound' (default) draws arrows bound to shapes; 'path' draws Mermaid's own routes as paths. Never takes a screenshot; above ~200 shapes tldraw_get_cluster_screenshot fails, so screenshot smaller clusters. Other diagram types return an \"unsupported diagram type\" error. Requires allowWrites and a visible tldraw board tab.".into(),
+            summary: "Draw a Mermaid flowchart, sequence, state, class or ER diagram on a tldraw board",
             kind: ToolKind::Write,
             destructive: false,
             input_schema: schema::input_schema_for::<mcptools_core::mermaid_tldraw::MermaidToTldrawArgs>(),

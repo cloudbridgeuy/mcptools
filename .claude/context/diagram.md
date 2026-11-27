@@ -142,9 +142,9 @@ Daemon saves serialize revision checks and replacements with each other, not
 with external writers. Use one writer per plan; atomic rename prevents partial
 JSON, not lost updates across processes or mixed files after an I/O failure.
 
-## mermaid_to_tldraw (GUZ-1931)
+## mermaid_to_tldraw (GUZ-1931, GUZ-1942)
 
-`mermaid_to_tldraw {boardId, source, origin?, scale?, routes?, prefix?}` renders Mermaid `flowchart`/`graph` or `sequenceDiagram` source in headless Chrome (bundled Mermaid 11.12.0), reads node, edge, lifeline and frame geometry, maps it to tldraw `apply_ops` and applies it through the gateway `tldraw_apply_ops`. It needs `allowWrites` and a visible tldraw board tab. Other diagram types fail. It never takes a screenshot; above about 200 shapes `tldraw_get_cluster_screenshot` fails, so screenshot smaller clusters.
+`mermaid_to_tldraw {boardId, source, origin?, scale?, routes?, prefix?}` renders Mermaid `flowchart`/`graph`, `sequenceDiagram`, `stateDiagram`/`stateDiagram-v2`, `classDiagram` or `erDiagram` source in headless Chrome (bundled Mermaid 11.12.0), reads node, edge, lifeline and frame geometry, maps it to tldraw `apply_ops` and applies it through the gateway `tldraw_apply_ops`. It needs `allowWrites` and a visible tldraw board tab. Other diagram types return an `unsupported diagram type` error. It never takes a screenshot; above about 200 shapes `tldraw_get_cluster_screenshot` fails, so screenshot smaller clusters.
 
 Returns `{batchIds, ops, shapeIds, bounds, warnings}`.
 
@@ -166,6 +166,12 @@ Op limit: `[mcp].mermaid_op_limit` in config.toml, overridden by `MCPTOOLS_MERMA
 - `connect` rejects `bend`, `curve` and `labelPosition`. Bend and label placement from Mermaid's route midpoint cannot be applied, so plain bound arrows stay. Parallel edges (same node pair), self-loops and `path` mode draw the route as a `path`, a point-to-point `connect` for the arrowhead and a standalone label, so no label merges or drops.
 
 Sequence output: lifeline segments with gaps at activation bars, activations, participant heads, notes, loop/alt frames with titles moved clear of lifelines and bars, self-messages as a path plus arrowhead, and every message label placed above its arrow after all shapes.
+
+State, class and ER output (GUZ-1942):
+- **State (`stateDiagram`/`stateDiagram-v2`):** states (including multi-line descriptions), start markers (ellipse) and end markers (concentric ellipses), composite states as dashed grey frames, choice (diamond), fork/join (grey bars), yellow notes with dashed grey tethers, and bound/routed transition arrows. Concurrency dividers and unknown state kinds skip with a warning.
+- **Class (`classDiagram`):** class boxes with stereotypes, name, attributes and methods as stacked text (`---` dividers), namespaces as dashed grey frames, yellow notes, UML relations with standalone labels marking `«extends»`, `«implements»` (dashed), `«composition»`, `«aggregation»`, and endpoint cardinality labels; plain links draw as paths without arrowheads.
+- **ER (`erDiagram`):** entity boxes with alias/name and attribute rows (`type name KEYS "comment"`), identifying (solid) and non-identifying (dashed) relationship lines with endpoint cardinality labels (`1`, `0..1`, `1..*`, `0..*`).
+- Multi-line boxes are sized from Mermaid's bounds and emit a warning when estimated wrapped text height exceeds box height (tldraw may grow the shape). Unknown sub-features skip with a warning rather than panicking.
 
 ## Share-window verification (GUZ-1187)
 
