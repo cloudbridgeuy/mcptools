@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use super::shaping::clean_route;
 use super::{
-    check_multiline_growth, group_frame_ops, pair_key, path, routed_arrow_ops, Bounds, Color,
+    decode_html_entities, group_frame_ops, pair_key, path, routed_arrow_ops, Bounds, Color,
     Connect, Dash, Endpoint, Geo, Layout, Op, Routes, StateGeometry, Verb,
 };
 
@@ -77,12 +77,7 @@ pub(super) fn map(state: &StateGeometry, layout: &Layout) -> (Vec<Op>, Vec<Strin
             }
             "note" => {
                 anchors.insert(node.id.as_str(), Anchor::Node);
-                let text = (!node.text.is_empty()).then(|| node.text.clone());
-                let w = layout.size(node.bounds.w);
-                let h = layout.size(node.bounds.h);
-                if let Some(ref body) = text {
-                    check_multiline_growth(&shape_id, body, w, h, &mut warnings);
-                }
+                let text = (!node.text.is_empty()).then(|| decode_html_entities(&node.text));
                 ops.push(layout.shape(
                     shape_id,
                     Geo::Rectangle,
@@ -94,12 +89,7 @@ pub(super) fn map(state: &StateGeometry, layout: &Layout) -> (Vec<Op>, Vec<Strin
             }
             "state" => {
                 anchors.insert(node.id.as_str(), Anchor::Node);
-                let text = (!node.text.is_empty()).then(|| node.text.clone());
-                let w = layout.size(node.bounds.w);
-                let h = layout.size(node.bounds.h);
-                if let Some(ref body) = text {
-                    check_multiline_growth(&shape_id, body, w, h, &mut warnings);
-                }
+                let text = (!node.text.is_empty()).then(|| decode_html_entities(&node.text));
                 ops.push(layout.shape(shape_id, Geo::Rectangle, node.bounds, text, None, None));
             }
             other => {
@@ -145,6 +135,7 @@ pub(super) fn map(state: &StateGeometry, layout: &Layout) -> (Vec<Op>, Vec<Strin
             }
             continue;
         }
+        let edge_label = decode_html_entities(&edge.label);
         let self_loop = edge.from == edge.to;
         let parallel = pair_sizes
             .get(&pair_key(&edge.from, &edge.to))
@@ -157,7 +148,7 @@ pub(super) fn map(state: &StateGeometry, layout: &Layout) -> (Vec<Op>, Vec<Strin
             }
             ops.extend(routed_arrow_ops(
                 &edge.id,
-                &edge.label,
+                &edge_label,
                 edge.label_at,
                 &route,
                 layout,
@@ -170,7 +161,7 @@ pub(super) fn map(state: &StateGeometry, layout: &Layout) -> (Vec<Op>, Vec<Strin
             id: layout.id("e", &edge.id),
             from: Endpoint::Shape(layout.id(from.kind(), &edge.from)),
             to: Endpoint::Shape(layout.id(to.kind(), &edge.to)),
-            text: (!edge.label.is_empty()).then(|| edge.label.clone()),
+            text: (!edge_label.is_empty()).then_some(edge_label),
             dash: None,
         }));
     }

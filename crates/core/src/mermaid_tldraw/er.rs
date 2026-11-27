@@ -2,18 +2,18 @@ use std::collections::{HashMap, HashSet};
 
 use super::shaping::{clean_route, longest_segment_midpoint};
 use super::{
-    centered_label, check_multiline_growth, dashed_if, endpoint_card_center, pair_key, path,
-    Connect, Endpoint, ErEntity, ErGeometry, Geo, Layout, Op, Routes, Verb,
+    centered_label, dashed_if, decode_html_entities, endpoint_card_center, pair_key, path, Connect,
+    Endpoint, ErEntity, ErGeometry, Geo, Layout, Op, Routes, Verb,
 };
 
 fn format_entity_body(entity: &ErEntity) -> String {
-    let title = if entity.alias.is_empty() {
+    let title = decode_html_entities(if entity.alias.is_empty() {
         entity.name.as_str()
     } else {
         entity.alias.as_str()
-    };
+    });
     if entity.attributes.is_empty() {
-        return title.to_string();
+        return title;
     }
     let rows: Vec<String> = entity
         .attributes
@@ -21,16 +21,17 @@ fn format_entity_body(entity: &ErEntity) -> String {
         .map(|attr| {
             let mut parts: Vec<String> = Vec::new();
             if !attr.attr_type.is_empty() {
-                parts.push(attr.attr_type.clone());
+                parts.push(decode_html_entities(&attr.attr_type));
             }
             if !attr.name.is_empty() {
-                parts.push(attr.name.clone());
+                parts.push(decode_html_entities(&attr.name));
             }
             if !attr.keys.is_empty() {
-                parts.push(attr.keys.join(","));
+                let keys: Vec<String> = attr.keys.iter().map(|k| decode_html_entities(k)).collect();
+                parts.push(keys.join(","));
             }
             if !attr.comment.is_empty() {
-                parts.push(format!("\"{}\"", attr.comment));
+                parts.push(format!("\"{}\"", decode_html_entities(&attr.comment)));
             }
             parts.join(" ")
         })
@@ -73,9 +74,6 @@ pub(super) fn map(er: &ErGeometry, layout: &Layout) -> (Vec<Op>, Vec<String>) {
         entities.insert(entity.id.as_str());
         let shape_id = layout.id("en", &entity.id);
         let body = format_entity_body(entity);
-        let w = layout.size(entity.bounds.w);
-        let h = layout.size(entity.bounds.h);
-        check_multiline_growth(&shape_id, &body, w, h, &mut warnings);
         ops.push(layout.shape(
             shape_id,
             Geo::Rectangle,
@@ -107,6 +105,7 @@ pub(super) fn map(er: &ErGeometry, layout: &Layout) -> (Vec<Op>, Vec<String>) {
             .copied()
             .unwrap_or(0)
             > 1;
+        let rel_label = decode_html_entities(&rel.label);
         if (layout.options.routes == Routes::Path || parallel || self_loop) && route.len() > 2 {
             if self_loop {
                 warnings.push(format!(
@@ -120,13 +119,13 @@ pub(super) fn map(er: &ErGeometry, layout: &Layout) -> (Vec<Op>, Vec<String>) {
                 dash,
                 None,
             ));
-            if !rel.label.is_empty() {
+            if !rel_label.is_empty() {
                 let center = rel
                     .label_at
                     .unwrap_or_else(|| longest_segment_midpoint(&route));
                 ops.push(centered_label(
                     layout.id("et", &rel.id),
-                    &rel.label,
+                    &rel_label,
                     center,
                     layout,
                 ));
@@ -137,17 +136,18 @@ pub(super) fn map(er: &ErGeometry, layout: &Layout) -> (Vec<Op>, Vec<String>) {
                 id: layout.id("e", &rel.id),
                 from: Endpoint::Shape(layout.id("en", &rel.from)),
                 to: Endpoint::Shape(layout.id("en", &rel.to)),
-                text: (!rel.label.is_empty()).then(|| rel.label.clone()),
+                text: (!rel_label.is_empty()).then_some(rel_label),
                 dash,
             }));
         }
 
-        let from_card = cardinality_label(&rel.from_card, &rel.id, &mut warnings);
-        let to_card = cardinality_label(&rel.to_card, &rel.id, &mut warnings);
+        let from_card =
+            decode_html_entities(cardinality_label(&rel.from_card, &rel.id, &mut warnings));
+        let to_card = decode_html_entities(cardinality_label(&rel.to_card, &rel.id, &mut warnings));
         if !from_card.is_empty() && route.len() >= 2 {
             ops.push(centered_label(
                 layout.id("cs", &rel.id),
-                from_card,
+                &from_card,
                 endpoint_card_center(&route, true),
                 layout,
             ));
@@ -155,7 +155,7 @@ pub(super) fn map(er: &ErGeometry, layout: &Layout) -> (Vec<Op>, Vec<String>) {
         if !to_card.is_empty() && route.len() >= 2 {
             ops.push(centered_label(
                 layout.id("ce", &rel.id),
-                to_card,
+                &to_card,
                 endpoint_card_center(&route, false),
                 layout,
             ));

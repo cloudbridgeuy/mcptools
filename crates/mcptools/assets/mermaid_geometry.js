@@ -266,7 +266,7 @@ async function mermaidGeometry(source) {
         if (!el) continue;
         classes.push({
           id: n.id,
-          name: text(n.label || n.id),
+          name: text(n.text || n.label || n.id),
           annotations: (n.annotations || []).map(text),
           attributes: (n.members || []).map((m) => unescapeMember(m.text || m.id)),
           methods: (n.methods || []).map((m) => unescapeMember(m.text || m.id)),

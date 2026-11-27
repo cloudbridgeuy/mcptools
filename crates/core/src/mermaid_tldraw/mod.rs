@@ -88,11 +88,174 @@ pub struct Request {
 }
 
 const CHAR_WIDTH: f64 = 10.5;
+const WORD_CHAR_WIDTH: f64 = 11.0;
 const LINE_HEIGHT: i64 = 24;
 const BOX_PADDING_X: f64 = 40.0;
 const BOX_PADDING_Y: i64 = 32;
 const MAX_ORIGIN: f64 = 10_000_000.0;
 const MAX_PREFIX_CHARS: usize = 32;
+
+pub(crate) fn decode_html_entities(input: &str) -> String {
+    if !input.contains('&') {
+        return input.to_string();
+    }
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'&' {
+            if let Some((decoded, next_i)) = decode_entity_at(input, i) {
+                out.push(decoded);
+                i = next_i;
+                continue;
+            }
+        }
+        let ch = input[i..].chars().next().expect("valid utf-8 boundary");
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn decode_entity_at(input: &str, start: usize) -> Option<(char, usize)> {
+    let rest = &input[start + 1..];
+    let end = rest.as_bytes().iter().take(16).position(|&b| b == b';')?;
+    let entity = &rest[..end];
+    if entity.is_empty() || entity.contains('&') {
+        return None;
+    }
+    let ch = match entity {
+        "lt" => '<',
+        "gt" => '>',
+        "amp" => '&',
+        "quot" => '"',
+        "apos" => '\'',
+        "nbsp" => ' ',
+        "laquo" => '«',
+        "raquo" => '»',
+        _ if entity.starts_with("#x") || entity.starts_with("#X") => {
+            let hex = &entity[2..];
+            if hex.is_empty() {
+                return None;
+            }
+            let code = u32::from_str_radix(hex, 16).ok()?;
+            if code == 0 {
+                return None;
+            }
+            char::from_u32(code)?
+        }
+        _ if entity.starts_with('#') => {
+            let dec = &entity[1..];
+            if dec.is_empty() {
+                return None;
+            }
+            let code = dec.parse::<u32>().ok()?;
+            if code == 0 {
+                return None;
+            }
+            char::from_u32(code)?
+        }
+        _ => return None,
+    };
+    Some((ch, start + 1 + end + 1))
+}
+
+pub(crate) fn min_box_width(text: &str) -> i64 {
+    let longest_word = text
+        .split_whitespace()
+        .map(|word| word.chars().count())
+        .max()
+        .unwrap_or(0);
+    if longest_word == 0 {
+        return 0;
+    }
+    (longest_word as f64 * WORD_CHAR_WIDTH + BOX_PADDING_X).ceil() as i64
+}
+
+#[derive(Clone, Copy)]
+struct Rect {
+    x: i64,
+    y: i64,
+    w: i64,
+    h: i64,
+}
+
+fn rects_overlap(a: Rect, b: Rect) -> bool {
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+}
+
+fn widen_narrow_boxes(ops: &mut [Op], warnings: &mut Vec<String>) {
+    let mut tracked: Vec<(usize, Rect, bool)> = Vec::new();
+    for (idx, op) in ops.iter_mut().enumerate() {
+        let Op::Shape(shape) = op else {
+            continue;
+        };
+        let orig = Rect {
+            x: shape.at.x,
+            y: shape.at.y,
+            w: shape.w,
+            h: shape.h,
+        };
+        let mut widened = false;
+        if let Some(ref text) = shape.text {
+            let min_w = min_box_width(text);
+            if min_w > shape.w {
+                let delta = min_w - shape.w;
+                shape.at.x -= delta / 2;
+                shape.w = min_w;
+                widened = true;
+            }
+        }
+        tracked.push((idx, orig, widened));
+    }
+
+    for i in 0..tracked.len() {
+        let (idx_a, orig_a, widened_a) = tracked[i];
+        let Op::Shape(ref shape_a) = ops[idx_a] else {
+            continue;
+        };
+        let curr_a = Rect {
+            x: shape_a.at.x,
+            y: shape_a.at.y,
+            w: shape_a.w,
+            h: shape_a.h,
+        };
+        for &(idx_b, orig_b, widened_b) in tracked.iter().skip(i + 1) {
+            if !widened_a && !widened_b {
+                continue;
+            }
+            let Op::Shape(ref shape_b) = ops[idx_b] else {
+                continue;
+            };
+            let curr_b = Rect {
+                x: shape_b.at.x,
+                y: shape_b.at.y,
+                w: shape_b.w,
+                h: shape_b.h,
+            };
+            if !rects_overlap(orig_a, orig_b) && rects_overlap(curr_a, curr_b) {
+                let (widened_id, other_id) = if widened_a {
+                    (&shape_a.id, &shape_b.id)
+                } else {
+                    (&shape_b.id, &shape_a.id)
+                };
+                warnings.push(format!(
+                    "widening shape '{widened_id}' overlaps '{other_id}'"
+                ));
+            }
+        }
+    }
+}
+
+fn check_multiline_growth_ops(ops: &[Op], warnings: &mut Vec<String>) {
+    for op in ops {
+        if let Op::Shape(shape) = op {
+            if let Some(ref text) = shape.text {
+                check_multiline_growth(&shape.id, text, shape.w, shape.h, warnings);
+            }
+        }
+    }
+}
 
 pub(crate) fn round(value: f64) -> i64 {
     (value + 0.5).floor() as i64
@@ -179,6 +342,7 @@ pub(crate) fn pair_key<'a>(from: &'a str, to: &'a str) -> (&'a str, &'a str) {
 }
 
 pub(crate) fn group_frame_ops(group: &FlowGroup, layout: &Layout) -> [Op; 2] {
+    let title = decode_html_entities(&group.title);
     [
         layout.shape(
             layout.id("g", &group.id),
@@ -190,7 +354,7 @@ pub(crate) fn group_frame_ops(group: &FlowGroup, layout: &Layout) -> [Op; 2] {
         ),
         label(
             layout.id("gt", &group.id),
-            &group.title,
+            &title,
             layout.at(Point {
                 x: group.bounds.x + 8.0,
                 y: group.bounds.y + 4.0,
@@ -381,13 +545,20 @@ pub fn validate(args: MermaidToTldrawArgs) -> Result<Request, String> {
 
 pub fn plan(geometry: &Geometry, options: &Options) -> Plan {
     let layout = Layout { options };
-    let (ops, mut warnings) = match geometry {
+    let (mut ops, mut warnings) = match geometry {
         Geometry::Flowchart(flow) => flow::map(flow, &layout),
         Geometry::Sequence(sequence) => sequence::map(sequence, &layout),
         Geometry::State(state) => state::map(state, &layout),
         Geometry::Class(class) => class::map(class, &layout),
         Geometry::Er(er) => er::map(er, &layout),
     };
+    widen_narrow_boxes(&mut ops, &mut warnings);
+    if matches!(
+        geometry,
+        Geometry::State(_) | Geometry::Class(_) | Geometry::Er(_)
+    ) {
+        check_multiline_growth_ops(&ops, &mut warnings);
+    }
     let missing = match geometry {
         Geometry::Flowchart(flow) => &flow.missing,
         Geometry::Sequence(sequence) => &sequence.missing,

@@ -138,4 +138,52 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn real_chrome_mermaid_class_decodes_generics_and_widens_enum_boxes() {
+        let source = concat!(
+            "classDiagram\n",
+            "class Container~T~ {\n",
+            "  +Option~String~ command\n",
+            "  +Vec~T~ items\n",
+            "}\n",
+            "class StartupFailure {\n",
+            "  <<enumeration>>\n",
+            "  Connect\n",
+            "  Discover\n",
+            "}\n",
+            "Container --> StartupFailure : emits & logs\n",
+        );
+        let options = Options {
+            prefix: "rc".into(),
+            scale: 1.0,
+            origin: Point { x: 0.0, y: 0.0 },
+            routes: Routes::Bound,
+        };
+        let geometry = extract(source).expect("class generics extract failed");
+        let planned = plan(&geometry, &options);
+        for op in &planned.ops {
+            let value = serde_json::to_value(op).expect("op json");
+            if let Some(text) = value.get("text").and_then(Value::as_str) {
+                assert!(
+                    !text.contains("&lt;") && !text.contains("&gt;") && !text.contains("&amp;"),
+                    "undecoded entity in {}: {text}",
+                    value["id"]
+                );
+            }
+            if value["id"] == "rc-c-Container" {
+                let text = value["text"].as_str().unwrap();
+                assert!(text.contains("Container<T>"), "{text}");
+                assert!(text.contains("+Option<String> command"), "{text}");
+                assert!(text.contains("+Vec<T> items"), "{text}");
+            }
+            if value["id"] == "rc-c-StartupFailure" {
+                assert!(
+                    value["w"].as_i64().unwrap() >= 187,
+                    "StartupFailure box too narrow: {}",
+                    value["w"]
+                );
+            }
+        }
+    }
 }

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use super::shaping::{clean_route, longest_segment_midpoint};
 use super::{
-    arrow_between_points, centered_label, check_multiline_growth, dashed_if, endpoint_card_center,
+    arrow_between_points, centered_label, dashed_if, decode_html_entities, endpoint_card_center,
     group_frame_ops, pair_key, path, routed_arrow_ops, ClassGeometry, ClassNode, ClassRelation,
     Color, Connect, Dash, Endpoint, Geo, Layout, Op, Point, Routes, Verb,
 };
@@ -28,15 +28,25 @@ fn format_class_body(cls: &ClassNode) -> String {
     let mut header: Vec<String> = cls
         .annotations
         .iter()
-        .map(|ann| format!("«{ann}»"))
+        .map(|ann| format!("«{}»", decode_html_entities(ann)))
         .collect();
-    header.push(cls.name.clone());
+    header.push(decode_html_entities(&cls.name));
     let mut sections = vec![header.join("\n")];
     if !cls.attributes.is_empty() {
-        sections.push(cls.attributes.join("\n"));
+        let attrs: Vec<String> = cls
+            .attributes
+            .iter()
+            .map(|a| decode_html_entities(a))
+            .collect();
+        sections.push(attrs.join("\n"));
     }
     if !cls.methods.is_empty() {
-        sections.push(cls.methods.join("\n"));
+        let methods: Vec<String> = cls
+            .methods
+            .iter()
+            .map(|m| decode_html_entities(m))
+            .collect();
+        sections.push(methods.join("\n"));
     }
     sections.join("\n---\n")
 }
@@ -71,47 +81,48 @@ enum RelationKind {
 fn classify_relation(rel: &ClassRelation, warnings: &mut Vec<String>) -> (RelationKind, String) {
     let start = normalize_arrow(&rel.start_arrow, &rel.id, warnings);
     let end = normalize_arrow(&rel.end_arrow, &rel.id, warnings);
+    let decoded_label = decode_html_entities(&rel.label);
     match (start, end) {
-        ("none", "none") => (RelationKind::Undirected, rel.label.clone()),
+        ("none", "none") => (RelationKind::Undirected, decoded_label),
         ("extension", "none") => (
             RelationKind::Directed { reverse: true },
             uml_label(
                 if rel.dashed { "implements" } else { "extends" },
-                &rel.label,
+                &decoded_label,
             ),
         ),
         ("none", "extension") => (
             RelationKind::Directed { reverse: false },
             uml_label(
                 if rel.dashed { "implements" } else { "extends" },
-                &rel.label,
+                &decoded_label,
             ),
         ),
         ("composition", "none") => (
             RelationKind::Directed { reverse: false },
-            uml_label("composition", &rel.label),
+            uml_label("composition", &decoded_label),
         ),
         ("none", "composition") => (
             RelationKind::Directed { reverse: true },
-            uml_label("composition", &rel.label),
+            uml_label("composition", &decoded_label),
         ),
         ("aggregation", "none") => (
             RelationKind::Directed { reverse: false },
-            uml_label("aggregation", &rel.label),
+            uml_label("aggregation", &decoded_label),
         ),
         ("none", "aggregation") => (
             RelationKind::Directed { reverse: true },
-            uml_label("aggregation", &rel.label),
+            uml_label("aggregation", &decoded_label),
         ),
-        ("dependency", "none") => (RelationKind::Directed { reverse: true }, rel.label.clone()),
-        ("none", "dependency") => (RelationKind::Directed { reverse: false }, rel.label.clone()),
+        ("dependency", "none") => (RelationKind::Directed { reverse: true }, decoded_label),
+        ("none", "dependency") => (RelationKind::Directed { reverse: false }, decoded_label),
         ("lollipop", "none") => (
             RelationKind::Directed { reverse: true },
-            uml_label("interface", &rel.label),
+            uml_label("interface", &decoded_label),
         ),
         ("none", "lollipop") => (
             RelationKind::Directed { reverse: false },
-            uml_label("interface", &rel.label),
+            uml_label("interface", &decoded_label),
         ),
         (a, b) => {
             let tag = match (a, b) {
@@ -121,8 +132,8 @@ fn classify_relation(rel: &ClassRelation, warnings: &mut Vec<String>) -> (Relati
                 _ => None,
             };
             let text = match tag {
-                Some(kind) => uml_label(kind, &rel.label),
-                None => rel.label.clone(),
+                Some(kind) => uml_label(kind, &decoded_label),
+                None => decoded_label,
             };
             (RelationKind::Bidirectional, text)
         }
@@ -147,21 +158,13 @@ pub(super) fn map(class: &ClassGeometry, layout: &Layout) -> (Vec<Op>, Vec<Strin
         anchors.insert(cls.id.as_str(), Anchor::Class);
         let shape_id = layout.id("c", &cls.id);
         let body = format_class_body(cls);
-        let w = layout.size(cls.bounds.w);
-        let h = layout.size(cls.bounds.h);
-        check_multiline_growth(&shape_id, &body, w, h, &mut warnings);
         ops.push(layout.shape(shape_id, Geo::Rectangle, cls.bounds, Some(body), None, None));
     }
 
     for note in &class.notes {
         anchors.insert(note.id.as_str(), Anchor::Note);
         let shape_id = layout.id("note", &note.id);
-        let text = (!note.text.is_empty()).then(|| note.text.clone());
-        let w = layout.size(note.bounds.w);
-        let h = layout.size(note.bounds.h);
-        if let Some(ref body) = text {
-            check_multiline_growth(&shape_id, body, w, h, &mut warnings);
-        }
+        let text = (!note.text.is_empty()).then(|| decode_html_entities(&note.text));
         ops.push(layout.shape(
             shape_id,
             Geo::Rectangle,
@@ -330,23 +333,25 @@ pub(super) fn map(class: &ClassGeometry, layout: &Layout) -> (Vec<Op>, Vec<Strin
         }
 
         if !rel.start_card.is_empty() && route.len() >= 2 {
+            let start_card = decode_html_entities(&rel.start_card);
             let center = rel
                 .start_card_at
                 .unwrap_or_else(|| endpoint_card_center(&route, true));
             ops.push(centered_label(
                 layout.id("cs", &rel.id),
-                &rel.start_card,
+                &start_card,
                 center,
                 layout,
             ));
         }
         if !rel.end_card.is_empty() && route.len() >= 2 {
+            let end_card = decode_html_entities(&rel.end_card);
             let center = rel
                 .end_card_at
                 .unwrap_or_else(|| endpoint_card_center(&route, false));
             ops.push(centered_label(
                 layout.id("ce", &rel.id),
-                &rel.end_card,
+                &end_card,
                 center,
                 layout,
             ));

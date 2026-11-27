@@ -100,10 +100,10 @@
    "geo": "rectangle",
    "id": "t-n-Failed",
    "at": {
-    "x": 236,
+    "x": 228,
     "y": 215
    },
-   "w": 90,
+   "w": 106,
    "h": 60,
    "size": "s",
    "text": "Failed"
@@ -114,10 +114,10 @@
    "geo": "rectangle",
    "id": "t-n-Audit",
    "at": {
-    "x": 481,
+    "x": 474,
     "y": 613
    },
-   "w": 81,
+   "w": 95,
    "h": 60,
    "size": "s",
    "text": "Audit"
@@ -141,10 +141,10 @@
    "geo": "rectangle",
    "id": "t-n-Running",
    "at": {
-    "x": 764,
+    "x": 760,
     "y": 576
    },
-   "w": 109,
+   "w": 117,
    "h": 60,
    "size": "s",
    "text": "Running"
@@ -155,10 +155,10 @@
    "geo": "rectangle",
    "id": "t-n-Paused",
    "at": {
-    "x": 705,
+    "x": 701,
     "y": 784
    },
-   "w": 98,
+   "w": 106,
    "h": 60,
    "size": "s",
    "text": "Paused"
@@ -195,10 +195,10 @@
    "geo": "rectangle",
    "id": "t-n-Done",
    "at": {
-    "x": 692,
+    "x": 689,
     "y": 1279
    },
-   "w": 78,
+   "w": 84,
    "h": 60,
    "size": "s",
    "text": "Done"

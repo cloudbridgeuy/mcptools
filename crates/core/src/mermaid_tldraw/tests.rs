@@ -5,6 +5,7 @@ const FLOW25: &str = include_str!("fixtures/flow25.json");
 const SEQ: &str = include_str!("fixtures/seq.json");
 const STATE: &str = include_str!("fixtures/state.json");
 const CLASS: &str = include_str!("fixtures/class.json");
+const CLASS_GENERICS: &str = include_str!("fixtures/class-generics.json");
 const ER: &str = include_str!("fixtures/er.json");
 const FLOW25_BOUND: &str = include_str!("fixtures/flow25-bound.golden.json");
 const FLOW25_PATH: &str = include_str!("fixtures/flow25-path.golden.json");
@@ -543,4 +544,270 @@ fn unknown_subfeatures_skip_with_warning_never_panic() {
     let ep = plan(&er_unknown, &options(Routes::Bound));
     assert!(ep.warnings.iter().any(|w| w.contains("unknownGroup")));
     assert!(ep.warnings.iter().any(|w| w.contains("weird_card")));
+}
+
+#[test]
+fn class_generics_decodes_entities_and_widens_narrow_boxes() {
+    let compact = Options {
+        prefix: "t".into(),
+        scale: 1.0,
+        origin: Point { x: 0.0, y: 0.0 },
+        routes: Routes::Bound,
+    };
+    let plan = plan(&geometry(CLASS_GENERICS), &compact);
+    let ops = ops_json(&plan);
+
+    for op in &ops {
+        if let Some(text) = op.get("text").and_then(Value::as_str) {
+            for entity in ["&lt;", "&gt;", "&amp;", "&quot;", "&#"] {
+                assert!(
+                    !text.contains(entity),
+                    "undecoded entity '{entity}' in {}: {text}",
+                    op["id"]
+                );
+            }
+        }
+    }
+
+    let config_text = by_id(&ops, "t-c-Config")["text"].as_str().unwrap();
+    assert!(
+        config_text.contains("+Option<String> command"),
+        "{config_text}"
+    );
+    assert!(
+        config_text.contains("+Option<u64> timeout_secs"),
+        "{config_text}"
+    );
+    assert!(config_text.contains("+Vec<T> items"), "{config_text}");
+    assert!(
+        config_text.contains("+request_timeout_secs() : Option<u64>"),
+        "{config_text}"
+    );
+
+    for id in ["t-c-Config", "t-c-StartupFailure", "t-c-Transport"] {
+        let shape = by_id(&ops, id);
+        let text = shape["text"].as_str().unwrap();
+        let w = shape["w"].as_i64().unwrap();
+        let longest_word = text
+            .split_whitespace()
+            .map(|word| word.chars().count())
+            .max()
+            .unwrap_or(0);
+        let required = (longest_word as f64 * CHAR_WIDTH + BOX_PADDING_X).ceil() as i64;
+        assert!(
+            w >= required,
+            "{id} width {w} is narrower than longest word ({longest_word} chars -> min {required}px)"
+        );
+    }
+
+    assert!(
+        !plan.warnings.iter().any(|w| w.contains("overlap")),
+        "unexpected overlap warning: {:?}",
+        plan.warnings
+    );
+}
+
+#[test]
+fn class_state_and_er_decode_html_entities_in_all_labels() {
+    let compact = Options {
+        prefix: "t".into(),
+        scale: 1.0,
+        origin: Point { x: 0.0, y: 0.0 },
+        routes: Routes::Bound,
+    };
+
+    let class_geo: Geometry = serde_json::from_value(json!({
+        "kind": "class",
+        "missing": [],
+        "skipped": [],
+        "classes": [
+            {
+                "id": "Box",
+                "name": "Box&lt;T&gt;",
+                "annotations": ["generic &amp; &#39;a"],
+                "attributes": ["+Option&lt;String&gt; val", "+&quot;raw&quot; &amp;lt;tag&#x3E;"],
+                "methods": ["+get() : Vec&lt;T&gt;"],
+                "x": 0, "y": 0, "w": 300, "h": 160
+            },
+            {
+                "id": "Item",
+                "name": "Item",
+                "annotations": [],
+                "attributes": [],
+                "methods": [],
+                "x": 400, "y": 0, "w": 160, "h": 80
+            }
+        ],
+        "notes": [
+            {"id": "n0", "text": "A &lt; B &amp; &#x27;ok&#39;", "x": 0, "y": 240, "w": 240, "h": 50}
+        ],
+        "namespaces": [
+            {"id": "ns0", "title": "core &amp; types", "x": -20, "y": -20, "w": 620, "h": 340}
+        ],
+        "relations": [
+            {
+                "id": "r1", "from": "Box", "to": "Item",
+                "label": "holds &lt;T&gt; &amp; more",
+                "startArrow": "none", "endArrow": "dependency",
+                "startCard": "&#60;1", "endCard": "0..*",
+                "dashed": false, "note": false,
+                "points": [{"x": 300, "y": 40}, {"x": 400, "y": 40}],
+                "labelAt": null, "startCardAt": null, "endCardAt": null
+            }
+        ]
+    }))
+    .unwrap();
+    let cp = plan(&class_geo, &compact);
+    let cops = ops_json(&cp);
+    let box_text = by_id(&cops, "t-c-Box")["text"].as_str().unwrap();
+    assert!(box_text.contains("«generic & 'a»"), "{box_text}");
+    assert!(box_text.contains("Box<T>"), "{box_text}");
+    assert!(box_text.contains("+Option<String> val"), "{box_text}");
+    assert!(box_text.contains("+\"raw\" &lt;tag>"), "{box_text}");
+    assert!(box_text.contains("+get() : Vec<T>"), "{box_text}");
+    assert_eq!(by_id(&cops, "t-note-n0")["text"], "A < B & 'ok'");
+    assert_eq!(by_id(&cops, "t-gt-ns0")["text"], "core & types");
+    assert_eq!(by_id(&cops, "t-et-r1")["text"], "holds <T> & more");
+    assert_eq!(by_id(&cops, "t-cs-r1")["text"], "<1");
+
+    let state_geo: Geometry = serde_json::from_value(json!({
+        "kind": "state",
+        "missing": [],
+        "skipped": [],
+        "nodes": [
+            {"id": "S1", "kind": "state", "text": "x &lt; 10 &amp; y &gt; 0", "x": 0, "y": 0, "w": 220, "h": 60},
+            {"id": "S2", "kind": "state", "text": "Done", "x": 320, "y": 0, "w": 120, "h": 60},
+            {"id": "N1", "kind": "note", "text": "&quot;check&quot; &#39;ok&#x27;", "x": 0, "y": 120, "w": 200, "h": 50}
+        ],
+        "groups": [
+            {"id": "G1", "title": "Group &amp; Co", "x": -10, "y": -10, "w": 500, "h": 200}
+        ],
+        "edges": [
+            {"id": "e1", "from": "S1", "to": "S2", "label": "a &lt; b &amp; c", "note": false, "points": [{"x": 220, "y": 30}, {"x": 320, "y": 30}], "labelAt": null}
+        ]
+    }))
+    .unwrap();
+    let sp = plan(&state_geo, &compact);
+    let sops = ops_json(&sp);
+    assert_eq!(by_id(&sops, "t-n-S1")["text"], "x < 10 & y > 0");
+    assert_eq!(by_id(&sops, "t-n-N1")["text"], "\"check\" 'ok'");
+    assert_eq!(by_id(&sops, "t-gt-G1")["text"], "Group & Co");
+    assert_eq!(by_id(&sops, "t-e-e1")["text"], "a < b & c");
+
+    let er_geo: Geometry = serde_json::from_value(json!({
+        "kind": "er",
+        "missing": [],
+        "skipped": [],
+        "entities": [
+            {
+                "id": "E1",
+                "name": "USER",
+                "alias": "User &amp; Admin",
+                "attributes": [
+                    {"type": "Vec&lt;u8&gt;", "name": "data", "keys": ["PK"], "comment": "len &gt; 0 &amp; &#39;valid&#39;"}
+                ],
+                "x": 0, "y": 0, "w": 300, "h": 120
+            },
+            {
+                "id": "E2",
+                "name": "LOG&lt;v1&gt;",
+                "alias": "",
+                "attributes": [],
+                "x": 400, "y": 0, "w": 160, "h": 80
+            }
+        ],
+        "relationships": [
+            {
+                "id": "rel1", "from": "E1", "to": "E2",
+                "label": "writes &amp; reads",
+                "fromCard": "only_one", "toCard": "zero_or_more",
+                "identifying": true,
+                "points": [{"x": 300, "y": 40}, {"x": 400, "y": 40}],
+                "labelAt": null
+            }
+        ]
+    }))
+    .unwrap();
+    let ep = plan(&er_geo, &compact);
+    let eops = ops_json(&ep);
+    let e1_text = by_id(&eops, "t-en-E1")["text"].as_str().unwrap();
+    assert!(e1_text.starts_with("User & Admin\n---\n"), "{e1_text}");
+    assert!(
+        e1_text.contains("Vec<u8> data PK \"len > 0 & 'valid'\""),
+        "{e1_text}"
+    );
+    assert_eq!(by_id(&eops, "t-en-E2")["text"], "LOG<v1>");
+    assert_eq!(by_id(&eops, "t-e-rel1")["text"], "writes & reads");
+}
+
+#[test]
+fn widening_narrow_boxes_warns_when_overlapping_neighbour() {
+    let compact = Options {
+        prefix: "t".into(),
+        scale: 1.0,
+        origin: Point { x: 0.0, y: 0.0 },
+        routes: Routes::Bound,
+    };
+    let crowded: Geometry = serde_json::from_value(json!({
+        "kind": "class",
+        "missing": [],
+        "skipped": [],
+        "classes": [
+            {
+                "id": "StartupFailure",
+                "name": "StartupFailure",
+                "annotations": ["enumeration"],
+                "attributes": ["Connect"],
+                "methods": [],
+                "x": 0, "y": 0, "w": 100, "h": 140
+            },
+            {
+                "id": "Transport",
+                "name": "Transport",
+                "annotations": ["enumeration"],
+                "attributes": ["Stdio"],
+                "methods": [],
+                "x": 120, "y": 0, "w": 100, "h": 140
+            }
+        ],
+        "notes": [],
+        "namespaces": [],
+        "relations": []
+    }))
+    .unwrap();
+    let plan = plan(&crowded, &compact);
+    let ops = ops_json(&plan);
+    assert!(by_id(&ops, "t-c-StartupFailure")["w"].as_i64().unwrap() >= 187);
+    assert!(by_id(&ops, "t-c-Transport")["w"].as_i64().unwrap() >= 177);
+    assert!(
+        plan.warnings.iter().any(|w| w.contains("overlap")
+            && w.contains("t-c-StartupFailure")
+            && w.contains("t-c-Transport")),
+        "expected overlap warning, got {:?}",
+        plan.warnings
+    );
+}
+
+#[test]
+fn decode_html_entities_handles_named_numeric_edge_cases_and_utf8() {
+    assert_eq!(
+        decode_html_entities("Option&lt;String&gt;"),
+        "Option<String>"
+    );
+    assert_eq!(
+        decode_html_entities("&quot;a&quot; &amp; &#39;b&#x27; &apos;c&apos;"),
+        "\"a\" & 'b' 'c'"
+    );
+    assert_eq!(decode_html_entities("&#60;&#x3E;&#X3c;"), "<><");
+    assert_eq!(decode_html_entities("&amp;lt;"), "&lt;");
+    assert_eq!(decode_html_entities("a & b && &lt;c"), "a & b && <c");
+    assert_eq!(
+        decode_html_entities("&unknown; &#0; &#; &#x; &#99999999;"),
+        "&unknown; &#0; &#; &#x; &#99999999;"
+    );
+    assert_eq!(decode_html_entities("&nbsp;&laquo;enum&raquo;"), " «enum»");
+    assert_eq!(
+        decode_html_entities("«&éééééééééééééé»"),
+        "«&éééééééééééééé»"
+    );
 }
