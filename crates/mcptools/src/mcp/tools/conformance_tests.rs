@@ -25,6 +25,9 @@ fn roundtrip_by_tool(tool: &str, value: &serde_json::Value) -> serde_json::Value
         "plan_write" => roundtrip::<mcptools_core::plan_store::WriteOutput>(value),
         "plan_url" => roundtrip::<mcptools_core::plan_store::UrlOutput>(value),
         "plan_diff" => roundtrip::<mcptools_core::plan_store::DiffOutput>(value),
+        "mermaid_to_tldraw" => {
+            roundtrip::<mcptools_core::mermaid_tldraw::MermaidToTldrawOutput>(value)
+        }
         "plan_png" => roundtrip::<mcptools_core::plan_store::PngOutput>(value),
         "gateway_status" => roundtrip::<mcptools_core::gateway_login::StatusOutput>(value),
         "gateway_login" => roundtrip::<mcptools_core::gateway_login::LoginOutput>(value),

@@ -1,0 +1,343 @@
+mod flow;
+mod geometry;
+mod ops;
+mod sequence;
+mod shaping;
+
+#[cfg(test)]
+mod tests;
+
+pub use geometry::*;
+pub use ops::*;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+pub const DEFAULT_OP_LIMIT: usize = 200;
+pub const SCREENSHOT_SHAPE_LIMIT: usize = 200;
+pub const MAX_SOURCE_BYTES: usize = 100_000;
+pub const MAX_SCALE: f64 = 10.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Routes {
+    #[default]
+    Bound,
+    Path,
+}
+
+#[derive(Debug, Clone)]
+pub struct Options {
+    pub prefix: String,
+    pub scale: f64,
+    pub origin: Point,
+    pub routes: Routes,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct Extent {
+    pub x: i64,
+    pub y: i64,
+    pub w: i64,
+    pub h: i64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Plan {
+    pub ops: Vec<Op>,
+    pub shape_ids: Vec<String>,
+    pub bounds: Extent,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+pub struct Origin {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MermaidToTldrawArgs {
+    pub board_id: String,
+    pub source: String,
+    pub origin: Option<Origin>,
+    pub scale: Option<f64>,
+    pub routes: Option<Routes>,
+    pub prefix: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MermaidToTldrawOutput {
+    pub batch_ids: Vec<String>,
+    pub ops: usize,
+    pub shape_ids: Vec<String>,
+    pub bounds: Extent,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Request {
+    pub board_id: String,
+    pub source: String,
+    pub options: Options,
+}
+
+const CHAR_WIDTH: f64 = 10.5;
+const LINE_HEIGHT: i64 = 24;
+const MAX_ORIGIN: f64 = 10_000_000.0;
+const MAX_PREFIX_CHARS: usize = 32;
+
+pub(crate) fn round(value: f64) -> i64 {
+    (value + 0.5).floor() as i64
+}
+
+pub(crate) fn text_width(text: &str) -> f64 {
+    CHAR_WIDTH
+        * text
+            .split('\n')
+            .map(|line| line.chars().count())
+            .max()
+            .unwrap_or(0) as f64
+}
+
+pub(crate) fn text_height(text: &str) -> i64 {
+    LINE_HEIGHT * (text.matches('\n').count() as i64 + 1)
+}
+
+pub(crate) struct Layout<'a> {
+    pub options: &'a Options,
+}
+
+impl Layout<'_> {
+    pub fn at(&self, point: Point) -> Board {
+        Board {
+            x: round(self.options.origin.x + point.x * self.options.scale),
+            y: round(self.options.origin.y + point.y * self.options.scale),
+        }
+    }
+
+    pub fn size(&self, value: f64) -> i64 {
+        round(value * self.options.scale)
+    }
+
+    pub fn id(&self, kind: &str, key: &str) -> String {
+        format!("{}-{kind}-{key}", self.options.prefix)
+    }
+
+    pub fn shape(
+        &self,
+        id: String,
+        geo: Geo,
+        bounds: Bounds,
+        text: Option<String>,
+        color: Option<Color>,
+        dash: Option<Dash>,
+    ) -> Op {
+        Op::Shape(Shape {
+            op: Verb::Add,
+            kind: Kind::Shape,
+            geo,
+            id,
+            at: self.at(Point {
+                x: bounds.x,
+                y: bounds.y,
+            }),
+            w: self.size(bounds.w),
+            h: self.size(bounds.h),
+            size: Size::S,
+            text,
+            color,
+            dash,
+        })
+    }
+}
+
+pub(crate) fn label(id: String, text: &str, at: Board) -> Op {
+    Op::Label(Label {
+        op: Verb::Add,
+        kind: Kind::Label,
+        id,
+        text: text.to_string(),
+        at,
+        size: Size::S,
+    })
+}
+
+pub(crate) fn path(id: String, points: Vec<Board>, dash: Option<Dash>, color: Option<Color>) -> Op {
+    Op::Path(PathOp {
+        op: Verb::Path,
+        id,
+        points,
+        dash,
+        color,
+    })
+}
+
+pub(crate) fn arrow_between_points(id: String, from: Board, to: Board, dash: Option<Dash>) -> Op {
+    Op::Connect(Connect {
+        op: Verb::Connect,
+        id,
+        from: Endpoint::Point { point: from },
+        to: Endpoint::Point { point: to },
+        text: None,
+        dash,
+    })
+}
+
+pub(crate) fn dashed_if(on: bool) -> Option<Dash> {
+    on.then_some(Dash::Dashed)
+}
+
+pub fn default_prefix(source: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(source.as_bytes());
+    let hex: String = digest
+        .iter()
+        .take(4)
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("mmd-{hex}")
+}
+
+pub fn validate(args: MermaidToTldrawArgs) -> Result<Request, String> {
+    if args.board_id.trim().is_empty() {
+        return Err("boardId must not be empty".into());
+    }
+    if args.source.trim().is_empty() {
+        return Err("source must not be empty".into());
+    }
+    if args.source.len() > MAX_SOURCE_BYTES {
+        return Err(format!("source exceeds {MAX_SOURCE_BYTES} bytes"));
+    }
+    let scale = args.scale.unwrap_or(1.0);
+    if !scale.is_finite() || scale <= 0.0 || scale > MAX_SCALE {
+        return Err(format!(
+            "scale must be greater than 0 and at most {MAX_SCALE}"
+        ));
+    }
+    let origin = args
+        .origin
+        .map_or(Point { x: 0.0, y: 0.0 }, |origin| Point {
+            x: origin.x,
+            y: origin.y,
+        });
+    if ![origin.x, origin.y]
+        .iter()
+        .all(|value| value.is_finite() && value.abs() <= MAX_ORIGIN)
+    {
+        return Err(format!("origin must be within +/-{MAX_ORIGIN}"));
+    }
+    let prefix = match args.prefix {
+        Some(prefix) => prefix,
+        None => default_prefix(&args.source),
+    };
+    if prefix.is_empty()
+        || prefix.chars().count() > MAX_PREFIX_CHARS
+        || !prefix
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(format!(
+            "prefix must be 1-{MAX_PREFIX_CHARS} characters of letters, digits, '-' or '_'"
+        ));
+    }
+    Ok(Request {
+        board_id: args.board_id,
+        source: args.source,
+        options: Options {
+            prefix,
+            scale,
+            origin,
+            routes: args.routes.unwrap_or_default(),
+        },
+    })
+}
+
+pub fn plan(geometry: &Geometry, options: &Options) -> Plan {
+    let layout = Layout { options };
+    let (ops, mut warnings) = match geometry {
+        Geometry::Flowchart(flow) => flow::map(flow, &layout),
+        Geometry::Sequence(sequence) => sequence::map(sequence, &layout),
+    };
+    let missing = match geometry {
+        Geometry::Flowchart(flow) => &flow.missing,
+        Geometry::Sequence(sequence) => &sequence.missing,
+    };
+    let mut all: Vec<String> = missing
+        .iter()
+        .map(|selector| format!("extraction missing: {selector}"))
+        .collect();
+    all.append(&mut warnings);
+    let mut shape_ids: Vec<String> = Vec::with_capacity(ops.len());
+    for op in &ops {
+        shape_ids.push(op.id().to_string());
+    }
+    if shape_ids.len() > SCREENSHOT_SHAPE_LIMIT {
+        all.push(format!(
+            "{} shapes: tldraw_get_cluster_screenshot fails above ~{SCREENSHOT_SHAPE_LIMIT} shapes; screenshot smaller clusters",
+            shape_ids.len()
+        ));
+    }
+    let bounds = extent(&ops);
+    Plan {
+        ops,
+        shape_ids,
+        bounds,
+        warnings: all,
+    }
+}
+
+fn extent(ops: &[Op]) -> Extent {
+    let mut boxes: Vec<(i64, i64, i64, i64)> = Vec::new();
+    for op in ops {
+        match op {
+            Op::Shape(shape) => boxes.push((
+                shape.at.x,
+                shape.at.y,
+                shape.at.x + shape.w,
+                shape.at.y + shape.h,
+            )),
+            Op::Label(label) => boxes.push((
+                label.at.x,
+                label.at.y,
+                label.at.x + text_width(&label.text).ceil() as i64,
+                label.at.y + text_height(&label.text),
+            )),
+            Op::Path(path) => {
+                for point in &path.points {
+                    boxes.push((point.x, point.y, point.x, point.y));
+                }
+            }
+            Op::Connect(connect) => {
+                for end in [&connect.from, &connect.to] {
+                    if let Endpoint::Point { point } = end {
+                        boxes.push((point.x, point.y, point.x, point.y));
+                    }
+                }
+            }
+        }
+    }
+    let Some(first) = boxes.first().copied() else {
+        return Extent::default();
+    };
+    let (left, top, right, bottom) = boxes.iter().fold(first, |acc, b| {
+        (
+            acc.0.min(b.0),
+            acc.1.min(b.1),
+            acc.2.max(b.2),
+            acc.3.max(b.3),
+        )
+    });
+    Extent {
+        x: left,
+        y: top,
+        w: right - left,
+        h: bottom - top,
+    }
+}
+
+pub fn batches(ops: &[Op], limit: usize) -> Vec<&[Op]> {
+    ops.chunks(limit.max(1)).collect()
+}

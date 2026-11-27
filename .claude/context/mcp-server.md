@@ -65,6 +65,7 @@ Unknown sections and keys fail validation. CLI flags and per-call arguments over
 |-----------|-----------------------|
 | `[general].verbose` | `MCPTOOLS_VERBOSE` |
 | `[mcp].discovery`, `code_mode`, `jev_per_tool` | `MCPTOOLS_DISCOVERY`, `MCPTOOLS_CODE_MODE`, `MCPTOOLS_JEV_PER_TOOL` |
+| `[mcp].mermaid_op_limit` | `MCPTOOLS_MERMAID_OP_LIMIT` |
 | `[mcp].tool_timeout_secs` | `MCPTOOLS_TOOL_TIMEOUT_SECS` |
 | `[mcp].execute_timeout_secs`, `execute_max_timeout_secs`, `execute_memory_mb`, `execute_output_kb` | `MCPTOOLS_EXECUTE_TIMEOUT_SECS`, `MCPTOOLS_EXECUTE_MAX_TIMEOUT_SECS`, `MCPTOOLS_EXECUTE_MEMORY_MB`, `MCPTOOLS_EXECUTE_OUTPUT_KB` |
 | `[mcp].deny_tools`, `tool_classes` | None (file only) |

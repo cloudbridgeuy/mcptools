@@ -1,0 +1,686 @@
+{
+ "ops": [
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-g-chrome",
+   "at": {
+    "x": 112,
+    "y": 1022
+   },
+   "w": 575,
+   "h": 657,
+   "size": "s",
+   "dash": "dashed",
+   "color": "grey"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-gt-chrome",
+   "text": "Headless Chrome",
+   "at": {
+    "x": 124,
+    "y": 1028
+   },
+   "size": "s"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "ellipse",
+   "id": "t-n-start",
+   "at": {
+    "x": 813,
+    "y": 62
+   },
+   "w": 122,
+   "h": 59,
+   "size": "s",
+   "text": "Request"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "diamond",
+   "id": "t-n-auth",
+   "at": {
+    "x": 769,
+    "y": 196
+   },
+   "w": 211,
+   "h": 211,
+   "size": "s",
+   "text": "Token valid?"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-n-deny",
+   "at": {
+    "x": 988,
+    "y": 1059
+   },
+   "w": 204,
+   "h": 81,
+   "size": "s",
+   "text": "Reject 401"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-n-parse",
+   "at": {
+    "x": 478,
+    "y": 517
+   },
+   "w": 215,
+   "h": 59,
+   "size": "s",
+   "text": "Parse source"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "diamond",
+   "id": "t-n-kind",
+   "at": {
+    "x": 475,
+    "y": 687
+   },
+   "w": 224,
+   "h": 224,
+   "size": "s",
+   "text": "Diagram type"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-n-render",
+   "at": {
+    "x": 290,
+    "y": 1071
+   },
+   "w": 239,
+   "h": 59,
+   "size": "s",
+   "text": "Render in Chrome"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-n-unsupported",
+   "at": {
+    "x": 739,
+    "y": 1071
+   },
+   "w": 174,
+   "h": 59,
+   "size": "s",
+   "text": "Unsupported"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-n-svg",
+   "at": {
+    "x": 343,
+    "y": 1226
+   },
+   "w": 132,
+   "h": 81,
+   "size": "s",
+   "text": "SVG"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-n-db",
+   "at": {
+    "x": 466,
+    "y": 1393
+   },
+   "w": 145,
+   "h": 107,
+   "size": "s",
+   "text": "Diagram db"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "hexagon",
+   "id": "t-n-bounds",
+   "at": {
+    "x": 168,
+    "y": 1417
+   },
+   "w": 223,
+   "h": 59,
+   "size": "s",
+   "text": "Read bounds"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "ellipse",
+   "id": "t-n-join",
+   "at": {
+    "x": 376,
+    "y": 1575
+   },
+   "w": 67,
+   "h": 67,
+   "size": "s",
+   "text": "Join"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-n-map",
+   "at": {
+    "x": 306,
+    "y": 1754
+   },
+   "w": 206,
+   "h": 81,
+   "size": "s",
+   "text": "Map to ops"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-n-shapes",
+   "at": {
+    "x": 222,
+    "y": 1910
+   },
+   "w": 208,
+   "h": 59,
+   "size": "s",
+   "text": "Shape table"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-n-batch",
+   "at": {
+    "x": 211,
+    "y": 2044
+   },
+   "w": 229,
+   "h": 81,
+   "size": "s",
+   "text": "Split batches"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "diamond",
+   "id": "t-n-board",
+   "at": {
+    "x": 221,
+    "y": 2200
+   },
+   "w": 211,
+   "h": 211,
+   "size": "s",
+   "text": "Board open?"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-n-ask",
+   "at": {
+    "x": 259,
+    "y": 2522
+   },
+   "w": 133,
+   "h": 81,
+   "size": "s",
+   "text": "Ask user"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-n-apply",
+   "at": {
+    "x": 634,
+    "y": 2522
+   },
+   "w": 197,
+   "h": 81,
+   "size": "s",
+   "text": "apply_ops"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-n-info",
+   "at": {
+    "x": 612,
+    "y": 2678
+   },
+   "w": 243,
+   "h": 81,
+   "size": "s",
+   "text": "get_page_info"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-n-shot",
+   "at": {
+    "x": 634,
+    "y": 2834
+   },
+   "w": 198,
+   "h": 59,
+   "size": "s",
+   "text": "Screenshot"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "diamond",
+   "id": "t-n-good",
+   "at": {
+    "x": 637,
+    "y": 2968
+   },
+   "w": 194,
+   "h": 194,
+   "size": "s",
+   "text": "Layout ok?"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-n-fix",
+   "at": {
+    "x": 386,
+    "y": 3278
+   },
+   "w": 256,
+   "h": 81,
+   "size": "s",
+   "text": "Adjust scale"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "ellipse",
+   "id": "t-n-done",
+   "at": {
+    "x": 717,
+    "y": 3273
+   },
+   "w": 91,
+   "h": 91,
+   "size": "s",
+   "text": "Done"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-n-log",
+   "at": {
+    "x": 899,
+    "y": 1215
+   },
+   "w": 119,
+   "h": 102,
+   "size": "s",
+   "text": "Audit log"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-L_start_auth_0",
+   "from": "t-n-start",
+   "to": "t-n-auth"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-L_auth_deny_0",
+   "from": "t-n-auth",
+   "to": "t-n-deny",
+   "text": "no"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-L_auth_parse_0",
+   "from": "t-n-auth",
+   "to": "t-n-parse",
+   "text": "yes"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-L_parse_kind_0",
+   "from": "t-n-parse",
+   "to": "t-n-kind"
+  },
+  {
+   "op": "path",
+   "id": "t-r-L_kind_render_0",
+   "points": [
+    {
+     "x": 586,
+     "y": 911
+    },
+    {
+     "x": 583,
+     "y": 996
+    },
+    {
+     "x": 558,
+     "y": 1030
+    }
+   ]
+  },
+  {
+   "op": "connect",
+   "id": "t-e-L_kind_render_0",
+   "from": {
+    "point": {
+     "x": 558,
+     "y": 1030
+    }
+   },
+   "to": {
+    "point": {
+     "x": 482,
+     "y": 1069
+    }
+   }
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-et-L_kind_render_0",
+   "text": "flowchart",
+   "at": {
+    "x": 539,
+    "y": 954
+   },
+   "size": "s"
+  },
+  {
+   "op": "path",
+   "id": "t-r-L_kind_render_2",
+   "points": [
+    {
+     "x": 510,
+     "y": 835
+    },
+    {
+     "x": 324,
+     "y": 925
+    },
+    {
+     "x": 254,
+     "y": 969
+    },
+    {
+     "x": 235,
+     "y": 1003
+    },
+    {
+     "x": 262,
+     "y": 1033
+    }
+   ]
+  },
+  {
+   "op": "connect",
+   "id": "t-e-L_kind_render_2",
+   "from": {
+    "point": {
+     "x": 262,
+     "y": 1033
+    }
+   },
+   "to": {
+    "point": {
+     "x": 337,
+     "y": 1069
+    }
+   }
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-et-L_kind_render_2",
+   "text": "sequence",
+   "at": {
+    "x": 186,
+    "y": 954
+   },
+   "size": "s"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-L_kind_unsupported_0",
+   "from": "t-n-kind",
+   "to": "t-n-unsupported",
+   "text": "other",
+   "dash": "dashed"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-L_render_svg_0",
+   "from": "t-n-render",
+   "to": "t-n-svg"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-L_svg_db_0",
+   "from": "t-n-svg",
+   "to": "t-n-db"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-L_svg_bounds_0",
+   "from": "t-n-svg",
+   "to": "t-n-bounds"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-L_db_join_0",
+   "from": "t-n-db",
+   "to": "t-n-join"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-L_bounds_join_0",
+   "from": "t-n-bounds",
+   "to": "t-n-join"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-L_join_map_0",
+   "from": "t-n-join",
+   "to": "t-n-map"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-L_map_shapes_0",
+   "from": "t-n-map",
+   "to": "t-n-shapes"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-L_shapes_batch_0",
+   "from": "t-n-shapes",
+   "to": "t-n-batch"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-L_batch_board_0",
+   "from": "t-n-batch",
+   "to": "t-n-board"
+  },
+  {
+   "op": "path",
+   "id": "t-r-L_board_ask_0",
+   "points": [
+    {
+     "x": 339,
+     "y": 2398
+    },
+    {
+     "x": 344,
+     "y": 2438
+    },
+    {
+     "x": 344,
+     "y": 2478
+    }
+   ]
+  },
+  {
+   "op": "connect",
+   "id": "t-e-L_board_ask_0",
+   "from": {
+    "point": {
+     "x": 344,
+     "y": 2478
+    }
+   },
+   "to": {
+    "point": {
+     "x": 337,
+     "y": 2517
+    }
+   }
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-et-L_board_ask_0",
+   "text": "no",
+   "at": {
+    "x": 337,
+    "y": 2449
+   },
+   "size": "s"
+  },
+  {
+   "op": "path",
+   "id": "t-r-L_ask_board_0",
+   "points": [
+    {
+     "x": 317,
+     "y": 2523
+    },
+    {
+     "x": 310,
+     "y": 2484
+    },
+    {
+     "x": 308,
+     "y": 2444
+    }
+   ],
+   "dash": "dashed"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-L_ask_board_0",
+   "from": {
+    "point": {
+     "x": 308,
+     "y": 2444
+    }
+   },
+   "to": {
+    "point": {
+     "x": 313,
+     "y": 2405
+    }
+   },
+   "dash": "dashed"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-L_board_apply_0",
+   "from": "t-n-board",
+   "to": "t-n-apply",
+   "text": "yes"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-L_apply_info_0",
+   "from": "t-n-apply",
+   "to": "t-n-info"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-L_info_shot_0",
+   "from": "t-n-info",
+   "to": "t-n-shot"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-L_shot_good_0",
+   "from": "t-n-shot",
+   "to": "t-n-good"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-L_good_fix_0",
+   "from": "t-n-good",
+   "to": "t-n-fix",
+   "text": "no"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-L_fix_map_0",
+   "from": "t-n-fix",
+   "to": "t-n-map"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-L_good_done_0",
+   "from": "t-n-good",
+   "to": "t-n-done",
+   "text": "yes"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-L_deny_log_0",
+   "from": "t-n-deny",
+   "to": "t-n-log"
+  },
+  {
+   "op": "connect",
+   "id": "t-e-L_unsupported_log_0",
+   "from": "t-n-unsupported",
+   "to": "t-n-log"
+  }
+ ],
+ "warnings": [
+  "shape 'stadium' drawn as ellipse",
+  "shape 'lean_right' drawn as rectangle",
+  "shape 'subroutine' drawn as rectangle",
+  "shape 'odd' drawn as rectangle",
+  "shape 'cylinder' drawn as rectangle",
+  "shape 'lean_left' drawn as rectangle",
+  "shape 'trapezoid' drawn as rectangle",
+  "shape 'inv_trapezoid' drawn as rectangle"
+ ]
+}

@@ -359,11 +359,12 @@ mod tests {
         assert!(!read.contains(&"bitbucket_deploy_key_add".to_string()));
         assert!(!read.contains(&"bitbucket_deploy_key_remove".to_string()));
         assert!(!read.contains(&"images_generate".to_string()));
+        assert!(!read.contains(&"mermaid_to_tldraw".to_string()));
         let all = bound_names(
             &registered_tools(),
             &[ToolKind::Read, ToolKind::Write, ToolKind::Spend],
         );
-        assert_eq!(all.len(), 118);
+        assert_eq!(all.len(), 119);
         assert!(all.contains(&"http_request".to_string()));
         assert!(all.contains(&"file_stat".to_string()));
         assert!(!read.contains(&"md_render".to_string()));

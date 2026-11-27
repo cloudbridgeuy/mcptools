@@ -51,7 +51,7 @@ export ATLASSIAN_API_TOKEN="your-api-token"
 | Images | `OPENAI_API_KEY`, `OPENAI_IMAGES_MODEL`, `OPENAI_BASE_URL`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `GEMINI_BASE_URL`, `MCPTOOLS_IMAGES_API`, `MCPTOOLS_IMAGES_MAINLINE` | `[images]` in config |
 | HTTP | `MCPTOOLS_HTTP_ALLOWED_HOSTS` | `[http].allowed_hosts` in config; empty denies all |
 | General | `MCPTOOLS_VERBOSE` | `[general].verbose` |
-| MCP | `MCPTOOLS_DISCOVERY`, `MCPTOOLS_CODE_MODE`, `MCPTOOLS_EXECUTE_TIMEOUT_SECS`, `MCPTOOLS_EXECUTE_MAX_TIMEOUT_SECS`, `MCPTOOLS_TOOL_TIMEOUT_SECS`, `MCPTOOLS_EXECUTE_MEMORY_MB`, `MCPTOOLS_EXECUTE_OUTPUT_KB`, `MCPTOOLS_TRACE_RETENTION_DAYS`, `MCPTOOLS_TRACE_MAX_FILES`, `MCPTOOLS_TRACE_PAYLOADS`, `MCPTOOLS_OTLP_ENDPOINT`, `MCPTOOLS_JEV_PER_TOOL` | `[mcp]`: `discovery`, `code_mode`, `execute_timeout_secs`, `execute_max_timeout_secs`, `tool_timeout_secs`, `execute_memory_mb`, `execute_output_kb`, `trace_retention_days`, `trace_max_files`, `trace_payloads`, `otlp_endpoint`, `jev_per_tool` |
+| MCP | `MCPTOOLS_DISCOVERY`, `MCPTOOLS_CODE_MODE`, `MCPTOOLS_EXECUTE_TIMEOUT_SECS`, `MCPTOOLS_EXECUTE_MAX_TIMEOUT_SECS`, `MCPTOOLS_TOOL_TIMEOUT_SECS`, `MCPTOOLS_EXECUTE_MEMORY_MB`, `MCPTOOLS_EXECUTE_OUTPUT_KB`, `MCPTOOLS_TRACE_RETENTION_DAYS`, `MCPTOOLS_TRACE_MAX_FILES`, `MCPTOOLS_TRACE_PAYLOADS`, `MCPTOOLS_OTLP_ENDPOINT`, `MCPTOOLS_JEV_PER_TOOL`, `MCPTOOLS_MERMAID_OP_LIMIT` | `[mcp]`: `discovery`, `code_mode`, `execute_timeout_secs`, `execute_max_timeout_secs`, `tool_timeout_secs`, `execute_memory_mb`, `execute_output_kb`, `trace_retention_days`, `trace_max_files`, `trace_payloads`, `otlp_endpoint`, `jev_per_tool`, `mermaid_op_limit` |
 | Diagram | `MCPTOOLS_DIAGRAM_HOST`, `MCPTOOLS_DIAGRAM_PORT`, `MCPTOOLS_DIAGRAM_SHARE_SECONDS`, `MCPTOOLS_DIAGRAM_TTL_SECONDS`, `MCPTOOLS_DIAGRAM_IDLE_CHECK_SECONDS`, `MCPTOOLS_DIAGRAM_IDLE_GRACE_SECONDS` | `[diagram]`: `host`, `port`, `share_seconds`, `ttl_seconds`, `idle_check_seconds`, `idle_grace_seconds` |
 | Markdown | `MD_TIMEOUT` | `[md].timeout` |
 
@@ -90,6 +90,7 @@ For detailed usage of each feature, see the context files:
 
 ### Infrastructure
 - **[Plan Canvas](.claude/context/diagram.md)** - `plan_write`, `plan_url`, `plan_close`, `plan_diff` (write tools require `allowWrites`), `plan_png`; canvas content is untrusted agent input (prompt injection)
+- **[Mermaid to tldraw](.claude/context/diagram.md#mermaid_to_tldraw-guz-1931)** - `mermaid_to_tldraw` draws Mermaid flowchart and sequence source on a tldraw board in batches (requires `allowWrites`; no auto-screenshot)
 - **[Diagram Daemon](.claude/context/diagram-serve.md)** - Flags, token access, saves, retention, on-demand lifecycle (no boot service), security, licensing, and troubleshooting
 - **[MCP Server](.claude/context/mcp-server.md)** - Server configuration; available tools
 - **[Gateway Recipes](.claude/context/gateway-recipes.md)** - Context7, Browse, Slack, Gmail, Sentry, and Honeycomb OAuth setup

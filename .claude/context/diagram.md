@@ -142,6 +142,31 @@ Daemon saves serialize revision checks and replacements with each other, not
 with external writers. Use one writer per plan; atomic rename prevents partial
 JSON, not lost updates across processes or mixed files after an I/O failure.
 
+## mermaid_to_tldraw (GUZ-1931)
+
+`mermaid_to_tldraw {boardId, source, origin?, scale?, routes?, prefix?}` renders Mermaid `flowchart`/`graph` or `sequenceDiagram` source in headless Chrome (bundled Mermaid 11.12.0), reads node, edge, lifeline and frame geometry, maps it to tldraw `apply_ops` and applies it through the gateway `tldraw_apply_ops`. It needs `allowWrites` and a visible tldraw board tab. Other diagram types fail. It never takes a screenshot; above about 200 shapes `tldraw_get_cluster_screenshot` fails, so screenshot smaller clusters.
+
+Returns `{batchIds, ops, shapeIds, bounds, warnings}`.
+
+| Argument | Meaning |
+|----------|---------|
+| `origin` | `{x,y}` top-left of the drawing, default 0,0 |
+| `scale` | Multiplier on Mermaid geometry, default 1, max 10 |
+| `routes` | `bound` (default): arrows bound to shapes. `path`: Mermaid's own routes drawn as paths |
+| `prefix` | Shape id prefix, default a hash of the source; drawing the same prefix twice on one board collides ids |
+
+Op limit: `[mcp].mermaid_op_limit` in config.toml, overridden by `MCPTOOLS_MERMAID_OP_LIMIT`, default 200. Non-positive or non-numeric env values are ignored. A plan above the limit splits into batches; each batch gets its own `batchKey` under one `runId`. Ids are stable across batches, so later batches reference earlier shapes. A rejected batch stops the run with `rejected batch N after M applied`; earlier batches stay applied.
+
+`apply_ops` field names used (tldraw rejects a whole batch when one op is invalid):
+
+- `add`: `kind` (`shape`|`label`), `id`, `geo`, `at {x,y}`, `w`, `h`, `size`, `text`, `color`, `dash`.
+- `path`: `id`, `points [{x,y}]`, `dash`, `color`.
+- `connect`: `id`, `from`/`to` (shape id or `{point:{x,y}}`), `text`, `dash`.
+- Accepted geos: `rectangle`, `ellipse`, `diamond`, `hexagon`, `cloud`. Mermaid shapes with no match (stadium, parallelogram, trapezoid, cylinder and others) draw as `rectangle` or `ellipse`, with one entry per shape kind in `warnings`.
+- `connect` rejects `bend`, `curve` and `labelPosition`. Bend and label placement from Mermaid's route midpoint cannot be applied, so plain bound arrows stay. Parallel edges (same node pair), self-loops and `path` mode draw the route as a `path`, a point-to-point `connect` for the arrowhead and a standalone label, so no label merges or drops.
+
+Sequence output: lifeline segments with gaps at activation bars, activations, participant heads, notes, loop/alt frames with titles moved clear of lifelines and bars, self-messages as a path plus arrowhead, and every message label placed above its arrow after all shapes.
+
 ## Share-window verification (GUZ-1187)
 
 Failing-first runs used `RUST_TEST_THREADS=1 cargo xtask lint` with only the

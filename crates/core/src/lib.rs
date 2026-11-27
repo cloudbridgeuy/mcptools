@@ -89,6 +89,7 @@ pub mod kitty;
 pub mod linear;
 pub mod llm_stream;
 pub mod md;
+pub mod mermaid_tldraw;
 pub mod otlp;
 pub mod pagination;
 pub mod plan_diff;

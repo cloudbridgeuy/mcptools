@@ -1,0 +1,576 @@
+{
+ "ops": [
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-f-f0",
+   "at": {
+    "x": 790,
+    "y": 626
+   },
+   "w": 363,
+   "h": 206,
+   "size": "s",
+   "dash": "dashed",
+   "color": "grey"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-ft-f0",
+   "text": "loop [until board is clean]",
+   "at": {
+    "x": 826,
+    "y": 628
+   },
+   "size": "s"
+  },
+  {
+   "op": "path",
+   "id": "t-l-U-0",
+   "points": [
+    {
+     "x": 213,
+     "y": 170
+    },
+    {
+     "x": 213,
+     "y": 1069
+    }
+   ],
+   "dash": "dashed"
+  },
+  {
+   "op": "path",
+   "id": "t-l-A-0",
+   "points": [
+    {
+     "x": 513,
+     "y": 148
+    },
+    {
+     "x": 513,
+     "y": 1069
+    }
+   ],
+   "dash": "dashed"
+  },
+  {
+   "op": "path",
+   "id": "t-l-G-0",
+   "points": [
+    {
+     "x": 813,
+     "y": 148
+    },
+    {
+     "x": 813,
+     "y": 286
+    }
+   ],
+   "dash": "dashed"
+  },
+  {
+   "op": "path",
+   "id": "t-l-G-1",
+   "points": [
+    {
+     "x": 813,
+     "y": 970
+    },
+    {
+     "x": 813,
+     "y": 1069
+    }
+   ],
+   "dash": "dashed"
+  },
+  {
+   "op": "path",
+   "id": "t-l-T-0",
+   "points": [
+    {
+     "x": 1137,
+     "y": 148
+    },
+    {
+     "x": 1137,
+     "y": 472
+    }
+   ],
+   "dash": "dashed"
+  },
+  {
+   "op": "path",
+   "id": "t-l-T-1",
+   "points": [
+    {
+     "x": 1137,
+     "y": 538
+    },
+    {
+     "x": 1137,
+     "y": 1069
+    }
+   ],
+   "dash": "dashed"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-a-0",
+   "at": {
+    "x": 805,
+    "y": 286
+   },
+   "w": 15,
+   "h": 684,
+   "size": "s",
+   "color": "orange"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-a-1",
+   "at": {
+    "x": 1129,
+    "y": 472
+   },
+   "w": 15,
+   "h": 66,
+   "size": "s",
+   "color": "orange"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-p-U-0",
+   "at": {
+    "x": 115,
+    "y": 43
+   },
+   "w": 195,
+   "h": 123,
+   "size": "s",
+   "text": "User",
+   "color": "violet"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-p-U-1",
+   "at": {
+    "x": 115,
+    "y": 1061
+   },
+   "w": 195,
+   "h": 123,
+   "size": "s",
+   "text": "User",
+   "color": "violet"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-p-A-0",
+   "at": {
+    "x": 400,
+    "y": 50
+   },
+   "w": 225,
+   "h": 98,
+   "size": "s",
+   "text": "Agent",
+   "color": "blue"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-p-A-1",
+   "at": {
+    "x": 400,
+    "y": 1069
+   },
+   "w": 225,
+   "h": 98,
+   "size": "s",
+   "text": "Agent",
+   "color": "blue"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-p-G-0",
+   "at": {
+    "x": 700,
+    "y": 50
+   },
+   "w": 225,
+   "h": 98,
+   "size": "s",
+   "text": "Gateway",
+   "color": "blue"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-p-G-1",
+   "at": {
+    "x": 700,
+    "y": 1069
+   },
+   "w": 225,
+   "h": 98,
+   "size": "s",
+   "text": "Gateway",
+   "color": "blue"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-p-T-0",
+   "at": {
+    "x": 1024,
+    "y": 50
+   },
+   "w": 225,
+   "h": 98,
+   "size": "s",
+   "text": "tldraw",
+   "color": "blue"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-p-T-1",
+   "at": {
+    "x": 1024,
+    "y": 1069
+   },
+   "w": 225,
+   "h": 98,
+   "size": "s",
+   "text": "tldraw",
+   "color": "blue"
+  },
+  {
+   "op": "add",
+   "kind": "shape",
+   "geo": "rectangle",
+   "id": "t-note-n0",
+   "at": {
+    "x": 775,
+    "y": 553
+   },
+   "w": 399,
+   "h": 59,
+   "size": "s",
+   "text": "one batch per call",
+   "color": "yellow"
+  },
+  {
+   "op": "connect",
+   "id": "t-m-i0",
+   "from": {
+    "point": {
+     "x": 214,
+     "y": 217
+    }
+   },
+   "to": {
+    "point": {
+     "x": 507,
+     "y": 217
+    }
+   }
+  },
+  {
+   "op": "connect",
+   "id": "t-m-i1",
+   "from": {
+    "point": {
+     "x": 514,
+     "y": 286
+    }
+   },
+   "to": {
+    "point": {
+     "x": 801,
+     "y": 286
+    }
+   }
+  },
+  {
+   "op": "path",
+   "id": "t-m-i2",
+   "points": [
+    {
+     "x": 820,
+     "y": 355
+    },
+    {
+     "x": 888,
+     "y": 355
+    },
+    {
+     "x": 888,
+     "y": 385
+    }
+   ]
+  },
+  {
+   "op": "connect",
+   "id": "t-ma-i2",
+   "from": {
+    "point": {
+     "x": 888,
+     "y": 385
+    }
+   },
+   "to": {
+    "point": {
+     "x": 820,
+     "y": 385
+    }
+   }
+  },
+  {
+   "op": "connect",
+   "id": "t-m-i3",
+   "from": {
+    "point": {
+     "x": 820,
+     "y": 469
+    }
+   },
+   "to": {
+    "point": {
+     "x": 1125,
+     "y": 469
+    }
+   }
+  },
+  {
+   "op": "connect",
+   "id": "t-m-i4",
+   "from": {
+    "point": {
+     "x": 1129,
+     "y": 538
+    }
+   },
+   "to": {
+    "point": {
+     "x": 825,
+     "y": 538
+    }
+   },
+   "dash": "dashed"
+  },
+  {
+   "op": "connect",
+   "id": "t-m-i5",
+   "from": {
+    "point": {
+     "x": 820,
+     "y": 748
+    }
+   },
+   "to": {
+    "point": {
+     "x": 1131,
+     "y": 748
+    }
+   }
+  },
+  {
+   "op": "connect",
+   "id": "t-m-i6",
+   "from": {
+    "point": {
+     "x": 1135,
+     "y": 817
+    }
+   },
+   "to": {
+    "point": {
+     "x": 825,
+     "y": 817
+    }
+   },
+   "dash": "dashed"
+  },
+  {
+   "op": "connect",
+   "id": "t-m-i7",
+   "from": {
+    "point": {
+     "x": 805,
+     "y": 901
+    }
+   },
+   "to": {
+    "point": {
+     "x": 519,
+     "y": 901
+    }
+   }
+  },
+  {
+   "op": "connect",
+   "id": "t-m-i8",
+   "from": {
+    "point": {
+     "x": 805,
+     "y": 970
+    }
+   },
+   "to": {
+    "point": {
+     "x": 519,
+     "y": 970
+    }
+   },
+   "dash": "dashed"
+  },
+  {
+   "op": "connect",
+   "id": "t-m-i9",
+   "from": {
+    "point": {
+     "x": 511,
+     "y": 1039
+    }
+   },
+   "to": {
+    "point": {
+     "x": 219,
+     "y": 1039
+    }
+   },
+   "dash": "dashed"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-mt-i0",
+   "text": "draw this diagram",
+   "at": {
+    "x": 271,
+    "y": 185
+   },
+   "size": "s"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-mt-i1",
+   "text": "mermaid_to_tldraw",
+   "at": {
+    "x": 568,
+    "y": 254
+   },
+   "size": "s"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-mt-i2",
+   "text": "render in Chrome",
+   "at": {
+    "x": 894,
+    "y": 358
+   },
+   "size": "s"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-mt-i3",
+   "text": "apply_ops",
+   "at": {
+    "x": 925,
+    "y": 437
+   },
+   "size": "s"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-mt-i4",
+   "text": "per-op results",
+   "at": {
+    "x": 904,
+    "y": 506
+   },
+   "size": "s"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-mt-i5",
+   "text": "get_cluster_screenshot",
+   "at": {
+    "x": 860,
+    "y": 716
+   },
+   "size": "s"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-mt-i6",
+   "text": "image",
+   "at": {
+    "x": 954,
+    "y": 785
+   },
+   "size": "s"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-mt-i7",
+   "text": "progress",
+   "at": {
+    "x": 620,
+    "y": 869
+   },
+   "size": "s"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-mt-i8",
+   "text": "shape ids",
+   "at": {
+    "x": 615,
+    "y": 938
+   },
+   "size": "s"
+  },
+  {
+   "op": "add",
+   "kind": "label",
+   "id": "t-mt-i9",
+   "text": "board url",
+   "at": {
+    "x": 318,
+    "y": 1007
+   },
+   "size": "s"
+  }
+ ],
+ "warnings": []
+}

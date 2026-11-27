@@ -21,6 +21,7 @@ mod linear;
 mod llm_stream;
 mod mcp;
 mod md;
+mod mermaid_tldraw;
 mod open;
 mod pdf;
 mod plan_render;

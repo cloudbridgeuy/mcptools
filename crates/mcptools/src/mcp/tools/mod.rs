@@ -11,6 +11,7 @@ pub(crate) mod http_request;
 mod images;
 mod linear;
 mod md;
+mod mermaid;
 mod pdf;
 mod plan;
 pub mod schema;
@@ -233,6 +234,15 @@ fn build_builtin_tools() -> Vec<Tool> {
             destructive: true,
             input_schema: schema::input_schema_for::<mcptools_core::plan_store::UrlArgs>(),
             output_schema: schema::output_schema_for::<mcptools_core::plan_store::DiffOutput>(),
+        },
+        Tool {
+            name: "mermaid_to_tldraw".into(),
+            description: "Render Mermaid flowchart or sequence source in headless Chrome (bundled Mermaid 11.12.0), map its geometry to tldraw ops and apply them to a board through tldraw_apply_ops in batches (env MCPTOOLS_MERMAID_OP_LIMIT or [mcp].mermaid_op_limit, default 200). routes 'bound' (default) draws arrows bound to shapes; 'path' draws Mermaid's own routes as paths. Never takes a screenshot; above ~200 shapes tldraw_get_cluster_screenshot fails, so screenshot smaller clusters. Other diagram types fail. Requires allowWrites and a visible tldraw board tab.".into(),
+            summary: "Draw a Mermaid flowchart or sequence diagram on a tldraw board",
+            kind: ToolKind::Write,
+            destructive: false,
+            input_schema: schema::input_schema_for::<mcptools_core::mermaid_tldraw::MermaidToTldrawArgs>(),
+            output_schema: schema::output_schema_for::<mcptools_core::mermaid_tldraw::MermaidToTldrawOutput>(),
         },
         Tool {
             name: "plan_png".into(),
@@ -1554,6 +1564,7 @@ fn dispatch_named_call(
             "plan_close" => plan::handle_plan_close(params.arguments).await,
             "plan_diff" => plan::handle_plan_diff(params.arguments).await,
             "plan_png" => plan::handle_plan_png(params.arguments).await,
+            "mermaid_to_tldraw" => mermaid::handle_mermaid_to_tldraw(params.arguments).await,
             "github_pr_view" => github::view(params.arguments).await,
             "work_status" => work_status::handle_work_status(params.arguments, global).await,
             "work_status_snapshot_save" => {
@@ -1877,7 +1888,7 @@ mod catalog_tests {
         let catalog = super::tool_catalog();
         let registered = super::registered_tools();
         assert_eq!(catalog.len() + 3, registered.len());
-        assert_eq!(catalog.len(), 117);
+        assert_eq!(catalog.len(), 118);
         let catalog_names: BTreeSet<String> = catalog.into_iter().map(|entry| entry.name).collect();
         let registry_names: BTreeSet<String> = registered
             .into_iter()
@@ -1917,6 +1928,7 @@ mod catalog_tests {
                 "jira",
                 "linear",
                 "md",
+                "mermaid",
                 "pdf",
                 "plan",
                 "trace",
@@ -1948,7 +1960,7 @@ mod catalog_tests {
     }
     #[test]
     fn registry_tool_count_matches_expected() {
-        assert_eq!(super::registered_tools().len(), 120);
+        assert_eq!(super::registered_tools().len(), 121);
     }
 
     #[test]
@@ -2033,7 +2045,7 @@ mod catalog_tests {
                 .map(|tool| tool["name"].as_str().unwrap().to_string())
                 .collect()
         };
-        assert_eq!(names(serve_flags(false)).len(), 120);
+        assert_eq!(names(serve_flags(false)).len(), 121);
         assert_eq!(names(serve_flags(true)), ["find_tools", "call_tool"]);
         assert_eq!(
             names(ServeFlags {
@@ -2160,7 +2172,7 @@ mod catalog_tests {
         let registry = super::registered_tools();
         let list = super::handle_tools_list(serve_flags(false)).unwrap();
         let tools = list["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 120);
+        assert_eq!(tools.len(), 121);
         for tool in registry {
             let entry = tools
                 .iter()
@@ -2197,6 +2209,7 @@ mod catalog_tests {
         let write: std::collections::BTreeSet<&str> = [
             "http_request",
             "md_render",
+            "mermaid_to_tldraw",
             "plan_close",
             "plan_diff",
             "plan_write",
@@ -2325,7 +2338,7 @@ mod catalog_tests {
         .collect();
         let union: std::collections::BTreeSet<&str> =
             write.union(&spend).chain(read.iter()).copied().collect();
-        assert_eq!(union.len(), 120);
+        assert_eq!(union.len(), 121);
         let mut actual_write = BTreeSet::new();
         let mut actual_spend = BTreeSet::new();
         let mut actual_read = BTreeSet::new();

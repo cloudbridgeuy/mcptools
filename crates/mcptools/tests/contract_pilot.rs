@@ -165,6 +165,7 @@ fn mcp_contract_pilot() {
             "md_fetch",
             "md_render",
             "md_toc",
+            "mermaid_to_tldraw",
             "pdf_image",
             "pdf_images",
             "pdf_info",

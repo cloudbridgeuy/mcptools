@@ -46,6 +46,7 @@ pub struct Mcp {
     pub trace_payloads: Option<bool>,
     pub otlp_endpoint: Option<String>,
     pub jev_per_tool: Option<bool>,
+    pub mermaid_op_limit: Option<u64>,
     pub deny_tools: Vec<String>,
     pub tool_classes: std::collections::BTreeMap<String, PermissionKind>,
 }
@@ -97,6 +98,14 @@ impl TraceSettings {
     }
 }
 
+pub fn mermaid_op_limit(env: impl Fn(&str) -> Option<String>, file: &Mcp) -> usize {
+    env("MCPTOOLS_MERMAID_OP_LIMIT")
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|v| *v > 0)
+        .or(file.mermaid_op_limit.map(|v| v as usize))
+        .unwrap_or(crate::mermaid_tldraw::DEFAULT_OP_LIMIT)
+}
+
 pub const DEFAULT_EXECUTE_TIMEOUT_SECS: u64 = 600;
 pub const DEFAULT_EXECUTE_MAX_TIMEOUT_SECS: u64 = 1800;
 
@@ -132,6 +141,7 @@ impl Mcp {
             trace_payloads: self.trace_payloads.or(file.trace_payloads),
             otlp_endpoint: self.otlp_endpoint.or(file.otlp_endpoint),
             jev_per_tool: self.jev_per_tool.or(file.jev_per_tool),
+            mermaid_op_limit: self.mermaid_op_limit.or(file.mermaid_op_limit),
             deny_tools: if self.deny_tools.is_empty() {
                 file.deny_tools
             } else {
@@ -531,6 +541,11 @@ pub fn parse(text: &str) -> Result<AppConfig, Error> {
         (
             "mcp.trace_max_files",
             config.mcp.trace_max_files,
+            usize::MAX as u64,
+        ),
+        (
+            "mcp.mermaid_op_limit",
+            config.mcp.mermaid_op_limit,
             usize::MAX as u64,
         ),
         (
@@ -1144,6 +1159,37 @@ mod runtime_config_regressions {
                 .find(|(name, _)| *name == key)
                 .map(|(_, value)| value.to_string())
         }
+    }
+
+    #[test]
+    fn mermaid_op_limit_file_key_and_environment_precedence() {
+        let file = parse("[mcp]\nmermaid_op_limit = 40").unwrap().mcp;
+        assert_eq!(file.mermaid_op_limit, Some(40));
+        assert_eq!(mermaid_op_limit(env_of(&[]), &Mcp::default()), 200);
+        assert_eq!(mermaid_op_limit(env_of(&[]), &file), 40);
+        assert_eq!(
+            mermaid_op_limit(env_of(&[("MCPTOOLS_MERMAID_OP_LIMIT", "15")]), &file),
+            15
+        );
+        assert_eq!(
+            mermaid_op_limit(env_of(&[("MCPTOOLS_MERMAID_OP_LIMIT", "0")]), &file),
+            40
+        );
+        assert_eq!(
+            mermaid_op_limit(
+                env_of(&[("MCPTOOLS_MERMAID_OP_LIMIT", "x")]),
+                &Mcp::default()
+            ),
+            200
+        );
+        assert!(parse("[mcp]\nmermaid_op_limit = 0").is_err());
+        assert!(parse("[mcp]\nmermaid_op_limit = 'x'").is_err());
+        let merged = Mcp {
+            mermaid_op_limit: Some(5),
+            ..Mcp::default()
+        }
+        .with_fallback(file);
+        assert_eq!(merged.mermaid_op_limit, Some(5));
     }
 
     #[test]
