@@ -121,6 +121,18 @@ Protocol headers override configured headers. OAuth requires explicit login;
 legacy SSE is not supported. The gateway uses its own client for both transports. Protect the
 configuration file because it can contain credentials.
 
+**SSE resume.** When an upstream event-stream ends before the JSON-RPC response for
+the request id, the gateway resumes per the Streamable HTTP spec: GET with `Last-Event-ID`
+(last `id:` seen, priming events included), `Accept: text/event-stream`, and the
+`Mcp-Session-Id` and `MCP-Protocol-Version` headers. It repeats until the response arrives.
+Limits: 5 resume GETs per call; delay is the server `retry:` value (capped at 30s), else
+100ms doubling to 2s. The per-call tool timeout covers the whole call, resumes included
+(`Upstream <name> timed out`). A stream with no event id, a non-2xx or non-event-stream
+answer to the GET (for example 405), a failed GET, or an exhausted budget fails with
+`Upstream <name> stream dropped and could not be resumed`. Parsing, the resume decision
+and the budget are pure code in `crates/core/src/sse.rs`; the GET is in
+`crates/mcptools/src/gateway/http.rs`.
+
 HTTP tool results are redacted for credential headers: `Authorization`,
 `Proxy-Authorization`, `Cookie`, or any name containing `token`, `key`,
 `secret`, `password` or `auth` (case-insensitive). The full value is redacted,

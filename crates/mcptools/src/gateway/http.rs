@@ -2,8 +2,9 @@ use crate::prelude::*;
 use mcptools_core::gateway::{self, HttpResponseType, Incompatible, Upstream};
 use mcptools_core::gateway_status;
 use mcptools_core::oauth::{self, RefreshAction};
+use mcptools_core::sse::{self, ResumeDecision, StreamState};
 use serde_json::{json, Value};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Debug)]
 pub struct Rejected {
@@ -21,6 +22,7 @@ impl std::fmt::Display for Rejected {
 impl std::error::Error for Rejected {}
 
 const REJECTION_BODY_LIMIT: usize = 8192;
+const RESPONSE_LIMIT: usize = 4 * 1024 * 1024;
 
 pub struct Client {
     http: reqwest::Client,
@@ -233,6 +235,9 @@ impl Client {
             .and_then(|value| value.to_str().ok())
             .and_then(gateway::http_response_type)
             .ok_or_else(|| eyre!("Upstream {} invalid response type", self.prefix))?;
+        if kind == HttpResponseType::EventStream {
+            return self.follow_stream(response, id, timeout).await.map(Some);
+        }
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|error| {
             if error.is_timeout() {
@@ -242,26 +247,124 @@ impl Client {
             }
         })? {
             bytes.extend_from_slice(&chunk);
-            if bytes.len() > 4 * 1024 * 1024 {
+            if bytes.len() > RESPONSE_LIMIT {
                 return Err(eyre!("Upstream {} response too large", self.prefix));
             }
-            if kind == HttpResponseType::EventStream {
-                while let Some((end, data)) = gateway::http_event(&bytes) {
-                    bytes.drain(..end);
-                    if let Ok(value) = serde_json::from_str::<Value>(&data) {
-                        if value.get("id") == Some(&json!(id)) {
-                            return self.result(value, id).map(Some);
-                        }
+        }
+        let value = serde_json::from_slice(&bytes)
+            .map_err(|_| eyre!("Upstream {} invalid JSON", self.prefix))?;
+        self.result(value, id).map(Some)
+    }
+
+    async fn follow_stream(
+        &self,
+        mut response: reqwest::Response,
+        id: u64,
+        timeout: Duration,
+    ) -> Result<Value> {
+        let deadline = Instant::now() + timeout;
+        let mut state = StreamState::default();
+        loop {
+            if let Some(value) = self.drain_stream(&mut response, id, &mut state).await? {
+                return self.result(value, id);
+            }
+            let (last_event_id, delay) = match state.decide() {
+                ResumeDecision::Resume {
+                    last_event_id,
+                    delay,
+                } => (last_event_id, delay),
+                ResumeDecision::NoEventId | ResumeDecision::Exhausted => {
+                    return Err(self.dropped());
+                }
+            };
+            tokio::time::sleep(delay.min(deadline.saturating_duration_since(Instant::now()))).await;
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(self.timed_out());
+            }
+            response = self.resume(&last_event_id, remaining).await?;
+        }
+    }
+
+    async fn drain_stream(
+        &self,
+        response: &mut reqwest::Response,
+        id: u64,
+        state: &mut StreamState,
+    ) -> Result<Option<Value>> {
+        let mut bytes = Vec::new();
+        loop {
+            match response.chunk().await {
+                Ok(Some(chunk)) => bytes.extend_from_slice(&chunk),
+                Ok(None) => return Ok(None),
+                Err(error) if error.is_timeout() => return Err(self.timed_out()),
+                Err(_) => return Ok(None),
+            }
+            if bytes.len() > RESPONSE_LIMIT {
+                return Err(eyre!("Upstream {} response too large", self.prefix));
+            }
+            while let Some((end, event)) = sse::next_event(&bytes) {
+                bytes.drain(..end);
+                state.observe(&event);
+                if let Ok(value) = serde_json::from_str::<Value>(&event.data) {
+                    if value.get("id") == Some(&json!(id)) {
+                        return Ok(Some(value));
                     }
                 }
             }
         }
-        if kind == HttpResponseType::Json {
-            let value = serde_json::from_slice(&bytes)
-                .map_err(|_| eyre!("Upstream {} invalid JSON", self.prefix))?;
-            return self.result(value, id).map(Some);
+    }
+
+    async fn resume(&self, last_event_id: &str, timeout: Duration) -> Result<reqwest::Response> {
+        let mut headers = self.headers.clone();
+        headers.remove(reqwest::header::CONTENT_TYPE);
+        headers.insert(
+            reqwest::header::ACCEPT,
+            reqwest::header::HeaderValue::from_static("text/event-stream"),
+        );
+        let mut request = self
+            .http
+            .get(&self.url)
+            .headers(headers)
+            .timeout(timeout)
+            .header("Last-Event-ID", last_event_id);
+        if let Some(tokens) = &self.tokens {
+            request = request.bearer_auth(&tokens.access_token);
         }
-        Err(eyre!("Upstream {} missing response", self.prefix))
+        if let Some(session) = &self.session {
+            request = request.header("Mcp-Session-Id", session);
+        }
+        if let Some(protocol) = &self.protocol {
+            request = request.header("MCP-Protocol-Version", protocol);
+        }
+        let response = request.send().await.map_err(|error| {
+            if error.is_timeout() {
+                self.timed_out()
+            } else {
+                self.dropped()
+            }
+        })?;
+        let is_stream = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(gateway::http_response_type)
+            == Some(HttpResponseType::EventStream);
+        if !response.status().is_success() || !is_stream {
+            return Err(self.dropped());
+        }
+        Ok(response)
+    }
+
+    fn dropped(&self) -> color_eyre::eyre::Report {
+        eyre!(
+            "Upstream {} stream dropped and could not be resumed",
+            self.prefix
+        )
+    }
+
+    fn timed_out(&self) -> color_eyre::eyre::Report {
+        eyre!("Upstream {} timed out", self.prefix)
     }
 
     async fn refresh(&mut self) -> Result<()> {

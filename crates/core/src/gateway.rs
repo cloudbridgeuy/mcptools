@@ -215,32 +215,6 @@ pub fn http_session_header<'a>(method: &str, value: Option<&'a str>) -> Option<&
     })
 }
 
-pub fn http_event(bytes: &[u8]) -> Option<(usize, String)> {
-    let mut start = 0;
-    let mut data = Vec::new();
-    loop {
-        let end = start
-            + bytes[start..]
-                .iter()
-                .position(|byte| matches!(byte, b'\r' | b'\n'))?;
-        let line = &bytes[start..end];
-        start = end
-            + if bytes[end] == b'\r' && bytes.get(end + 1) == Some(&b'\n') {
-                2
-            } else {
-                1
-            };
-        if line.is_empty() {
-            return Some((start, data.join("\n")));
-        }
-        if let Some(value) = line.strip_prefix(b"data:") {
-            data.push(
-                String::from_utf8_lossy(value.strip_prefix(b" ").unwrap_or(value)).into_owned(),
-            );
-        }
-    }
-}
-
 const HTTP_SECRET_MIN_CHARS: usize = 8;
 
 fn is_credential_header(name: &str) -> bool {
@@ -806,23 +780,6 @@ mod tests {
             Some(HttpResponseType::EventStream)
         );
         assert_eq!(http_response_type("text/html"), None);
-    }
-
-    #[test]
-    fn http_events_support_split_frames_and_line_endings() {
-        for ending in ["\n", "\r\n", "\r"] {
-            let event = format!(
-                ": heartbeat{ending}data: {{\"jsonrpc\":{ending}data: \"2.0\"}}{ending}{ending}"
-            );
-            assert_eq!(
-                http_event(event.as_bytes()),
-                Some((event.len(), "{\"jsonrpc\":\n\"2.0\"}".into()))
-            );
-            assert_eq!(
-                http_event(event.trim_end_matches(['\r', '\n']).as_bytes()),
-                None
-            );
-        }
     }
 
     #[test]
