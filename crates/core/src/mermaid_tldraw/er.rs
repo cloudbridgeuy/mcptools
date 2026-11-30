@@ -3,8 +3,8 @@ use std::collections::{HashMap, HashSet};
 use super::shaping::clean_route;
 use super::{
     board_point, board_route, bound_route, dashed_if, decode_html_entities, fit_multiline_shapes,
-    pair_key, path, route_label, shape_bounds, widen_narrow_boxes, Connect, Endpoint, ErEntity,
-    ErGeometry, Geo, Layout, Op, Routes, Verb,
+    pair_key, path, route_label, shape_bounds, standalone_label_warning, widen_narrow_boxes,
+    Connect, Endpoint, ErEntity, ErGeometry, Geo, Layout, Op, Routes, StandaloneReason, Verb,
 };
 
 fn format_entity_body(entity: &ErEntity) -> String {
@@ -127,7 +127,19 @@ pub(super) fn map(er: &ErGeometry, layout: &Layout) -> (Vec<Op>, Vec<String>) {
             _ => board_route(&route, layout),
         };
         if routed {
-            if self_loop {
+            if !rel_label.is_empty() {
+                warnings.push(standalone_label_warning(
+                    "relationship",
+                    &rel.id,
+                    if self_loop {
+                        StandaloneReason::SelfLoop
+                    } else if parallel {
+                        StandaloneReason::Parallel
+                    } else {
+                        StandaloneReason::PathMode
+                    },
+                ));
+            } else if self_loop {
                 warnings.push(format!(
                     "relationship {} is a self-loop; drawn as path",
                     rel.id

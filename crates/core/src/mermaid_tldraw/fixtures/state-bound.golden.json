@@ -439,6 +439,8 @@
   }
  ],
  "warnings": [
+  "edge edge7 runs parallel to another edge; its label is standalone and will not follow box drags (tldraw connect rejects bend and curve, so bound parallel arrows overlap and the edge is drawn as an unbound path)",
+  "edge edge8 runs parallel to another edge; its label is standalone and will not follow box drags (tldraw connect rejects bend and curve, so bound parallel arrows overlap and the edge is drawn as an unbound path)",
   "shape 't-n-Idle' multi-line text (~128px) exceeds box height (83px); tldraw may grow it"
  ]
 }

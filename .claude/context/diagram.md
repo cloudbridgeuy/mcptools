@@ -176,6 +176,8 @@ Flowchart arrows start with empty text. A follow-up `place` sets native arrow te
 
 So parallel edges, self-loops, `routes=path` edges and crowded edges keep the standalone `et` label, and `warnings` carries one entry per such edge ("edge ID ... label is standalone and will not follow box drags (reason)"). A labelled self-loop gets one merged entry in place of the plain "drawn as path" entry.
 
+**State and ER diagrams (GUZ-1973)**. State edges and ER relationships get the same per-edge warning when a label is drawn standalone: parallel edges, self-loops and `routes=path` routes. State uses "edge ID ...", ER uses "relationship ID ...". Edges without a label keep the plain "drawn as path" self-loop entry. State and ER have no crowded case: a straight bound edge always keeps its native label. Class diagrams share the gap (standalone labels, no warning) and are not covered yet.
+
 Sequence output: lifeline segments with gaps at activation bars, activations, participant heads, notes, loop/alt frames with titles moved clear of lifelines and bars, self-messages as a path plus arrowhead, and every message label placed above its arrow after all shapes.
 
 **HTML entity decoding (GUZ-1945, GUZ-1953)** runs once in `crates/core` for all five diagram kinds. It handles named entities (`&lt;`, `&gt;`, `&amp;`, `&quot;`, `&apos;`, `&nbsp;`, `&laquo;`, `&raquo;`) and decimal and hexadecimal numeric entities.

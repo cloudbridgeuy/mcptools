@@ -2,8 +2,9 @@ use std::collections::HashMap;
 
 use super::shaping::clean_route;
 use super::{
-    decode_html_entities, group_frame_ops, pair_key, path, routed_arrow_ops, Bounds, Color,
-    Connect, Dash, Endpoint, Geo, Layout, Op, Routes, StateGeometry, Verb,
+    decode_html_entities, group_frame_ops, pair_key, path, routed_arrow_ops,
+    standalone_label_warning, Bounds, Color, Connect, Dash, Endpoint, Geo, Layout, Op, Routes,
+    StandaloneReason, StateGeometry, Verb,
 };
 
 #[derive(Clone, Copy)]
@@ -143,7 +144,19 @@ pub(super) fn map(state: &StateGeometry, layout: &Layout) -> (Vec<Op>, Vec<Strin
             .unwrap_or(0)
             > 1;
         if (layout.options.routes == Routes::Path || parallel || self_loop) && route.len() > 2 {
-            if self_loop {
+            if !edge_label.is_empty() {
+                warnings.push(standalone_label_warning(
+                    "edge",
+                    &edge.id,
+                    if self_loop {
+                        StandaloneReason::SelfLoop
+                    } else if parallel {
+                        StandaloneReason::Parallel
+                    } else {
+                        StandaloneReason::PathMode
+                    },
+                ));
+            } else if self_loop {
                 warnings.push(format!("edge {} is a self-loop; drawn as path", edge.id));
             }
             ops.extend(routed_arrow_ops(

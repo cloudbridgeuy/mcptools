@@ -663,6 +663,26 @@ pub(crate) fn group_frame_ops(group: &FlowGroup, layout: &Layout) -> [Op; 2] {
     ]
 }
 
+pub(crate) enum StandaloneReason {
+    SelfLoop,
+    Parallel,
+    PathMode,
+}
+
+pub(crate) fn standalone_label_warning(noun: &str, id: &str, reason: StandaloneReason) -> String {
+    match reason {
+        StandaloneReason::SelfLoop => format!(
+            "{noun} {id} is a self-loop; drawn as path; its label is standalone and will not follow box drags (a bound self-loop arrow has zero length in tldraw, so the loop is drawn as an unbound path)"
+        ),
+        StandaloneReason::Parallel => format!(
+            "{noun} {id} runs parallel to another {noun}; its label is standalone and will not follow box drags (tldraw connect rejects bend and curve, so bound parallel arrows overlap and the {noun} is drawn as an unbound path)"
+        ),
+        StandaloneReason::PathMode => format!(
+            "{noun} {id} label is standalone and will not follow box drags (routes=path draws unbound paths)"
+        ),
+    }
+}
+
 pub(crate) fn routed_arrow_ops(
     edge_id: &str,
     edge_label: &str,
