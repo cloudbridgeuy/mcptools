@@ -48,6 +48,7 @@ pub struct Extent {
 #[derive(Debug, Clone, Default)]
 pub struct Plan {
     pub ops: Vec<Op>,
+    pub attach_ops: Vec<ArrowLabel>,
     pub shape_ids: Vec<String>,
     pub bounds: Extent,
     pub warnings: Vec<String>,
@@ -845,8 +846,9 @@ pub fn validate(args: MermaidToTldrawArgs) -> Result<Request, String> {
 
 pub fn plan(geometry: &Geometry, options: &Options) -> Plan {
     let layout = Layout { options };
+    let mut attach_ops = Vec::new();
     let (mut ops, mut warnings) = match geometry {
-        Geometry::Flowchart(flow) => flow::map(flow, &layout),
+        Geometry::Flowchart(flow) => flow::map(flow, &layout, &mut attach_ops),
         Geometry::Sequence(sequence) => sequence::map(sequence, &layout),
         Geometry::State(state) => state::map(state, &layout),
         Geometry::Class(class) => class::map(class, &layout),
@@ -884,6 +886,7 @@ pub fn plan(geometry: &Geometry, options: &Options) -> Plan {
     let bounds = extent(&ops);
     Plan {
         ops,
+        attach_ops,
         shape_ids,
         bounds,
         warnings: all,
@@ -939,6 +942,6 @@ fn extent(ops: &[Op]) -> Extent {
     }
 }
 
-pub fn batches(ops: &[Op], limit: usize) -> Vec<&[Op]> {
+pub fn batches<T>(ops: &[T], limit: usize) -> Vec<&[T]> {
     ops.chunks(limit.max(1)).collect()
 }

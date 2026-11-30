@@ -361,32 +361,10 @@
    "to": "t-n-deny"
   },
   {
-   "at": {
-    "x": 932,
-    "y": 659
-   },
-   "id": "t-et-L_auth_deny_0",
-   "kind": "label",
-   "op": "add",
-   "size": "s",
-   "text": "no"
-  },
-  {
    "op": "connect",
    "id": "t-e-L_auth_parse_0",
    "from": "t-n-auth",
    "to": "t-n-parse"
-  },
-  {
-   "at": {
-    "x": 588,
-    "y": 472
-   },
-   "id": "t-et-L_auth_parse_0",
-   "kind": "label",
-   "op": "add",
-   "size": "s",
-   "text": "yes"
   },
   {
    "op": "connect",
@@ -498,17 +476,6 @@
    "from": "t-n-kind",
    "to": "t-n-unsupported",
    "dash": "dashed"
-  },
-  {
-   "at": {
-    "x": 698,
-    "y": 1034
-   },
-   "id": "t-et-L_kind_unsupported_0",
-   "kind": "label",
-   "op": "add",
-   "size": "s",
-   "text": "other"
   },
   {
    "op": "connect",
@@ -652,17 +619,6 @@
    "to": "t-n-apply"
   },
   {
-   "at": {
-    "x": 671,
-    "y": 2480
-   },
-   "id": "t-et-L_board_apply_0",
-   "kind": "label",
-   "op": "add",
-   "size": "s",
-   "text": "yes"
-  },
-  {
    "op": "connect",
    "id": "t-e-L_apply_info_0",
    "from": "t-n-apply",
@@ -687,17 +643,6 @@
    "to": "t-n-fix"
   },
   {
-   "at": {
-    "x": 584,
-    "y": 3164
-   },
-   "id": "t-et-L_good_fix_0",
-   "kind": "label",
-   "op": "add",
-   "size": "s",
-   "text": "no"
-  },
-  {
    "op": "connect",
    "id": "t-e-L_fix_map_0",
    "from": "t-n-fix",
@@ -710,17 +655,6 @@
    "to": "t-n-done"
   },
   {
-   "at": {
-    "x": 701,
-    "y": 3210
-   },
-   "id": "t-et-L_good_done_0",
-   "kind": "label",
-   "op": "add",
-   "size": "s",
-   "text": "yes"
-  },
-  {
    "op": "connect",
    "id": "t-e-L_deny_log_0",
    "from": "t-n-deny",
@@ -731,6 +665,36 @@
    "id": "t-e-L_unsupported_log_0",
    "from": "t-n-unsupported",
    "to": "t-n-log"
+  },
+  {
+   "op": "place",
+   "subject": "shape:t-e-L_auth_deny_0",
+   "text": "no"
+  },
+  {
+   "op": "place",
+   "subject": "shape:t-e-L_auth_parse_0",
+   "text": "yes"
+  },
+  {
+   "op": "place",
+   "subject": "shape:t-e-L_kind_unsupported_0",
+   "text": "other"
+  },
+  {
+   "op": "place",
+   "subject": "shape:t-e-L_board_apply_0",
+   "text": "yes"
+  },
+  {
+   "op": "place",
+   "subject": "shape:t-e-L_good_fix_0",
+   "text": "no"
+  },
+  {
+   "op": "place",
+   "subject": "shape:t-e-L_good_done_0",
+   "text": "yes"
   }
  ],
  "warnings": [

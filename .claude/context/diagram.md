@@ -142,11 +142,11 @@ Daemon saves serialize revision checks and replacements with each other, not
 with external writers. Use one writer per plan; atomic rename prevents partial
 JSON, not lost updates across processes or mixed files after an I/O failure.
 
-## mermaid_to_tldraw (GUZ-1931, GUZ-1942, GUZ-1945, GUZ-1947, GUZ-1953, GUZ-1958)
+## mermaid_to_tldraw (GUZ-1931, GUZ-1942, GUZ-1945, GUZ-1947, GUZ-1953, GUZ-1958, GUZ-1960)
 
 `mermaid_to_tldraw {boardId, source, origin?, scale?, routes?, prefix?}` renders Mermaid `flowchart`/`graph`, `sequenceDiagram`, `stateDiagram`/`stateDiagram-v2`, `classDiagram` or `erDiagram` source in headless Chrome (bundled Mermaid 11.12.0), reads node, edge, lifeline and frame geometry, maps it to tldraw `apply_ops` and applies it through the gateway `tldraw_apply_ops`. It needs `allowWrites` and a visible tldraw board tab. Other diagram types return an `unsupported diagram type` error. It never takes a screenshot; above about 200 shapes `tldraw_get_cluster_screenshot` fails, so screenshot smaller clusters.
 
-Returns `{batchIds, ops, shapeIds, bounds, warnings}`.
+Returns `{batchIds, ops, shapeIds, bounds, warnings}`. `ops` includes label updates. `shapeIds` contains created shapes.
 
 | Argument | Meaning |
 |----------|---------|
@@ -155,15 +155,18 @@ Returns `{batchIds, ops, shapeIds, bounds, warnings}`.
 | `routes` | `bound` (default): arrows bound to shapes. `path`: Mermaid's own routes drawn as paths |
 | `prefix` | Shape id prefix, default a hash of the source; drawing the same prefix twice on one board collides ids |
 
-Op limit: `[mcp].mermaid_op_limit` in config.toml, overridden by `MCPTOOLS_MERMAID_OP_LIMIT`, default 200. Non-positive or non-numeric env values are ignored. A plan above the limit splits into batches; each batch gets its own `batchKey` under one `runId`. Ids are stable across batches, so later batches reference earlier shapes. A rejected batch stops the run with `rejected batch N after M applied`; earlier batches stay applied.
+Op limit: `[mcp].mermaid_op_limit` in config.toml, overridden by `MCPTOOLS_MERMAID_OP_LIMIT`, default 200. Non-positive or non-numeric env values are ignored. Creation and label updates use separate batches under one `runId`. Each batch has its own `batchKey` and respects the limit. The gateway sends label updates after all creation batches succeed. A batch error stops the run with `rejected batch N after M applied`. Earlier batches stay applied.
 
-`apply_ops` field names used (tldraw rejects a whole batch when one op is invalid):
+`apply_ops` fields used by the renderer. Schema errors reject the batch. A valid batch can report errors for individual operations.
 
 - `add`: `kind` (`shape`|`label`), `id`, `geo`, `at {x,y}`, `w`, `h`, `size`, `text`, `color`, `dash`.
 - `path`: `id`, `points [{x,y}]`, `dash`, `color`.
 - `connect`: `id`, `from`/`to` (shape id or `{point:{x,y}}`), `text`, `dash`.
+- `place`: `subject` (existing arrow shape ID) and `text`.
 - Accepted geos: `rectangle`, `ellipse`, `diamond`, `hexagon`, `cloud`. Mermaid shapes with no match (stadium, parallelogram, trapezoid, cylinder and others) draw as `rectangle` or `ellipse`, with one entry per shape kind in `warnings`.
-- `connect` rejects `bend`, `curve` and `labelPosition`. Straight arrows stay bound. Bent routes for parallel edges, self-loops and `path` mode use a `path` and a point-to-point `connect` for the arrowhead. Flow edge labels are standalone. Placement uses the rendered route or fitted endpoints, checks nearby parallel shafts, and keeps labels within the smallest subgraph that contains both endpoints and the shaft when space allows.
+- `connect` rejects `bend`, `curve` and `labelPosition`. Straight arrows stay bound. Bent routes for parallel edges, self-loops and `path` mode use a `path` and a point-to-point `connect` for the arrowhead.
+
+Flowchart arrows start with empty text. A follow-up `place` sets native arrow text at the default midpoint. tldraw cuts a gap in the shaft beneath the label, which moves with the arrow. `place` rejects `labelPosition`. The core tests clearance from the endpoints, boxes and existing labels, and checks that the estimated label fits in the smallest frame containing the edge. Routed paths, parallel edges and labels that fail the midpoint checks use the GUZ-1958 standalone placement. That placement checks nearby parallel shafts and fits the label in the frame when space allows. The live path example uses standalone labels for `Validate payload` and `Retry` because each edge has a separate path and arrowhead.
 
 Sequence output: lifeline segments with gaps at activation bars, activations, participant heads, notes, loop/alt frames with titles moved clear of lifelines and bars, self-messages as a path plus arrowhead, and every message label placed above its arrow after all shapes.
 

@@ -12,6 +12,7 @@ pub enum Verb {
     Add,
     Path,
     Connect,
+    Place,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -109,6 +110,13 @@ pub struct Connect {
     pub text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dash: Option<Dash>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ArrowLabel {
+    pub(super) op: Verb,
+    pub subject: String,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

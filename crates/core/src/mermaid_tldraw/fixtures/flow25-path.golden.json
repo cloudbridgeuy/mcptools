@@ -956,17 +956,6 @@
    "to": "t-n-fix"
   },
   {
-   "at": {
-    "x": 584,
-    "y": 3164
-   },
-   "id": "t-et-L_good_fix_0",
-   "kind": "label",
-   "op": "add",
-   "size": "s",
-   "text": "no"
-  },
-  {
    "op": "path",
    "id": "t-r-L_fix_map_0",
    "points": [
@@ -1116,6 +1105,11 @@
      "y": 1237
     }
    }
+  },
+  {
+   "op": "place",
+   "subject": "shape:t-e-L_good_fix_0",
+   "text": "no"
   }
  ],
  "warnings": [

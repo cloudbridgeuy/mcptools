@@ -51,18 +51,13 @@ fn batch_id() -> String {
 }
 
 fn apply_failed(result: &Value) -> Option<String> {
-    result
-        .get("isError")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-        .then(|| {
-            result["content"]
-                .as_array()
-                .and_then(|content| content.first())
-                .and_then(|item| item["text"].as_str())
-                .unwrap_or("tldraw_apply_ops failed")
-                .to_string()
-        })
+    let text = result["content"][0]["text"].as_str();
+    if result["isError"].as_bool() == Some(true) {
+        return Some(text.unwrap_or("tldraw_apply_ops failed").to_string());
+    }
+    let receipt: Value = serde_json::from_str(text?).ok()?;
+    let errors = receipt["errors"].as_array()?;
+    (!errors.is_empty()).then(|| receipt["errors"].to_string())
 }
 
 pub async fn run(request: Request, limit: usize) -> Result<MermaidToTldrawOutput> {
@@ -71,11 +66,17 @@ pub async fn run(request: Request, limit: usize) -> Result<MermaidToTldrawOutput
     let planned = plan(&geometry, &request.options);
     let run_id = format!("{}-{}", request.options.prefix, batch_id());
     let mut batch_ids = Vec::new();
-    for (index, chunk) in batches(&planned.ops, limit).into_iter().enumerate() {
+    let create = batches(&planned.ops, limit)
+        .into_iter()
+        .map(|ops| json!(ops));
+    let attach = batches(&planned.attach_ops, limit)
+        .into_iter()
+        .map(|ops| json!(ops));
+    for (index, ops) in create.chain(attach).enumerate() {
         let id = batch_id();
         let arguments = json!({
             "boardId": request.board_id,
-            "ops": chunk,
+            "ops": ops,
             "runId": run_id,
             "batchKey": id,
         });
@@ -90,7 +91,7 @@ pub async fn run(request: Request, limit: usize) -> Result<MermaidToTldrawOutput
     }
     Ok(MermaidToTldrawOutput {
         batch_ids,
-        ops: planned.ops.len(),
+        ops: planned.ops.len() + planned.attach_ops.len(),
         shape_ids: planned.shape_ids,
         bounds: planned.bounds,
         warnings: planned.warnings,
@@ -101,6 +102,17 @@ pub async fn run(request: Request, limit: usize) -> Result<MermaidToTldrawOutput
 mod tests {
     use super::*;
     use mcptools_core::mermaid_tldraw::{Options, Point, Routes};
+
+    #[test]
+    fn partially_applied_batch_blocks_follow_up() {
+        let result = json!({
+            "content": [{"type": "text", "text": "{\"applied\":1,\"errors\":[\"missing shape\"]}"}],
+        });
+        assert_eq!(
+            apply_failed(&result).as_deref(),
+            Some("[\"missing shape\"]")
+        );
+    }
 
     #[test]
     fn real_chrome_mermaid_extract_state_class_and_er() {
@@ -203,10 +215,17 @@ mod tests {
             "A -->|\"Edge &lt;&gt;&amp;&#39;&quot;\"| B\n",
         ))
         .expect("flow extract");
-        let ops: Vec<Value> = plan(&flow, &options)
+        let planned = plan(&flow, &options);
+        let ops: Vec<Value> = planned
             .ops
             .iter()
             .map(|op| serde_json::to_value(op).expect("op json"))
+            .chain(
+                planned
+                    .attach_ops
+                    .iter()
+                    .map(|op| serde_json::to_value(op).expect("attachment op json")),
+            )
             .collect();
         for expected in ["Group <>&'\"", "Node <>&'\"", "Edge <>&'\""] {
             assert!(

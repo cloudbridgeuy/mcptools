@@ -31,6 +31,11 @@ fn ops_json(plan: &Plan) -> Vec<Value> {
     plan.ops
         .iter()
         .map(|op| serde_json::to_value(op).expect("op json"))
+        .chain(
+            plan.attach_ops
+                .iter()
+                .map(|op| serde_json::to_value(op).expect("attachment op json")),
+        )
         .collect()
 }
 
@@ -1098,6 +1103,52 @@ fn parallel_flow_labels_clear_both_routes_inside_frame() {
 }
 
 #[test]
+fn bound_flow_edge_label_is_attached_in_a_follow_up_batch() {
+    let mut fixture: Value =
+        serde_json::from_str(include_str!("fixtures/flow-entities.json")).unwrap();
+    fixture["edges"][0]["label"] = json!("Continue");
+    fixture["groups"][0]["title"] = json!("Group");
+    let geometry: Geometry = serde_json::from_value(fixture).unwrap();
+    let plan = plan(&geometry, &compact_options(Routes::Bound));
+    let ops = ops_json(&plan);
+    let arrow = by_id(&ops, "t-e-e");
+    assert_eq!(arrow["from"], "t-n-A");
+    assert_eq!(arrow["to"], "t-n-B");
+    assert!(arrow.get("text").is_none());
+    assert_eq!(plan.attach_ops.len(), 1);
+    assert_eq!(
+        serde_json::to_value(&plan.attach_ops[0]).unwrap(),
+        json!({"op": "place", "subject": "shape:t-e-e", "text": "Continue"})
+    );
+    assert!(ops.iter().all(|op| op["id"] != "t-et-e"));
+}
+
+#[test]
+fn bound_flow_midpoint_outside_frame_uses_standalone_label() {
+    let mut fixture: Value =
+        serde_json::from_str(include_str!("fixtures/flow-entities.json")).unwrap();
+    fixture["edges"][0]["label"] = json!("Continue");
+    fixture["groups"][0]["title"] = json!("Group");
+    fixture["groups"][0]["y"] = json!(14);
+    let geometry: Geometry = serde_json::from_value(fixture).unwrap();
+    let plan = plan(&geometry, &compact_options(Routes::Bound));
+    let ops = ops_json(&plan);
+    assert!(plan.attach_ops.is_empty());
+    assert!(by_id(&ops, "t-e-e").get("text").is_none());
+    let label = by_id(&ops, "t-et-e");
+    let frame = by_id(&ops, "t-g-G");
+    assert_eq!(label["text"], "Continue");
+    let top = label["at"]["y"].as_i64().unwrap();
+    let frame_top = frame["at"]["y"].as_i64().unwrap();
+    assert!(top >= frame_top && top + 24 <= frame_top + frame["h"].as_i64().unwrap());
+    assert_label_clears_route(
+        &plan,
+        "t-et-e",
+        &[(Board { x: 135, y: 20 }, Board { x: 286, y: 20 })],
+    );
+}
+
+#[test]
 fn flow_remote_hint_label_stays_inside_frame() {
     let mut remote: Value =
         serde_json::from_str(include_str!("fixtures/flow-entities.json")).unwrap();
@@ -1153,6 +1204,7 @@ fn flow_edge_labels_clear_and_stay_near_their_shaft_inside_frame() {
             })
             .expect("arrow");
         assert!(arrow.text.is_none());
+        assert!(plan.attach_ops.is_empty());
         let segments = if routes == Routes::Bound {
             assert!(matches!(&arrow.from, Endpoint::Shape(id) if id == "t-n-A"));
             assert!(matches!(&arrow.to, Endpoint::Shape(id) if id == "t-n-B"));

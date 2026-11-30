@@ -3,8 +3,9 @@ use std::collections::HashMap;
 use super::shaping::clean_route;
 use super::{
     arrow_between_points, board_point, board_route, bound_route, dashed_if, decode_html_entities,
-    group_frame_ops, path, route_label_in_frame, shape_bounds, widen_narrow_boxes, Connect, Dash,
-    Endpoint, FlowEdge, FlowGeometry, Geo, LabelPlacement, Layout, Op, Point, Routes, Verb,
+    group_frame_ops, path, rects_overlap, round, route_label_in_frame, shape_bounds, text_height,
+    text_width, widen_narrow_boxes, ArrowLabel, Connect, Dash, Endpoint, FlowEdge, FlowGeometry,
+    Geo, LabelPlacement, Layout, Op, Point, Rect, Routes, Verb,
 };
 
 #[derive(Clone, Copy)]
@@ -46,7 +47,11 @@ fn geo_name(geo: Geo) -> &'static str {
     }
 }
 
-pub(super) fn map(flow: &FlowGeometry, layout: &Layout) -> (Vec<Op>, Vec<String>) {
+pub(super) fn map(
+    flow: &FlowGeometry,
+    layout: &Layout,
+    attach_ops: &mut Vec<ArrowLabel>,
+) -> (Vec<Op>, Vec<String>) {
     let mut ops = Vec::new();
     let mut warnings = Vec::new();
     let mut anchors: HashMap<&str, Anchor> = flow
@@ -147,6 +152,17 @@ pub(super) fn map(flow: &FlowGeometry, layout: &Layout) -> (Vec<Op>, Vec<String>
                     .then_some(frame)
                 })
                 .min_by_key(|frame| frame.w.saturating_mul(frame.h));
+            if !routed
+                && !parallel
+                && arrow_label_fits(&text, shaft[0], shaft[1], frame, &endpoints, &ops)
+            {
+                attach_ops.push(ArrowLabel {
+                    op: Verb::Place,
+                    subject: format!("shape:{}", layout.id("e", &edge.id)),
+                    text,
+                });
+                continue;
+            }
             let sibling_routes: Vec<_> = if parallel {
                 flow.edges
                     .iter()
@@ -183,6 +199,54 @@ pub(super) fn map(flow: &FlowGeometry, layout: &Layout) -> (Vec<Op>, Vec<String>
         }
     }
     (ops, warnings)
+}
+
+fn arrow_label_fits(
+    text: &str,
+    from: Point,
+    to: Point,
+    frame: Option<Rect>,
+    endpoints: &[Rect],
+    obstacles: &[Op],
+) -> bool {
+    let dx = (to.x - from.x).abs();
+    let dy = (to.y - from.y).abs();
+    let length = dx.hypot(dy);
+    let w = text_width(text).ceil() as i64 + 8;
+    let h = text_height(text) + 8;
+    let shaft_clearance = 16.0;
+    if length <= shaft_clearance
+        || (w as f64 / dx).min(h as f64 / dy) > 1.0 - shaft_clearance / length
+    {
+        return false;
+    }
+    let label = Rect {
+        x: round((from.x + to.x - w as f64) / 2.0),
+        y: round((from.y + to.y - h as f64) / 2.0),
+        w,
+        h,
+    };
+    frame.is_none_or(|r| {
+        label.x >= r.x && label.y >= r.y && label.x + w <= r.x + r.w && label.y + h <= r.y + r.h
+    }) && !endpoints.iter().any(|r| rects_overlap(label, *r))
+        && !obstacles.iter().any(|op| {
+            let bounds = match op {
+                Op::Shape(shape) if shape.dash.is_none() => Rect {
+                    x: shape.at.x,
+                    y: shape.at.y,
+                    w: shape.w,
+                    h: shape.h,
+                },
+                Op::Label(text) => Rect {
+                    x: text.at.x,
+                    y: text.at.y,
+                    w: text_width(&text.text).ceil() as i64,
+                    h: text_height(&text.text),
+                },
+                _ => return false,
+            };
+            rects_overlap(label, bounds)
+        })
 }
 
 fn routed_edge(edge: &FlowEdge, route: &[Point], layout: &Layout, dash: Option<Dash>) -> Vec<Op> {
