@@ -1120,6 +1120,14 @@
   "shape 'cylinder' drawn as rectangle",
   "shape 'lean_left' drawn as rectangle",
   "shape 'trapezoid' drawn as rectangle",
-  "shape 'inv_trapezoid' drawn as rectangle"
+  "shape 'inv_trapezoid' drawn as rectangle",
+  "edge L_auth_deny_0 label is standalone and will not follow box drags (routes=path draws unbound paths)",
+  "edge L_auth_parse_0 label is standalone and will not follow box drags (routes=path draws unbound paths)",
+  "edge L_kind_render_0 runs parallel to another edge; its label is standalone and will not follow box drags (tldraw connect rejects bend and curve, so bound parallel arrows overlap and the edge is drawn as an unbound path)",
+  "edge L_kind_render_2 runs parallel to another edge; its label is standalone and will not follow box drags (tldraw connect rejects bend and curve, so bound parallel arrows overlap and the edge is drawn as an unbound path)",
+  "edge L_kind_unsupported_0 label is standalone and will not follow box drags (routes=path draws unbound paths)",
+  "edge L_board_ask_0 runs parallel to another edge; its label is standalone and will not follow box drags (tldraw connect rejects bend and curve, so bound parallel arrows overlap and the edge is drawn as an unbound path)",
+  "edge L_board_apply_0 label is standalone and will not follow box drags (routes=path draws unbound paths)",
+  "edge L_good_done_0 label is standalone and will not follow box drags (routes=path draws unbound paths)"
  ]
 }

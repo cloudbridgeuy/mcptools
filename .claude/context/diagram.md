@@ -168,6 +168,14 @@ Op limit: `[mcp].mermaid_op_limit` in config.toml, overridden by `MCPTOOLS_MERMA
 
 Flowchart arrows start with empty text. A follow-up `place` sets native arrow text at the default midpoint. tldraw cuts a gap in the shaft beneath the label, which moves with the arrow. `place` rejects `labelPosition`. The core tests clearance from the endpoints, boxes and existing labels, and checks that the estimated label fits in the smallest frame containing the edge. Routed paths, parallel edges and labels that fail the midpoint checks use the GUZ-1958 standalone placement. That placement checks nearby parallel shafts and fits the label in the frame when space allows. The live path example uses standalone labels for `Validate payload` and `Retry` because each edge has a separate path and arrowhead.
 
+**Labels that cannot follow a box drag (GUZ-1972)**. Live check on a test board (tldraw MCP, bound `connect` plus `place` text):
+- Bound arrows carry native text and follow box drags.
+- Parallel and antiparallel bound arrows between the same two boxes draw on top of each other (`bend`, `curve` and anchors are rejected by `connect`, and `bend` by `place` and `restyle`), so their labels collide.
+- A bound self-loop (`connect` from a shape to itself) has zero length: no loop, and the label lands on the box.
+- A bound arrow between boxes only 30 px apart takes native text, but tldraw wraps it into a tall column over both boxes.
+
+So parallel edges, self-loops, `routes=path` edges and crowded edges keep the standalone `et` label, and `warnings` carries one entry per such edge ("edge ID ... label is standalone and will not follow box drags (reason)"). A labelled self-loop gets one merged entry in place of the plain "drawn as path" entry.
+
 Sequence output: lifeline segments with gaps at activation bars, activations, participant heads, notes, loop/alt frames with titles moved clear of lifelines and bars, self-messages as a path plus arrowhead, and every message label placed above its arrow after all shapes.
 
 **HTML entity decoding (GUZ-1945, GUZ-1953)** runs once in `crates/core` for all five diagram kinds. It handles named entities (`&lt;`, `&gt;`, `&amp;`, `&quot;`, `&apos;`, `&nbsp;`, `&laquo;`, `&raquo;`) and decimal and hexadecimal numeric entities.

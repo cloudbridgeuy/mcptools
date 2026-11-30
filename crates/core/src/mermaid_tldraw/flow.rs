@@ -105,7 +105,7 @@ pub(super) fn map(
         let from_id = layout.id(from.kind(), &edge.from);
         let to_id = layout.id(to.kind(), &edge.to);
         if routed {
-            if self_loop {
+            if self_loop && text.is_empty() {
                 warnings.push(format!("edge {} is a self-loop; drawn as path", edge.id));
             }
             ops.extend(routed_edge(edge, &route, layout, dash));
@@ -181,6 +181,18 @@ pub(super) fn map(
             } else {
                 Vec::new()
             };
+            warnings.push(standalone_label_warning(
+                edge,
+                if self_loop {
+                    StandaloneReason::SelfLoop
+                } else if parallel {
+                    StandaloneReason::Parallel
+                } else if routed {
+                    StandaloneReason::PathMode
+                } else {
+                    StandaloneReason::Crowded
+                },
+            ));
             ops.push(route_label_in_frame(
                 layout.id("et", &edge.id),
                 &text,
@@ -199,6 +211,31 @@ pub(super) fn map(
         }
     }
     (ops, warnings)
+}
+
+enum StandaloneReason {
+    SelfLoop,
+    Parallel,
+    PathMode,
+    Crowded,
+}
+
+fn standalone_label_warning(edge: &FlowEdge, reason: StandaloneReason) -> String {
+    let id = &edge.id;
+    match reason {
+        StandaloneReason::SelfLoop => format!(
+            "edge {id} is a self-loop; drawn as path; its label is standalone and will not follow box drags (a bound self-loop arrow has zero length in tldraw, so the loop is drawn as an unbound path)"
+        ),
+        StandaloneReason::Parallel => format!(
+            "edge {id} runs parallel to another edge; its label is standalone and will not follow box drags (tldraw connect rejects bend and curve, so bound parallel arrows overlap and the edge is drawn as an unbound path)"
+        ),
+        StandaloneReason::PathMode => format!(
+            "edge {id} label is standalone and will not follow box drags (routes=path draws unbound paths)"
+        ),
+        StandaloneReason::Crowded => format!(
+            "edge {id} label is standalone and will not follow box drags (no clear space at the arrow midpoint)"
+        ),
+    }
 }
 
 fn arrow_label_fits(

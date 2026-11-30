@@ -705,6 +705,9 @@
   "shape 'cylinder' drawn as rectangle",
   "shape 'lean_left' drawn as rectangle",
   "shape 'trapezoid' drawn as rectangle",
-  "shape 'inv_trapezoid' drawn as rectangle"
+  "shape 'inv_trapezoid' drawn as rectangle",
+  "edge L_kind_render_0 runs parallel to another edge; its label is standalone and will not follow box drags (tldraw connect rejects bend and curve, so bound parallel arrows overlap and the edge is drawn as an unbound path)",
+  "edge L_kind_render_2 runs parallel to another edge; its label is standalone and will not follow box drags (tldraw connect rejects bend and curve, so bound parallel arrows overlap and the edge is drawn as an unbound path)",
+  "edge L_board_ask_0 runs parallel to another edge; its label is standalone and will not follow box drags (tldraw connect rejects bend and curve, so bound parallel arrows overlap and the edge is drawn as an unbound path)"
  ]
 }
