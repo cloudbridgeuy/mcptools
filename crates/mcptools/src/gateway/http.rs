@@ -257,7 +257,7 @@ impl Client {
     }
 
     async fn follow_stream(
-        &self,
+        &mut self,
         mut response: reqwest::Response,
         id: u64,
         timeout: Duration,
@@ -278,11 +278,7 @@ impl Client {
                 }
             };
             tokio::time::sleep(delay.min(deadline.saturating_duration_since(Instant::now()))).await;
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(self.timed_out());
-            }
-            response = self.resume(&last_event_id, remaining).await?;
+            response = self.resume(&last_event_id, deadline).await?;
         }
     }
 
@@ -315,35 +311,43 @@ impl Client {
         }
     }
 
-    async fn resume(&self, last_event_id: &str, timeout: Duration) -> Result<reqwest::Response> {
-        let mut headers = self.headers.clone();
-        headers.remove(reqwest::header::CONTENT_TYPE);
-        headers.insert(
-            reqwest::header::ACCEPT,
-            reqwest::header::HeaderValue::from_static("text/event-stream"),
-        );
-        let mut request = self
-            .http
-            .get(&self.url)
-            .headers(headers)
-            .timeout(timeout)
-            .header("Last-Event-ID", last_event_id);
-        if let Some(tokens) = &self.tokens {
-            request = request.bearer_auth(&tokens.access_token);
-        }
-        if let Some(session) = &self.session {
-            request = request.header("Mcp-Session-Id", session);
-        }
-        if let Some(protocol) = &self.protocol {
-            request = request.header("MCP-Protocol-Version", protocol);
-        }
-        let response = request.send().await.map_err(|error| {
-            if error.is_timeout() {
-                self.timed_out()
-            } else {
-                self.dropped()
+    async fn resume(
+        &mut self,
+        last_event_id: &str,
+        deadline: Instant,
+    ) -> Result<reqwest::Response> {
+        let mut refreshed = false;
+        match oauth::refresh_action(self.tokens.as_ref(), super::oauth::now(), None, false) {
+            RefreshAction::Refresh => {
+                self.refresh_before(deadline).await?;
+                refreshed = true;
             }
-        })?;
+            RefreshAction::Login => return Err(super::oauth::login_error(&self.upstream)),
+            RefreshAction::Send => {}
+        }
+        let mut response = self.send_resume(last_event_id, deadline).await?;
+        match oauth::refresh_action(
+            self.tokens.as_ref(),
+            super::oauth::now(),
+            Some(response.status().as_u16()),
+            refreshed,
+        ) {
+            RefreshAction::Refresh => {
+                self.refresh_before(deadline).await?;
+                response = self.send_resume(last_event_id, deadline).await?;
+                if oauth::refresh_action(
+                    self.tokens.as_ref(),
+                    super::oauth::now(),
+                    Some(response.status().as_u16()),
+                    true,
+                ) == RefreshAction::Login
+                {
+                    return Err(super::oauth::login_error(&self.upstream));
+                }
+            }
+            RefreshAction::Login => return Err(super::oauth::login_error(&self.upstream)),
+            RefreshAction::Send => {}
+        }
         let is_stream = response
             .headers()
             .get(reqwest::header::CONTENT_TYPE)
@@ -354,6 +358,52 @@ impl Client {
             return Err(self.dropped());
         }
         Ok(response)
+    }
+
+    async fn refresh_before(&mut self, deadline: Instant) -> Result<()> {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        tokio::time::timeout(remaining, self.refresh())
+            .await
+            .map_err(|_| self.timed_out())?
+    }
+
+    async fn send_resume(
+        &self,
+        last_event_id: &str,
+        deadline: Instant,
+    ) -> Result<reqwest::Response> {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(self.timed_out());
+        }
+        let mut headers = self.headers.clone();
+        headers.remove(reqwest::header::CONTENT_TYPE);
+        headers.insert(
+            reqwest::header::ACCEPT,
+            reqwest::header::HeaderValue::from_static("text/event-stream"),
+        );
+        let mut request = self
+            .http
+            .get(&self.url)
+            .headers(headers)
+            .timeout(remaining)
+            .header("Last-Event-ID", last_event_id);
+        if let Some(tokens) = &self.tokens {
+            request = request.bearer_auth(&tokens.access_token);
+        }
+        if let Some(session) = &self.session {
+            request = request.header("Mcp-Session-Id", session);
+        }
+        if let Some(protocol) = &self.protocol {
+            request = request.header("MCP-Protocol-Version", protocol);
+        }
+        request.send().await.map_err(|error| {
+            if error.is_timeout() {
+                self.timed_out()
+            } else {
+                self.dropped()
+            }
+        })
     }
 
     fn dropped(&self) -> color_eyre::eyre::Report {

@@ -133,6 +133,13 @@ answer to the GET (for example 405), a failed GET, or an exhausted budget fails 
 and the budget are pure code in `crates/core/src/sse.rs`; the GET is in
 `crates/mcptools/src/gateway/http.rs`.
 
+OAuth upstreams refresh on resume with the same `refresh_action` decision as the first
+request. An already-expired token is refreshed before the GET. A 401 on the GET refreshes
+once and retries the same GET with the new token (no extra resume budget used). A failed
+refresh or a second 401 fails with the `OAuth authentication failed for <name>` error that
+names `gateway_status` and `gateway_login`, not "stream dropped". At most one refresh per
+resume. Refresh time counts against the per-call deadline (`Upstream <name> timed out`).
+
 HTTP tool results are redacted for credential headers: `Authorization`,
 `Proxy-Authorization`, `Cookie`, or any name containing `token`, `key`,
 `secret`, `password` or `auth` (case-insensitive). The full value is redacted,
