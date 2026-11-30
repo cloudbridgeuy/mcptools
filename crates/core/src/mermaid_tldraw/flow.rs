@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 
-use super::shaping::{clean_route, longest_segment_midpoint};
+use super::shaping::clean_route;
 use super::{
-    arrow_between_points, dashed_if, decode_html_entities, group_frame_ops, label, path, round,
-    text_height, text_width, Connect, Dash, Endpoint, FlowEdge, FlowGeometry, Geo, Layout, Op,
-    Point, Routes, Verb,
+    arrow_between_points, board_point, board_route, bound_route, dashed_if, decode_html_entities,
+    group_frame_ops, path, route_label_in_frame, shape_bounds, widen_narrow_boxes, Connect, Dash,
+    Endpoint, FlowEdge, FlowGeometry, Geo, LabelPlacement, Layout, Op, Point, Routes, Verb,
 };
 
 #[derive(Clone, Copy)]
@@ -74,6 +74,7 @@ pub(super) fn map(flow: &FlowGeometry, layout: &Layout) -> (Vec<Op>, Vec<String>
             .iter()
             .map(|(shape, geo)| format!("shape '{shape}' drawn as {}", geo_name(*geo))),
     );
+    widen_narrow_boxes(&mut ops, &mut warnings);
     let mut pair_sizes: HashMap<(&str, &str), usize> = HashMap::new();
     for edge in &flow.edges {
         *pair_sizes.entry(pair_key(edge)).or_default() += 1;
@@ -94,35 +95,100 @@ pub(super) fn map(flow: &FlowGeometry, layout: &Layout) -> (Vec<Op>, Vec<String>
         let route = clean_route(&edge.points);
         let self_loop = edge.from == edge.to;
         let parallel = pair_sizes[&pair_key(edge)] > 1;
-        if (layout.options.routes == Routes::Path || parallel || self_loop) && route.len() > 2 {
+        let routed =
+            (layout.options.routes == Routes::Path || parallel || self_loop) && route.len() > 2;
+        let from_id = layout.id(from.kind(), &edge.from);
+        let to_id = layout.id(to.kind(), &edge.to);
+        if routed {
             if self_loop {
                 warnings.push(format!("edge {} is a self-loop; drawn as path", edge.id));
             }
-            ops.extend(routed_edge(edge, &text, &route, layout, dash));
-            continue;
+            ops.extend(routed_edge(edge, &route, layout, dash));
+        } else {
+            ops.push(Op::Connect(Connect {
+                op: Verb::Connect,
+                id: layout.id("e", &edge.id),
+                from: Endpoint::Shape(from_id.clone()),
+                to: Endpoint::Shape(to_id.clone()),
+                text: None,
+                dash,
+            }));
         }
-        ops.push(Op::Connect(Connect {
-            op: Verb::Connect,
-            id: layout.id("e", &edge.id),
-            from: Endpoint::Shape(layout.id(from.kind(), &edge.from)),
-            to: Endpoint::Shape(layout.id(to.kind(), &edge.to)),
-            text: (!text.is_empty()).then_some(text),
-            dash,
-        }));
+        if !text.is_empty() {
+            let endpoints: Vec<_> = [shape_bounds(&ops, &from_id), shape_bounds(&ops, &to_id)]
+                .into_iter()
+                .flatten()
+                .collect();
+            let shaft = if routed {
+                board_route(&route, layout)
+            } else if endpoints.len() == 2 {
+                bound_route(endpoints[0], endpoints[1])
+            } else {
+                continue;
+            };
+            let frame = flow
+                .groups
+                .iter()
+                .filter_map(|group| {
+                    let frame = shape_bounds(&ops, &layout.id("g", &group.id))?;
+                    let contains = |p: Point| {
+                        p.x >= frame.x as f64
+                            && p.x <= (frame.x + frame.w) as f64
+                            && p.y >= frame.y as f64
+                            && p.y <= (frame.y + frame.h) as f64
+                    };
+                    (shaft.iter().copied().all(contains)
+                        && endpoints.iter().all(|r| {
+                            contains(Point {
+                                x: r.x as f64 + r.w as f64 / 2.0,
+                                y: r.y as f64 + r.h as f64 / 2.0,
+                            })
+                        }))
+                    .then_some(frame)
+                })
+                .min_by_key(|frame| frame.w.saturating_mul(frame.h));
+            let sibling_routes: Vec<_> = if parallel {
+                flow.edges
+                    .iter()
+                    .filter(|other| other.id != edge.id && pair_key(other) == pair_key(edge))
+                    .filter_map(|other| {
+                        let route = clean_route(&other.points);
+                        if route.len() > 2 {
+                            Some(board_route(&route, layout))
+                        } else if endpoints.len() == 2 {
+                            Some(bound_route(endpoints[0], endpoints[1]))
+                        } else {
+                            None
+                        }
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            ops.push(route_label_in_frame(
+                layout.id("et", &edge.id),
+                &text,
+                &shaft,
+                edge.label_at.map(|p| board_point(p, layout)),
+                None,
+                LabelPlacement {
+                    obstacles: &ops,
+                    endpoint_bounds: &endpoints,
+                    frame,
+                    flow: true,
+                    sibling_routes: &sibling_routes,
+                    routed_parallel: routed && parallel,
+                },
+            ));
+        }
     }
     (ops, warnings)
 }
 
-fn routed_edge(
-    edge: &FlowEdge,
-    text: &str,
-    route: &[Point],
-    layout: &Layout,
-    dash: Option<Dash>,
-) -> Vec<Op> {
+fn routed_edge(edge: &FlowEdge, route: &[Point], layout: &Layout, dash: Option<Dash>) -> Vec<Op> {
     let boards: Vec<_> = route.iter().map(|point| layout.at(*point)).collect();
     let (elbow, tip) = (boards[boards.len() - 2], boards[boards.len() - 1]);
-    let mut ops = vec![
+    vec![
         path(
             layout.id("r", &edge.id),
             boards[..boards.len() - 1].to_vec(),
@@ -130,21 +196,7 @@ fn routed_edge(
             None,
         ),
         arrow_between_points(layout.id("e", &edge.id), elbow, tip, dash),
-    ];
-    if !text.is_empty() {
-        let middle = layout.at(edge
-            .label_at
-            .unwrap_or_else(|| longest_segment_midpoint(route)));
-        ops.push(label(
-            layout.id("et", &edge.id),
-            text,
-            super::Board {
-                x: round(middle.x as f64 - text_width(text) / 2.0),
-                y: round(middle.y as f64 - text_height(text) as f64 / 2.0),
-            },
-        ));
-    }
-    ops
+    ]
 }
 
 fn pair_key(edge: &FlowEdge) -> (&str, &str) {

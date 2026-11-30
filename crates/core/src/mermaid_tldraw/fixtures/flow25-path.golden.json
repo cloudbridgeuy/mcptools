@@ -402,7 +402,7 @@
    "id": "t-et-L_auth_deny_0",
    "text": "no",
    "at": {
-    "x": 1080,
+    "x": 1052,
     "y": 619
    },
    "size": "s"
@@ -451,8 +451,8 @@
    "id": "t-et-L_auth_parse_0",
    "text": "yes",
    "at": {
-    "x": 570,
-    "y": 450
+    "x": 557,
+    "y": 435
    },
    "size": "s"
   },
@@ -502,7 +502,7 @@
    "id": "t-et-L_kind_render_0",
    "text": "flowchart",
    "at": {
-    "x": 539,
+    "x": 469,
     "y": 954
    },
    "size": "s"
@@ -555,8 +555,8 @@
    "id": "t-et-L_kind_render_2",
    "text": "sequence",
    "at": {
-    "x": 186,
-    "y": 954
+    "x": 145,
+    "y": 966
    },
    "size": "s"
   },
@@ -610,8 +610,8 @@
    "id": "t-et-L_kind_unsupported_0",
    "text": "other",
    "at": {
-    "x": 800,
-    "y": 954
+    "x": 751,
+    "y": 993
    },
    "size": "s"
   },
@@ -841,7 +841,7 @@
    "id": "t-et-L_board_ask_0",
    "text": "no",
    "at": {
-    "x": 337,
+    "x": 360,
     "y": 2449
    },
    "size": "s"
@@ -926,8 +926,8 @@
    "id": "t-et-L_board_apply_0",
    "text": "yes",
    "at": {
-    "x": 717,
-    "y": 2455
+    "x": 719,
+    "y": 2437
    },
    "size": "s"
   },
@@ -953,7 +953,17 @@
    "op": "connect",
    "id": "t-e-L_good_fix_0",
    "from": "t-n-good",
-   "to": "t-n-fix",
+   "to": "t-n-fix"
+  },
+  {
+   "at": {
+    "x": 584,
+    "y": 3164
+   },
+   "id": "t-et-L_good_fix_0",
+   "kind": "label",
+   "op": "add",
+   "size": "s",
    "text": "no"
   },
   {
@@ -1034,8 +1044,8 @@
    "id": "t-et-L_good_done_0",
    "text": "yes",
    "at": {
-    "x": 747,
-    "y": 3205
+    "x": 710,
+    "y": 3211
    },
    "size": "s"
   },

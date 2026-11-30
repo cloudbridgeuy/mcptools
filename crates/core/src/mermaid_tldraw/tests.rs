@@ -1043,6 +1043,187 @@ fn short_bound_composition_labels_do_not_overlap() {
 }
 
 #[test]
+fn parallel_flow_labels_clear_both_routes_inside_frame() {
+    let geometry: Geometry = serde_json::from_value(json!({
+        "kind":"flowchart",
+        "nodes":[{"id":"A","text":"Input","shape":"square","x":141,"y":663,"w":122,"h":68},{"id":"B","text":"Output","shape":"square","x":474,"y":663,"w":137,"h":68}],
+        "groups":[{"id":"G","title":"Route inside a subgraph","x":110,"y":610,"w":532,"h":173}],
+        "edges":[
+            {"id":"upper","from":"A","to":"B","label":"Validate payload","stroke":"normal","type":"arrow_point","points":[{"x":263,"y":686},{"x":331,"y":676},{"x":366,"y":674},{"x":400,"y":676},{"x":469,"y":685}],"labelAt":{"x":366,"y":674}},
+            {"id":"lower","from":"A","to":"B","label":"Retry","stroke":"dotted","type":"arrow_point","points":[{"x":263,"y":706},{"x":331,"y":716},{"x":366,"y":718},{"x":400,"y":717},{"x":469,"y":708}],"labelAt":{"x":366,"y":718}}
+        ]
+    })).unwrap();
+    for routes in [Routes::Path, Routes::Bound] {
+        let plan = plan(&geometry, &compact_options(routes));
+        let mut segments = Vec::new();
+        for id in ["upper", "lower"] {
+            let path = plan
+                .ops
+                .iter()
+                .find_map(|op| match op {
+                    Op::Path(path) if path.id == format!("t-r-{id}") => Some(path),
+                    _ => None,
+                })
+                .expect("route");
+            segments.extend(path.points.windows(2).map(|p| (p[0], p[1])));
+            let arrow = plan
+                .ops
+                .iter()
+                .find_map(|op| match op {
+                    Op::Connect(arrow) if arrow.id == format!("t-e-{id}") => Some(arrow),
+                    _ => None,
+                })
+                .expect("arrow");
+            let (Endpoint::Point { point: from }, Endpoint::Point { point: to }) =
+                (&arrow.from, &arrow.to)
+            else {
+                panic!("routed arrow");
+            };
+            segments.push((*from, *to));
+        }
+        assert_label_clears_route(&plan, "t-et-upper", &segments);
+        let label = plan
+            .ops
+            .iter()
+            .find_map(|op| match op {
+                Op::Label(label) if label.id == "t-et-upper" => Some(label),
+                _ => None,
+            })
+            .expect("label");
+        assert!(
+            label.at.y >= 639 && label.at.y + 24 < 674,
+            "label {label:?} is not beside the upper route"
+        );
+    }
+}
+
+#[test]
+fn flow_remote_hint_label_stays_inside_frame() {
+    let mut remote: Value =
+        serde_json::from_str(include_str!("fixtures/flow-entities.json")).unwrap();
+    remote["edges"][0]["labelAt"] = json!({"x": 10000, "y": 60});
+    let geometry: Geometry = serde_json::from_value(remote).unwrap();
+    let plan = plan(&geometry, &compact_options(Routes::Path));
+    let ops = ops_json(&plan);
+    let label = by_id(&ops, "t-et-e");
+    let frame = by_id(&ops, "t-g-G");
+    let left = label["at"]["x"].as_i64().unwrap();
+    let top = label["at"]["y"].as_i64().unwrap();
+    let right = left + label["text"].as_str().unwrap().chars().count() as i64 * 11;
+    let bottom = top + 24;
+    let frame_left = frame["at"]["x"].as_i64().unwrap();
+    let frame_top = frame["at"]["y"].as_i64().unwrap();
+    assert!(
+        left >= frame_left
+            && top >= frame_top
+            && right <= frame_left + frame["w"].as_i64().unwrap()
+            && bottom <= frame_top + frame["h"].as_i64().unwrap(),
+        "label {label:?} leaves frame {frame:?}"
+    );
+}
+
+#[test]
+fn flow_edge_labels_clear_and_stay_near_their_shaft_inside_frame() {
+    let geometry = geometry(include_str!("fixtures/flow-entities.json"));
+    let mut remote: Value =
+        serde_json::from_str(include_str!("fixtures/flow-entities.json")).unwrap();
+    remote["edges"][0]["labelAt"] = json!({"x": 10000, "y": 60});
+    let remote: Geometry = serde_json::from_value(remote).unwrap();
+    for (geometry, routes) in [
+        (&geometry, Routes::Path),
+        (&geometry, Routes::Bound),
+        (&remote, Routes::Path),
+    ] {
+        let plan = plan(geometry, &compact_options(routes));
+        let shape = |id: &str| {
+            plan.ops
+                .iter()
+                .find_map(|op| match op {
+                    Op::Shape(shape) if shape.id == id => Some(shape),
+                    _ => None,
+                })
+                .expect("shape")
+        };
+        let arrow = plan
+            .ops
+            .iter()
+            .find_map(|op| match op {
+                Op::Connect(arrow) if arrow.id == "t-e-e" => Some(arrow),
+                _ => None,
+            })
+            .expect("arrow");
+        assert!(arrow.text.is_none());
+        let segments = if routes == Routes::Bound {
+            assert!(matches!(&arrow.from, Endpoint::Shape(id) if id == "t-n-A"));
+            assert!(matches!(&arrow.to, Endpoint::Shape(id) if id == "t-n-B"));
+            let bounds = |shape: &Shape| Rect {
+                x: shape.at.x,
+                y: shape.at.y,
+                w: shape.w,
+                h: shape.h,
+            };
+            let shaft = bound_route(bounds(shape("t-n-A")), bounds(shape("t-n-B")));
+            vec![(
+                Board {
+                    x: round(shaft[0].x),
+                    y: round(shaft[0].y),
+                },
+                Board {
+                    x: round(shaft[1].x),
+                    y: round(shaft[1].y),
+                },
+            )]
+        } else {
+            let path = plan
+                .ops
+                .iter()
+                .find_map(|op| match op {
+                    Op::Path(path) if path.id == "t-r-e" => Some(path),
+                    _ => None,
+                })
+                .expect("route");
+            let mut segments: Vec<_> = path.points.windows(2).map(|p| (p[0], p[1])).collect();
+            let (Endpoint::Point { point: from }, Endpoint::Point { point: to }) =
+                (&arrow.from, &arrow.to)
+            else {
+                panic!("routed arrow endpoints");
+            };
+            assert_eq!(path.points.last(), Some(from));
+            segments.push((*from, *to));
+            segments
+        };
+        let label = plan
+            .ops
+            .iter()
+            .find_map(|op| match op {
+                Op::Label(label) if label.id == "t-et-e" => Some(label),
+                _ => None,
+            })
+            .expect("standalone edge label");
+        assert_eq!(label.text, "LongLabel<>&'\"Value");
+        assert_label_clears_route(&plan, "t-et-e", &segments);
+        let (left, top) = (label.at.x, label.at.y);
+        let (right, bottom) = (left + label.text.chars().count() as i64 * 11, top + 24);
+        assert!(
+            segments.iter().any(|(a, b)| {
+                let dx = (a.x.min(b.x) - right).max(left - a.x.max(b.x)).max(0);
+                let dy = (a.y.min(b.y) - bottom).max(top - a.y.max(b.y)).max(0);
+                (dx as f64).hypot(dy as f64) <= 60.0
+            }),
+            "label is too far from the shaft"
+        );
+        let frame = shape("t-g-G");
+        assert!(
+            left >= frame.at.x
+                && top >= frame.at.y
+                && right <= frame.at.x + frame.w
+                && bottom <= frame.at.y + frame.h,
+            "label {label:?} leaves frame {frame:?}"
+        );
+    }
+}
+
+#[test]
 fn flow_decodes_entities_for_bound_and_path_routes() {
     let geometry = geometry(include_str!("fixtures/flow-entities.json"));
     let expected = "LongLabel<>&'\"Value";
@@ -1052,12 +1233,7 @@ fn flow_decodes_entities_for_bound_and_path_routes() {
         for id in ["t-n-A", "t-n-B", "t-gt-G"] {
             assert_eq!(by_id(&ops, id)["text"], expected, "{id}");
         }
-        let edge = if routes == Routes::Bound {
-            "t-e-e"
-        } else {
-            "t-et-e"
-        };
-        assert_eq!(by_id(&ops, edge)["text"], expected);
+        assert_eq!(by_id(&ops, "t-et-e")["text"], expected);
         for id in ["t-n-A", "t-n-B"] {
             assert_eq!(by_id(&ops, id)["w"], 249, "{id}");
         }

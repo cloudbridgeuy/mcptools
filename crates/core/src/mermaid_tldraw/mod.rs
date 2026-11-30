@@ -375,6 +375,40 @@ fn route_label(
     obstacles: &[Op],
     endpoint_bounds: &[Rect],
 ) -> Op {
+    route_label_in_frame(
+        id,
+        text,
+        route,
+        preferred,
+        endpoint,
+        LabelPlacement {
+            obstacles,
+            endpoint_bounds,
+            frame: None,
+            flow: false,
+            sibling_routes: &[],
+            routed_parallel: false,
+        },
+    )
+}
+
+struct LabelPlacement<'a> {
+    obstacles: &'a [Op],
+    endpoint_bounds: &'a [Rect],
+    frame: Option<Rect>,
+    flow: bool,
+    sibling_routes: &'a [Vec<Point>],
+    routed_parallel: bool,
+}
+
+fn route_label_in_frame(
+    id: String,
+    text: &str,
+    route: &[Point],
+    preferred: Option<Point>,
+    endpoint: Option<bool>,
+    placement: LabelPlacement<'_>,
+) -> Op {
     let segments: Vec<_> = route
         .windows(2)
         .filter_map(|pair| {
@@ -429,23 +463,39 @@ fn route_label(
             })
             .unwrap_or(0.5),
     };
-    let anchor = Point {
-        x: origin.x + dx * t,
-        y: origin.y + dy * t,
+    let (nx, ny) = if placement.routed_parallel {
+        if dx.abs() >= dy.abs() {
+            (0.0, dx.signum())
+        } else {
+            (-dy.signum(), 0.0)
+        }
+    } else {
+        (-dy / length, dx / length)
     };
-    let (nx, ny) = (-dy / length, dx / length);
     let (w, h) = (
         text_width(text) / CHAR_WIDTH * WORD_CHAR_WIDTH,
         text_height(text) as f64,
     );
-    let offset = (nx.abs() * w + ny.abs() * h) / 2.0 + if endpoint.is_some() { 16.0 } else { 8.0 };
-    let candidate = |sign: f64, extra: f64| Point {
-        x: anchor.x + sign * nx * (offset + extra),
-        y: anchor.y + sign * ny * (offset + extra),
+    let offset = (nx.abs() * w + ny.abs() * h) / 2.0;
+    let candidate = |position: f64, sign: f64, gap: f64, extra: f64| Point {
+        x: origin.x + dx * position + sign * nx * (offset + gap + extra),
+        y: origin.y + dy * position + sign * ny * (offset + gap + extra),
     };
+    let sibling_segments: Vec<_> = placement
+        .sibling_routes
+        .iter()
+        .flat_map(|route| {
+            route.windows(2).map(|pair| {
+                let dx = pair[1].x - pair[0].x;
+                let dy = pair[1].y - pair[0].y;
+                (pair[0], dx, dy, dx.hypot(dy))
+            })
+        })
+        .collect();
     let collisions = |p: Point| {
         let segment_hits = segments
             .iter()
+            .chain(&sibling_segments)
             .filter(|(a, dx, dy, _)| {
                 let (min_x, max_x, min_y, max_y) = (
                     p.x - w / 2.0 - 2.0,
@@ -476,7 +526,8 @@ fn route_label(
         let right = p.x + w / 2.0 + 4.0;
         let top = p.y - h / 2.0 - 4.0;
         let bottom = p.y + h / 2.0 + 4.0;
-        let label_hits = obstacles
+        let label_hits = placement
+            .obstacles
             .iter()
             .filter(|op| match op {
                 Op::Label(label) => {
@@ -491,7 +542,8 @@ fn route_label(
                 _ => false,
             })
             .count();
-        let box_hits = endpoint_bounds
+        let box_hits = placement
+            .endpoint_bounds
             .iter()
             .filter(|r| {
                 left < (r.x + r.w) as f64
@@ -500,16 +552,51 @@ fn route_label(
                     && (r.y as f64) < bottom
             })
             .count();
-        (segment_hits + label_hits, box_hits)
+        let outside = placement.frame.is_some_and(|r| {
+            p.x - w / 2.0 < r.x as f64
+                || p.x + w / 2.0 > (r.x + r.w) as f64
+                || p.y - h / 2.0 < r.y as f64
+                || p.y + h / 2.0 > (r.y + r.h) as f64
+        });
+        (usize::from(outside), segment_hits + label_hits, box_hits)
     };
-    let mut center = candidate(1.0, 0.0);
-    for step in 0..=100 {
-        let extra = step as f64 * 8.0;
-        let (left, right) = (candidate(1.0, extra), candidate(-1.0, extra));
-        let (left_hits, right_hits) = (collisions(left), collisions(right));
-        center = if right_hits < left_hits { right } else { left };
-        if left_hits.0 == 0 || right_hits.0 == 0 {
-            break;
+    let gap = if endpoint.is_some() || placement.flow {
+        16.0
+    } else {
+        8.0
+    };
+    let mut center = candidate(t, 1.0, gap, 0.0);
+    let mut best = collisions(center);
+    'search: for position in [t, 0.5]
+        .into_iter()
+        .take(if placement.flow { 2 } else { 1 })
+    {
+        for step in 0..=if placement.flow { 8 } else { 100 } {
+            let extra = step as f64 * 8.0;
+            for gap in [gap, 8.0, 4.0]
+                .into_iter()
+                .take(if placement.routed_parallel { 3 } else { 1 })
+            {
+                let (left, right) = (
+                    candidate(position, 1.0, gap, extra),
+                    candidate(position, -1.0, gap, extra),
+                );
+                let (left_hits, right_hits) = (collisions(left), collisions(right));
+                let (next, hits) = if right_hits < left_hits {
+                    (right, right_hits)
+                } else {
+                    (left, left_hits)
+                };
+                if !placement.flow || hits < best {
+                    center = next;
+                    best = hits;
+                }
+                if (!placement.flow && (left_hits.1 == 0 || right_hits.1 == 0))
+                    || (placement.flow && best == (0, 0, 0))
+                {
+                    break 'search;
+                }
+            }
         }
     }
     label(

@@ -45,22 +45,3 @@ fn simplify(points: &[Point]) -> Vec<Point> {
     head.extend(simplify(&points[worst.1..]));
     head
 }
-
-pub(super) fn longest_segment_midpoint(route: &[Point]) -> Point {
-    let (start, end) = route
-        .windows(2)
-        .map(|pair| (pair[0], pair[1]))
-        .fold(None::<(f64, Point, Point)>, |best, (a, b)| {
-            let length = distance(a, b);
-            match best {
-                Some((longest, _, _)) if longest >= length => best,
-                _ => Some((length, a, b)),
-            }
-        })
-        .map(|(_, a, b)| (a, b))
-        .unwrap_or((route[0], route[0]));
-    Point {
-        x: (start.x + end.x) / 2.0,
-        y: (start.y + end.y) / 2.0,
-    }
-}

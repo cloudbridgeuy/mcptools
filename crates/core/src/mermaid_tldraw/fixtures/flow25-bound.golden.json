@@ -358,14 +358,34 @@
    "op": "connect",
    "id": "t-e-L_auth_deny_0",
    "from": "t-n-auth",
-   "to": "t-n-deny",
+   "to": "t-n-deny"
+  },
+  {
+   "at": {
+    "x": 932,
+    "y": 659
+   },
+   "id": "t-et-L_auth_deny_0",
+   "kind": "label",
+   "op": "add",
+   "size": "s",
    "text": "no"
   },
   {
    "op": "connect",
    "id": "t-e-L_auth_parse_0",
    "from": "t-n-auth",
-   "to": "t-n-parse",
+   "to": "t-n-parse"
+  },
+  {
+   "at": {
+    "x": 588,
+    "y": 472
+   },
+   "id": "t-et-L_auth_parse_0",
+   "kind": "label",
+   "op": "add",
+   "size": "s",
    "text": "yes"
   },
   {
@@ -414,7 +434,7 @@
    "id": "t-et-L_kind_render_0",
    "text": "flowchart",
    "at": {
-    "x": 539,
+    "x": 469,
     "y": 954
    },
    "size": "s"
@@ -467,8 +487,8 @@
    "id": "t-et-L_kind_render_2",
    "text": "sequence",
    "at": {
-    "x": 186,
-    "y": 954
+    "x": 145,
+    "y": 966
    },
    "size": "s"
   },
@@ -477,8 +497,18 @@
    "id": "t-e-L_kind_unsupported_0",
    "from": "t-n-kind",
    "to": "t-n-unsupported",
-   "text": "other",
    "dash": "dashed"
+  },
+  {
+   "at": {
+    "x": 698,
+    "y": 1034
+   },
+   "id": "t-et-L_kind_unsupported_0",
+   "kind": "label",
+   "op": "add",
+   "size": "s",
+   "text": "other"
   },
   {
    "op": "connect",
@@ -574,7 +604,7 @@
    "id": "t-et-L_board_ask_0",
    "text": "no",
    "at": {
-    "x": 337,
+    "x": 360,
     "y": 2449
    },
    "size": "s"
@@ -619,7 +649,17 @@
    "op": "connect",
    "id": "t-e-L_board_apply_0",
    "from": "t-n-board",
-   "to": "t-n-apply",
+   "to": "t-n-apply"
+  },
+  {
+   "at": {
+    "x": 671,
+    "y": 2480
+   },
+   "id": "t-et-L_board_apply_0",
+   "kind": "label",
+   "op": "add",
+   "size": "s",
    "text": "yes"
   },
   {
@@ -644,7 +684,17 @@
    "op": "connect",
    "id": "t-e-L_good_fix_0",
    "from": "t-n-good",
-   "to": "t-n-fix",
+   "to": "t-n-fix"
+  },
+  {
+   "at": {
+    "x": 584,
+    "y": 3164
+   },
+   "id": "t-et-L_good_fix_0",
+   "kind": "label",
+   "op": "add",
+   "size": "s",
    "text": "no"
   },
   {
@@ -657,7 +707,17 @@
    "op": "connect",
    "id": "t-e-L_good_done_0",
    "from": "t-n-good",
-   "to": "t-n-done",
+   "to": "t-n-done"
+  },
+  {
+   "at": {
+    "x": 701,
+    "y": 3210
+   },
+   "id": "t-et-L_good_done_0",
+   "kind": "label",
+   "op": "add",
+   "size": "s",
    "text": "yes"
   },
   {
