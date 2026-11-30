@@ -2,8 +2,9 @@ use std::collections::HashMap;
 
 use super::shaping::{clean_route, longest_segment_midpoint};
 use super::{
-    arrow_between_points, dashed_if, label, path, round, text_height, text_width, Color, Connect,
-    Dash, Endpoint, FlowEdge, FlowGeometry, Geo, Layout, Op, Point, Routes, Verb,
+    arrow_between_points, dashed_if, decode_html_entities, group_frame_ops, label, path, round,
+    text_height, text_width, Connect, Dash, Endpoint, FlowEdge, FlowGeometry, Geo, Layout, Op,
+    Point, Routes, Verb,
 };
 
 #[derive(Clone, Copy)]
@@ -55,22 +56,7 @@ pub(super) fn map(flow: &FlowGeometry, layout: &Layout) -> (Vec<Op>, Vec<String>
         .collect();
     anchors.extend(flow.groups.iter().map(|g| (g.id.as_str(), Anchor::Group)));
     for group in &flow.groups {
-        ops.push(layout.shape(
-            layout.id("g", &group.id),
-            Geo::Rectangle,
-            group.bounds,
-            None,
-            Some(Color::Grey),
-            Some(Dash::Dashed),
-        ));
-        ops.push(label(
-            layout.id("gt", &group.id),
-            &group.title,
-            layout.at(Point {
-                x: group.bounds.x + 8.0,
-                y: group.bounds.y + 4.0,
-            }),
-        ));
+        ops.extend(group_frame_ops(group, layout));
     }
     let mut approximated: Vec<(&str, Geo)> = Vec::new();
     for node in &flow.nodes {
@@ -80,7 +66,7 @@ pub(super) fn map(flow: &FlowGeometry, layout: &Layout) -> (Vec<Op>, Vec<String>
         {
             approximated.push((&node.shape, geo));
         }
-        let text = (!node.text.is_empty()).then(|| node.text.clone());
+        let text = (!node.text.is_empty()).then(|| decode_html_entities(&node.text));
         ops.push(layout.shape(layout.id("n", &node.id), geo, node.bounds, text, None, None));
     }
     warnings.extend(
@@ -103,6 +89,7 @@ pub(super) fn map(flow: &FlowGeometry, layout: &Layout) -> (Vec<Op>, Vec<String>
             ));
             continue;
         };
+        let text = decode_html_entities(&edge.label);
         let dash = dashed_if(edge.stroke == "dotted");
         let route = clean_route(&edge.points);
         let self_loop = edge.from == edge.to;
@@ -111,7 +98,7 @@ pub(super) fn map(flow: &FlowGeometry, layout: &Layout) -> (Vec<Op>, Vec<String>
             if self_loop {
                 warnings.push(format!("edge {} is a self-loop; drawn as path", edge.id));
             }
-            ops.extend(routed_edge(edge, &route, layout, dash));
+            ops.extend(routed_edge(edge, &text, &route, layout, dash));
             continue;
         }
         ops.push(Op::Connect(Connect {
@@ -119,14 +106,20 @@ pub(super) fn map(flow: &FlowGeometry, layout: &Layout) -> (Vec<Op>, Vec<String>
             id: layout.id("e", &edge.id),
             from: Endpoint::Shape(layout.id(from.kind(), &edge.from)),
             to: Endpoint::Shape(layout.id(to.kind(), &edge.to)),
-            text: (!edge.label.is_empty()).then(|| edge.label.clone()),
+            text: (!text.is_empty()).then_some(text),
             dash,
         }));
     }
     (ops, warnings)
 }
 
-fn routed_edge(edge: &FlowEdge, route: &[Point], layout: &Layout, dash: Option<Dash>) -> Vec<Op> {
+fn routed_edge(
+    edge: &FlowEdge,
+    text: &str,
+    route: &[Point],
+    layout: &Layout,
+    dash: Option<Dash>,
+) -> Vec<Op> {
     let boards: Vec<_> = route.iter().map(|point| layout.at(*point)).collect();
     let (elbow, tip) = (boards[boards.len() - 2], boards[boards.len() - 1]);
     let mut ops = vec![
@@ -138,16 +131,16 @@ fn routed_edge(edge: &FlowEdge, route: &[Point], layout: &Layout, dash: Option<D
         ),
         arrow_between_points(layout.id("e", &edge.id), elbow, tip, dash),
     ];
-    if !edge.label.is_empty() {
+    if !text.is_empty() {
         let middle = layout.at(edge
             .label_at
             .unwrap_or_else(|| longest_segment_midpoint(route)));
         ops.push(label(
             layout.id("et", &edge.id),
-            &edge.label,
+            text,
             super::Board {
-                x: round(middle.x as f64 - text_width(&edge.label) / 2.0),
-                y: round(middle.y as f64 - text_height(&edge.label) as f64 / 2.0),
+                x: round(middle.x as f64 - text_width(text) / 2.0),
+                y: round(middle.y as f64 - text_height(text) as f64 / 2.0),
             },
         ));
     }

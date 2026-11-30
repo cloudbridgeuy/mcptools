@@ -1,6 +1,6 @@
 use super::{
-    arrow_between_points, dashed_if, label, path, round, text_height, text_width, Board, Bounds,
-    Color, Dash, Frame, Layout, Op, Point, SequenceGeometry,
+    arrow_between_points, dashed_if, decode_html_entities, label, path, round, text_height,
+    text_width, Board, Bounds, Color, Dash, Frame, Layout, Op, Point, SequenceGeometry,
 };
 
 const TITLE_PADDING: f64 = 12.0;
@@ -15,6 +15,7 @@ const MIN_HEAD_WIDTH: f64 = 130.0;
 
 struct Title {
     frame: usize,
+    text: String,
     at: Board,
     width: i64,
     height: i64,
@@ -64,8 +65,9 @@ fn place_title(
             y: frame.bounds.y,
         })
         .x;
-    let width = round(text_width(&frame.title) + TITLE_PADDING);
-    let height = text_height(&frame.title);
+    let text = decode_html_entities(&frame.title);
+    let width = round(text_width(&text) + TITLE_PADDING);
+    let height = text_height(&text);
     let (mut x, y) = (corner.x + TITLE_INSET_X, corner.y + TITLE_INSET_Y);
     let blockers: Vec<(i64, i64)> = lifelines
         .iter()
@@ -88,6 +90,7 @@ fn place_title(
     }
     Title {
         frame: index,
+        text,
         at: Board { x, y },
         width,
         height,
@@ -136,7 +139,7 @@ pub(super) fn map(sequence: &SequenceGeometry, layout: &Layout) -> (Vec<Op>, Vec
             Some(Color::Grey),
             Some(Dash::Dashed),
         ));
-        ops.push(label(layout.id("ft", &frame.id), &frame.title, title.at));
+        ops.push(label(layout.id("ft", &frame.id), &title.text, title.at));
         for (index, section) in frame.sections.iter().enumerate() {
             let left = layout.at(Point {
                 x: frame.bounds.x,
@@ -154,9 +157,10 @@ pub(super) fn map(sequence: &SequenceGeometry, layout: &Layout) -> (Vec<Op>, Vec
                 Some(Color::Grey),
             ));
             if !section.title.is_empty() {
+                let text = decode_html_entities(&section.title);
                 ops.push(label(
                     layout.id("fst", &key),
-                    &section.title,
+                    &text,
                     Board {
                         x: left.x + TITLE_INSET_X,
                         y: left.y + TITLE_INSET_Y,
@@ -207,6 +211,7 @@ pub(super) fn map(sequence: &SequenceGeometry, layout: &Layout) -> (Vec<Op>, Vec
         ));
     }
     for participant in &sequence.participants {
+        let text = decode_html_entities(&participant.label);
         let color = if participant.actor == "actor" {
             Color::Violet
         } else {
@@ -223,7 +228,7 @@ pub(super) fn map(sequence: &SequenceGeometry, layout: &Layout) -> (Vec<Op>, Vec
                 layout.id("p", &format!("{}-{index}", participant.id)),
                 super::Geo::Rectangle,
                 widened,
-                Some(participant.label.clone()),
+                Some(text.clone()),
                 Some(color),
                 None,
             ));
@@ -234,7 +239,7 @@ pub(super) fn map(sequence: &SequenceGeometry, layout: &Layout) -> (Vec<Op>, Vec
             layout.id("note", &note.id),
             super::Geo::Rectangle,
             note.bounds,
-            Some(note.text.clone()),
+            Some(decode_html_entities(&note.text)),
             Some(Color::Yellow),
             None,
         ));
@@ -244,6 +249,7 @@ pub(super) fn map(sequence: &SequenceGeometry, layout: &Layout) -> (Vec<Op>, Vec
         let (Some(start), Some(end)) = (message.points.first(), message.points.last()) else {
             continue;
         };
+        let text = decode_html_entities(&message.label);
         let (first, last) = (layout.at(*start), layout.at(*end));
         let dash = dashed_if(message.dashed);
         if message.from == message.to {
@@ -281,16 +287,13 @@ pub(super) fn map(sequence: &SequenceGeometry, layout: &Layout) -> (Vec<Op>, Vec
                 },
                 dash,
             ));
-            if !message.label.is_empty() {
+            if !text.is_empty() {
                 labels.push(label(
                     layout.id("mt", &message.id),
-                    &message.label,
+                    &text,
                     Board {
                         x: right + SELF_LABEL_GAP,
-                        y: round(
-                            (first.y + last.y) as f64 / 2.0
-                                - text_height(&message.label) as f64 / 2.0,
-                        ),
+                        y: round((first.y + last.y) as f64 / 2.0 - text_height(&text) as f64 / 2.0),
                     },
                 ));
             }
@@ -301,14 +304,14 @@ pub(super) fn map(sequence: &SequenceGeometry, layout: &Layout) -> (Vec<Op>, Vec
                 last,
                 dash,
             ));
-            if !message.label.is_empty() {
+            if !text.is_empty() {
                 let middle = (first.x + last.x) as f64 / 2.0;
                 labels.push(label(
                     layout.id("mt", &message.id),
-                    &message.label,
+                    &text,
                     Board {
-                        x: round(middle - text_width(&message.label) / 2.0),
-                        y: round(first.y as f64 - LABEL_GAP - text_height(&message.label) as f64),
+                        x: round(middle - text_width(&text) / 2.0),
+                        y: round(first.y as f64 - LABEL_GAP - text_height(&text) as f64),
                     },
                 ));
             }

@@ -1041,3 +1041,51 @@ fn short_bound_composition_labels_do_not_overlap() {
         &[(Board { x: 40, y: 30 }, Board { x: 180, y: 30 })],
     );
 }
+
+#[test]
+fn flow_decodes_entities_for_bound_and_path_routes() {
+    let geometry = geometry(include_str!("fixtures/flow-entities.json"));
+    let expected = "LongLabel<>&'\"Value";
+    for routes in [Routes::Bound, Routes::Path] {
+        let plan = plan(&geometry, &compact_options(routes));
+        let ops = ops_json(&plan);
+        for id in ["t-n-A", "t-n-B", "t-gt-G"] {
+            assert_eq!(by_id(&ops, id)["text"], expected, "{id}");
+        }
+        let edge = if routes == Routes::Bound {
+            "t-e-e"
+        } else {
+            "t-et-e"
+        };
+        assert_eq!(by_id(&ops, edge)["text"], expected);
+        for id in ["t-n-A", "t-n-B"] {
+            assert_eq!(by_id(&ops, id)["w"], 249, "{id}");
+        }
+    }
+}
+
+#[test]
+fn sequence_decodes_entities_in_heads_messages_notes_and_frames() {
+    let geometry = geometry(include_str!("fixtures/sequence-entities.json"));
+    let plan = plan(&geometry, &compact_options(Routes::Bound));
+    let ops = ops_json(&plan);
+    let expected = "LongLabel<>&'\"Value";
+    for id in [
+        "t-p-P-0",
+        "t-p-P-1",
+        "t-p-A-0",
+        "t-p-A-1",
+        "t-mt-normal",
+        "t-mt-self",
+        "t-note-n",
+        "t-ft-loop",
+        "t-ft-alt",
+        "t-fst-alt-0",
+        "t-ft-opt",
+    ] {
+        assert_eq!(by_id(&ops, id)["text"], expected, "{id}");
+    }
+    for id in ["t-p-P-0", "t-p-P-1", "t-p-A-0", "t-p-A-1", "t-note-n"] {
+        assert_eq!(by_id(&ops, id)["w"], 249, "{id}");
+    }
+}

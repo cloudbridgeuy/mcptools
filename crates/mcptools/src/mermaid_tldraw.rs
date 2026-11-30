@@ -188,6 +188,53 @@ mod tests {
     }
 
     #[test]
+    fn real_chrome_flow_and_sequence_decode_entity_labels() {
+        let options = Options {
+            prefix: "rc".into(),
+            scale: 1.0,
+            origin: Point { x: 0.0, y: 0.0 },
+            routes: Routes::Bound,
+        };
+        let flow = extract(concat!(
+            "flowchart TD\n",
+            "subgraph G[\"Group &lt;&gt;&amp;&#39;&quot;\"]\n",
+            "A[\"Node &lt;&gt;&amp;&#39;&quot;\"]\n",
+            "end\n",
+            "A -->|\"Edge &lt;&gt;&amp;&#39;&quot;\"| B\n",
+        ))
+        .expect("flow extract");
+        let ops: Vec<Value> = plan(&flow, &options)
+            .ops
+            .iter()
+            .map(|op| serde_json::to_value(op).expect("op json"))
+            .collect();
+        for expected in ["Group <>&'\"", "Node <>&'\"", "Edge <>&'\""] {
+            assert!(
+                ops.iter().any(|op| op["text"] == expected),
+                "{expected}: {ops:?}"
+            );
+        }
+        let sequence = extract(concat!(
+            "sequenceDiagram\n",
+            "participant P as Participant #60;#62;#38;#39;#34;\n",
+            "actor A as Actor #60;#62;#38;#39;#34;\n",
+            "P->>A: hello\n",
+        ))
+        .expect("sequence extract");
+        let ops: Vec<Value> = plan(&sequence, &options)
+            .ops
+            .iter()
+            .map(|op| serde_json::to_value(op).expect("op json"))
+            .collect();
+        for expected in ["Participant <>&'\"", "Actor <>&'\""] {
+            assert!(
+                ops.iter().any(|op| op["text"] == expected),
+                "{expected}: {ops:?}"
+            );
+        }
+    }
+
+    #[test]
     fn real_chrome_gateway_classes_fit_their_text_and_frames() {
         let source = include_str!("../../core/src/mermaid_tldraw/fixtures/gateway.mmd");
         let geometry = extract(source).expect("gateway extract failed");

@@ -27,6 +27,7 @@ async function mermaidGeometry(source) {
     return { x, y, w: round(right - x), h: round(bottom - y) };
   };
   const text = (raw) => (raw || '').replace(/<br\s*\/?>/gi, '\n');
+  const dbText = (raw) => text(raw).replace(/&?ﬂ°°(\d+)¶ß/g, '&#$1;').replace(/ﬂ°(\w+)¶ß/g, '&$1;');
   const trimLines = (raw) =>
     text(raw)
       .split('\n')
@@ -68,11 +69,11 @@ async function mermaidGeometry(source) {
       .filter((v) => !groupIds.has(v.id))
       .flatMap((v) => {
         const el = find('#' + CSS.escape(v.domId));
-        return el ? [{ id: v.id, text: text(v.text || v.id), shape: v.type || 'square', ...bounds(el) }] : [];
+        return el ? [{ id: v.id, text: dbText(v.text || v.id), shape: v.type || 'square', ...bounds(el) }] : [];
       });
     const groups = subgraphs.flatMap((s) => {
       const el = find('g.cluster#' + CSS.escape(s.id));
-      return el ? [{ id: s.id, title: text(s.title), ...bounds(el.querySelector('rect') || el) }] : [];
+      return el ? [{ id: s.id, title: dbText(s.title), ...bounds(el.querySelector('rect') || el) }] : [];
     });
     const edges = db.getEdges().flatMap((e) => {
       const el = find('path#' + CSS.escape(e.id));
@@ -85,7 +86,7 @@ async function mermaidGeometry(source) {
           id: e.id,
           from: e.start,
           to: e.end,
-          label: text(e.text),
+          label: dbText(e.text),
           stroke: e.stroke,
           type: e.type,
           points: sample(el, Math.min(24, Math.max(2, Math.ceil(el.getTotalLength() / 30)))),
@@ -113,7 +114,7 @@ async function mermaidGeometry(source) {
         const el = svg.querySelector('[name="' + CSS.escape(id) + '"].' + side);
         return el ? [bounds(el)] : [];
       });
-      return [{ id, label: text(actor.description), type: actor.type, heads, lifeline: [lifeline.top, lifeline.bottom] }];
+      return [{ id, label: dbText(actor.description), type: actor.type, heads, lifeline: [lifeline.top, lifeline.bottom] }];
     });
     const nearest = (p) => lifelines.reduce((best, l) => (Math.abs(l.top.x - p.x) < Math.abs(best.top.x - p.x) ? l : best)).id;
     const texts = [...svg.querySelectorAll('text.messageText')];
