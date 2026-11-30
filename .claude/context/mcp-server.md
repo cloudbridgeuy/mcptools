@@ -140,6 +140,8 @@ refresh or a second 401 fails with the `OAuth authentication failed for <name>` 
 names `gateway_status` and `gateway_login`, not "stream dropped". At most one refresh per
 resume. Refresh time counts against the per-call deadline (`Upstream <name> timed out`).
 
+The first request works the same way: one deadline starts when the call starts. A stalled token refresh (expired token or a 401) ends the call as `Upstream <name> timed out` within the call limit. The request after a refresh gets only the time left, and a stream resume shares the same deadline.
+
 HTTP tool results are redacted for credential headers: `Authorization`,
 `Proxy-Authorization`, `Cookie`, or any name containing `token`, `key`,
 `secret`, `password` or `auth` (case-insensitive). The full value is redacted,

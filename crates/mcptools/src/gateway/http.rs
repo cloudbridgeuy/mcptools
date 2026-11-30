@@ -167,8 +167,9 @@ impl Client {
         id: Option<u64>,
         timeout: Duration,
     ) -> Result<Option<Value>> {
+        let deadline = Instant::now() + timeout;
         let mut response = self
-            .send_authorized(None, Outbound::Post(&message, timeout))
+            .send_authorized(Outbound::Post(&message, deadline))
             .await?;
         let status = response.status();
         if !status.is_success() {
@@ -207,7 +208,7 @@ impl Client {
             .and_then(gateway::http_response_type)
             .ok_or_else(|| eyre!("Upstream {} invalid response type", self.prefix))?;
         if kind == HttpResponseType::EventStream {
-            return self.follow_stream(response, id, timeout).await.map(Some);
+            return self.follow_stream(response, id, deadline).await.map(Some);
         }
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|error| {
@@ -231,9 +232,8 @@ impl Client {
         &mut self,
         mut response: reqwest::Response,
         id: u64,
-        timeout: Duration,
+        deadline: Instant,
     ) -> Result<Value> {
-        let deadline = Instant::now() + timeout;
         let mut state = StreamState::default();
         loop {
             if let Some(value) = self.drain_stream(&mut response, id, &mut state).await? {
@@ -288,7 +288,7 @@ impl Client {
         deadline: Instant,
     ) -> Result<reqwest::Response> {
         let response = self
-            .send_authorized(Some(deadline), Outbound::Resume(last_event_id, deadline))
+            .send_authorized(Outbound::Resume(last_event_id, deadline))
             .await?;
         let is_stream = response
             .headers()
@@ -302,11 +302,8 @@ impl Client {
         Ok(response)
     }
 
-    async fn send_authorized(
-        &mut self,
-        deadline: Option<Instant>,
-        outbound: Outbound<'_>,
-    ) -> Result<reqwest::Response> {
+    async fn send_authorized(&mut self, outbound: Outbound<'_>) -> Result<reqwest::Response> {
+        let deadline = outbound.deadline();
         let mut refreshed = false;
         match oauth::refresh_action(self.tokens.as_ref(), super::oauth::now(), None, false) {
             RefreshAction::Refresh => {
@@ -344,17 +341,14 @@ impl Client {
 
     async fn dispatch(&self, outbound: &Outbound<'_>) -> Result<reqwest::Response> {
         match outbound {
-            Outbound::Post(message, timeout) => self.send(message, *timeout).await,
+            Outbound::Post(message, deadline) => self.send(message, *deadline).await,
             Outbound::Resume(last_event_id, deadline) => {
                 self.send_resume(last_event_id, *deadline).await
             }
         }
     }
 
-    async fn refresh_within(&mut self, deadline: Option<Instant>) -> Result<()> {
-        let Some(deadline) = deadline else {
-            return self.refresh().await;
-        };
+    async fn refresh_within(&mut self, deadline: Instant) -> Result<()> {
         let remaining = deadline.saturating_duration_since(Instant::now());
         tokio::time::timeout(remaining, self.refresh())
             .await
@@ -424,7 +418,11 @@ impl Client {
         result
     }
 
-    async fn send(&self, message: &Value, timeout: Duration) -> Result<reqwest::Response> {
+    async fn send(&self, message: &Value, deadline: Instant) -> Result<reqwest::Response> {
+        let timeout = deadline.saturating_duration_since(Instant::now());
+        if timeout.is_zero() {
+            return Err(self.timed_out());
+        }
         let mut request = self
             .http
             .post(&self.url)
@@ -474,6 +472,14 @@ impl Client {
 }
 
 enum Outbound<'a> {
-    Post(&'a Value, Duration),
+    Post(&'a Value, Instant),
     Resume(&'a str, Instant),
+}
+
+impl Outbound<'_> {
+    fn deadline(&self) -> Instant {
+        match self {
+            Outbound::Post(_, deadline) | Outbound::Resume(_, deadline) => *deadline,
+        }
+    }
 }
