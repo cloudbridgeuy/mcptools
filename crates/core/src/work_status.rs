@@ -721,6 +721,17 @@ fn code_name(code: FlagCode) -> String {
         .unwrap_or_default()
 }
 
+fn threads_cell(open: &[&PrSummary]) -> String {
+    match open {
+        [only] => only.threads_unresolved.to_string(),
+        many => many
+            .iter()
+            .map(|p| format!("{}:{}", pr_label(p), p.threads_unresolved))
+            .collect::<Vec<_>>()
+            .join(" "),
+    }
+}
+
 fn render(report: &Report) -> String {
     let mut out = match (&report.github.status, &report.github.message) {
         (GithubState::Error, Some(message)) => format!(
@@ -760,10 +771,7 @@ fn render(report: &Report) -> String {
                         .map(|p| p.reviews.changes_requested)
                         .sum::<u64>()
                 ),
-                open.iter()
-                    .map(|p| p.threads_unresolved)
-                    .sum::<u64>()
-                    .to_string(),
+                threads_cell(&open),
             )
         };
         out.push_str(&format!(
@@ -788,7 +796,17 @@ fn render(report: &Report) -> String {
     if !report.orphan_prs.is_empty() {
         out.push_str("\n## PRs without ticket\n");
         for pr in &report.orphan_prs {
-            out.push_str(&format!("- {} {}\n", pr_label(pr), cell(&pr.title)));
+            let threads = if pr.state == PrState::Open {
+                format!(" (threads: {})", pr.threads_unresolved)
+            } else {
+                String::new()
+            };
+            out.push_str(&format!(
+                "- {} {}{}\n",
+                pr_label(pr),
+                cell(&pr.title),
+                threads
+            ));
         }
     }
     if !report.source_errors.is_empty() {
@@ -1200,5 +1218,100 @@ mod saveable_tests {
         report.items[0].stage = Stage::Unknown;
         let reasons = check_saveable(&report).unwrap_err();
         assert!(reasons.iter().any(|r| r.contains("GUZ-1")), "{reasons:?}");
+    }
+}
+
+#[cfg(test)]
+mod thread_count_render_tests {
+    use super::*;
+
+    fn pr(repo: &str, number: u64, state: &str, unresolved: u64, tickets: &[&str]) -> PrInput {
+        PrInput {
+            repo: repo.into(),
+            record: GithubPr {
+                number,
+                title: format!("Title {number}"),
+                url: None,
+                state: state.into(),
+                is_draft: false,
+                merged_at: None,
+                updated_at: None,
+                ticket_keys: tickets.iter().map(|t| (*t).to_owned()).collect(),
+                reviews: GithubReviews::default(),
+                threads: GithubThreads { unresolved },
+                ci: GithubCi::default(),
+                base: GithubBase::default(),
+            },
+        }
+    }
+
+    fn markdown(prs: Vec<PrInput>) -> String {
+        build_report(ReportInput {
+            tickets: vec![TicketInput {
+                source: Source::Linear,
+                key: "GUZ-1".into(),
+                url: "https://linear.app/x/issue/GUZ-1".into(),
+                title: "T".into(),
+                status: "In Progress".into(),
+                closed: false,
+                updated: "2026-11-10".into(),
+                pr_refs: Vec::new(),
+            }],
+            prs,
+            source_errors: Vec::new(),
+            as_of: NaiveDate::from_ymd_opt(2026, 11, 10).unwrap(),
+            stale_days: 7,
+            snapshot: None,
+        })
+        .markdown
+    }
+
+    fn ticket_row(markdown: &str) -> &str {
+        markdown
+            .lines()
+            .find(|l| l.starts_with("| GUZ-1 "))
+            .expect("ticket row")
+    }
+
+    #[test]
+    fn multi_pr_ticket_lists_threads_per_open_pr() {
+        let md = markdown(vec![
+            pr("a/x", 123, "open", 2, &["GUZ-1"]),
+            pr("a/x", 130, "open", 0, &["GUZ-1"]),
+        ]);
+        assert!(ticket_row(&md).ends_with("| a/x#123:2 a/x#130:0 |"), "{md}");
+    }
+
+    #[test]
+    fn single_pr_ticket_keeps_plain_number() {
+        let md = markdown(vec![pr("a/x", 123, "open", 2, &["GUZ-1"])]);
+        assert!(ticket_row(&md).ends_with("| 2 |"), "{md}");
+    }
+
+    #[test]
+    fn ticket_without_open_pr_shows_dash() {
+        let md = markdown(vec![pr("a/x", 123, "closed", 2, &["GUZ-1"])]);
+        assert!(ticket_row(&md).ends_with("| - |"), "{md}");
+    }
+
+    #[test]
+    fn open_orphan_pr_line_shows_thread_count() {
+        let md = markdown(vec![pr("a/x", 9, "open", 3, &[])]);
+        assert!(md.contains("- a/x#9 Title 9 (threads: 3)\n"), "{md}");
+    }
+
+    #[test]
+    fn closed_orphan_pr_line_is_unchanged() {
+        let mut report = build_report(ReportInput {
+            tickets: Vec::new(),
+            prs: vec![pr("a/x", 9, "open", 3, &[])],
+            source_errors: Vec::new(),
+            as_of: NaiveDate::from_ymd_opt(2026, 11, 10).unwrap(),
+            stale_days: 7,
+            snapshot: None,
+        });
+        report.orphan_prs[0].state = PrState::Closed;
+        let md = render(&report);
+        assert!(md.contains("- a/x#9 Title 9\n"), "{md}");
     }
 }

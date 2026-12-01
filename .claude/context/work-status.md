@@ -13,6 +13,7 @@
 - `includeClosed` also lists done tickets, which `TICKET_DONE_PR_OPEN` needs.
 - `asOf` (`YYYY-MM-DD`) pins the clock for `STALE`; default is today (UTC).
 - `format: "markdown"` puts the table in the text content; `structuredContent` is always the full report.
+- Markdown `Threads` column: the plain unresolved-thread count for one open PR, `<repo>#<number>:<count>` entries joined by spaces for several open PRs (e.g. `a/x#123:2 a/x#130:0`), `-` with no open PR. Each `PRs without ticket` line ends with `(threads: N)`. JSON `threadsUnresolved` per PR is unchanged.
 
 ## Output
 
