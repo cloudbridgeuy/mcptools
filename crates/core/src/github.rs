@@ -301,14 +301,17 @@ pub fn stack_parent(
         .max()
 }
 
+static NO_ITEMS: Vec<Value> = Vec::new();
+
 pub fn page_items<'a>(method: &str, page: &'a Value) -> Result<&'a Vec<Value>, String> {
     let items = match method {
         "get_reviews" => page.as_array(),
         "get_check_runs" => page["check_runs"].as_array(),
         "get_review_comments" => page["review_threads"].as_array(),
-        "list_pull_requests" | "search_pull_requests" => {
-            page.as_array().or_else(|| page["items"].as_array())
-        }
+        "list_pull_requests" | "search_pull_requests" => page
+            .as_array()
+            .or_else(|| page["items"].as_array())
+            .or_else(|| (page["total_count"].as_u64() == Some(0)).then_some(&NO_ITEMS)),
         _ => None,
     };
     items.ok_or_else(|| format!("Invalid GitHub {method} response"))
@@ -419,6 +422,37 @@ mod tests {
             assert!(message.contains(needle), "{needle} missing: {message}");
         }
         assert!(!message.contains('\n'), "{message}");
+    }
+
+    #[test]
+    fn zero_count_search_without_items_is_an_empty_page() {
+        let page = serde_json::json!({
+            "total_count": 0,
+            "incomplete_results": false,
+            "search_type": "lexical"
+        });
+        for method in ["search_pull_requests", "list_pull_requests"] {
+            assert!(page_items(method, &page).unwrap().is_empty(), "{method}");
+        }
+    }
+
+    #[test]
+    fn positive_count_without_items_is_invalid() {
+        let page = serde_json::json!({"total_count": 3});
+        for method in ["search_pull_requests", "list_pull_requests"] {
+            assert_eq!(
+                page_items(method, &page).unwrap_err(),
+                format!("Invalid GitHub {method} response")
+            );
+        }
+    }
+
+    #[test]
+    fn body_without_count_or_items_is_invalid() {
+        let page = serde_json::json!({"incomplete_results": false});
+        for method in ["search_pull_requests", "list_pull_requests"] {
+            assert!(page_items(method, &page).is_err(), "{method}");
+        }
     }
 
     #[test]

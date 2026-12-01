@@ -614,6 +614,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn author_search_with_zero_results_and_no_items_is_clean() {
+        let search = async |_: Value| -> Result<Value, JsonRpcError> {
+            Ok(json!({"total_count": 0, "incomplete_results": false, "search_type": "lexical"}))
+        };
+        let view = async |_: Value| -> Result<Vec<GithubPr>, JsonRpcError> { Ok(Vec::new()) };
+        let (prs, errors) = collect_author_prs("ada", search, view).await;
+        assert!(prs.is_empty());
+        assert!(errors.is_empty());
+        let query = Query {
+            person: None,
+            sources: Sources::default(),
+            stale_days: None,
+            as_of: Some("2026-11-10".into()),
+            include_closed: None,
+        };
+        let report = assemble(
+            &query,
+            parse_as_of("2026-11-10").unwrap(),
+            Collected {
+                tickets: Vec::new(),
+                prs,
+                errors,
+            },
+            None,
+        );
+        let value = serde_json::to_value(&report).unwrap();
+        assert_ne!(value["github"]["status"], "error");
+        assert!(value["github"]["message"].is_null());
+        assert!(report.source_errors.is_empty());
+        assert!(report.orphan_prs.is_empty());
+        assert!(!report.markdown.contains("Warning"));
+    }
+
+    #[tokio::test]
     async fn author_search_failure_becomes_a_source_error_naming_the_author() {
         let search = async |_: Value| -> Result<Value, JsonRpcError> {
             Err(internal("tool search_pull_requests not found"))
