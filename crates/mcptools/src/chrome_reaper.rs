@@ -1,10 +1,10 @@
 use crate::prelude::*;
 use mcptools_core::chrome::{
-    is_running, orphaned_and_ours, parse_process_line, recorded_chrome_matches, ChromeRecord,
-    ProcessEntry, ProcessIdentity,
+    is_running, orphaned_and_ours, parse_process_line, recorded_chrome_matches, retry_after,
+    CheckFailure, ChromeRecord, ProcessEntry, ProcessIdentity, Retry,
 };
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 #[derive(Debug, clap::Args)]
@@ -29,11 +29,12 @@ pub(crate) fn inspect(pid: u32) -> Result<Option<ProcessIdentity>> {
     if pid <= 1 {
         return Ok(None);
     }
-    let output = Command::new("ps")
-        .env("LC_ALL", "C")
-        .args(["-ww", "-p", &pid.to_string()])
-        .args(PROCESS_COLUMNS)
-        .output()?;
+    let output = run_ps(
+        Command::new("ps")
+            .env("LC_ALL", "C")
+            .args(["-ww", "-p", &pid.to_string()])
+            .args(PROCESS_COLUMNS),
+    )?;
     if !output.status.success() {
         if output.status.code() == Some(1) && output.stdout.is_empty() {
             return Ok(None);
@@ -46,16 +47,34 @@ pub(crate) fn inspect(pid: u32) -> Result<Option<ProcessIdentity>> {
     Ok((!entry.zombie).then_some(entry.identity))
 }
 
+#[cfg(test)]
+thread_local! {
+    static PS_FAILURES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+fn run_ps(command: &mut Command) -> Result<Output> {
+    #[cfg(test)]
+    if PS_FAILURES.with(|failures| {
+        let remaining = failures.get();
+        failures.set(remaining.saturating_sub(1));
+        remaining > 0
+    }) {
+        return Err(eyre!("injected ps failure"));
+    }
+    Ok(command.output()?)
+}
+
 const PROCESS_COLUMNS: [&str; 10] = [
     "-o", "pid=", "-o", "ppid=", "-o", "lstart=", "-o", "stat=", "-o", "command=",
 ];
 
 fn snapshot() -> Result<Vec<ProcessEntry>> {
-    let output = Command::new("ps")
-        .env("LC_ALL", "C")
-        .arg("-axww")
-        .args(PROCESS_COLUMNS)
-        .output()?;
+    let output = run_ps(
+        Command::new("ps")
+            .env("LC_ALL", "C")
+            .arg("-axww")
+            .args(PROCESS_COLUMNS),
+    )?;
     if !output.status.success() {
         return Err(eyre!("Cannot list processes"));
     }
@@ -69,9 +88,7 @@ fn chrome_process(record: &ChromeRecord) -> Result<Option<ProcessIdentity>> {
     if let Some(chrome) = &record.chrome {
         return inspect(chrome.pid);
     }
-    let output = Command::new("ps")
-        .args(["-axww", "-o", "pid=", "-o", "command="])
-        .output()?;
+    let output = run_ps(Command::new("ps").args(["-axww", "-o", "pid=", "-o", "command="]))?;
     if !output.status.success() {
         return Err(eyre!("Cannot find pending Chrome"));
     }
@@ -253,28 +270,38 @@ fn remove_record(path: &Path, record: &ChromeRecord) -> Result<()> {
     Ok(())
 }
 
-fn check(path: &Path) -> Result<bool> {
+fn load_record(path: &Path) -> Result<Option<ChromeRecord>> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
-    let record: ChromeRecord = serde_json::from_slice(&bytes)?;
+    Ok(Some(serde_json::from_slice(&bytes)?))
+}
+
+fn check(path: &Path) -> Result<bool> {
+    match load_record(path)? {
+        Some(record) => check_record(path, &record),
+        None => Ok(true),
+    }
+}
+
+fn check_record(path: &Path, record: &ChromeRecord) -> Result<bool> {
     let owner = inspect(record.owner.pid)?;
-    let chrome = chrome_process(&record)?;
-    if orphaned_and_ours(&record, owner.as_ref(), chrome.as_ref()) {
+    let chrome = chrome_process(record)?;
+    if orphaned_and_ours(record, owner.as_ref(), chrome.as_ref()) {
         terminate_tree(
-            &record,
+            record,
             chrome.as_ref().ok_or_else(|| eyre!("Missing orphan"))?,
         )?;
-        remove_record(path, &record)?;
+        remove_record(path, record)?;
         return Ok(true);
     }
     if chrome.is_none() && (record.chrome.is_some() || owner.as_ref() != Some(&record.owner)) {
-        remove_record(path, &record)?;
+        remove_record(path, record)?;
         return Ok(true);
     }
-    Ok(chrome.is_some() && !recorded_chrome_matches(&record, chrome.as_ref()))
+    Ok(chrome.is_some() && !recorded_chrome_matches(record, chrome.as_ref()))
 }
 
 pub(crate) fn sweep() -> Result<()> {
@@ -296,10 +323,138 @@ pub(crate) fn sweep() -> Result<()> {
 }
 
 pub(crate) fn run(app: App) -> Result<()> {
+    drive(&app.record, Duration::from_millis(500))
+}
+
+fn drive(path: &Path, interval: Duration) -> Result<()> {
+    let mut consecutive = 0;
     loop {
-        if check(&app.record)? {
-            return Ok(());
+        let (failure, error) = match load_record(path) {
+            Ok(None) => return Ok(()),
+            Ok(Some(record)) => match check_record(path, &record) {
+                Ok(true) => return Ok(()),
+                Ok(false) => {
+                    consecutive = 0;
+                    std::thread::sleep(interval);
+                    continue;
+                }
+                Err(error) => (CheckFailure::Transient, error),
+            },
+            Err(error) => (CheckFailure::Fatal, error),
+        };
+        match retry_after(failure, consecutive) {
+            Retry::Again { consecutive: next } => {
+                std::eprintln!("Chrome reaper check failed, retrying: {error}");
+                consecutive = next;
+                std::thread::sleep(interval);
+            }
+            Retry::GiveUp => return Err(error),
         }
-        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mcptools_core::chrome::MAX_CONSECUTIVE_CHECK_ERRORS;
+
+    const TICK: Duration = Duration::from_millis(1);
+
+    struct Kill(std::process::Child);
+
+    impl Drop for Kill {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    fn dead_owner() -> ProcessIdentity {
+        let mut owner = Command::new("sleep").arg("30").spawn().unwrap();
+        let identity = inspect(owner.id()).unwrap().unwrap();
+        owner.kill().unwrap();
+        owner.wait().unwrap();
+        identity
+    }
+
+    fn orphan(directory: &Path) -> (PathBuf, Kill, ChromeRecord) {
+        let profile = directory.join("profile-test");
+        let browser = Kill(
+            Command::new("perl")
+                .args(["-e", "sleep 30", "--"])
+                .arg(format!("--user-data-dir={}", profile.display()))
+                .args(["--remote-debugging-port=0", "--headless=new"])
+                .spawn()
+                .unwrap(),
+        );
+        let chrome = (0..200)
+            .find_map(|_| {
+                let found = inspect(browser.0.id()).unwrap();
+                if found.is_none() {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                found
+            })
+            .unwrap();
+        let record = ChromeRecord {
+            owner: dead_owner(),
+            chrome: Some(chrome),
+            profile: profile.to_str().unwrap().into(),
+        };
+        let path = directory.join("orphan.json");
+        std::fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+        (path, browser, record)
+    }
+
+    fn alive(record: &ChromeRecord) -> bool {
+        inspect(record.chrome.as_ref().unwrap().pid)
+            .unwrap()
+            .as_ref()
+            == record.chrome.as_ref()
+    }
+
+    #[test]
+    fn reaper_survives_failed_ps_calls_and_reaps_orphan_when_ps_recovers() {
+        let directory = tempfile::tempdir().unwrap();
+        let (path, _browser, record) = orphan(directory.path());
+        PS_FAILURES.with(|failures| failures.set(5));
+        drive(&path, TICK).unwrap();
+        assert!(!alive(&record), "orphan Chrome survived");
+        assert!(!path.exists(), "record left behind");
+    }
+
+    #[test]
+    fn reaper_gives_up_only_after_consecutive_ps_failures_reach_the_cap() {
+        let directory = tempfile::tempdir().unwrap();
+        let (path, _browser, record) = orphan(directory.path());
+        PS_FAILURES.with(|failures| failures.set(u32::MAX));
+        assert!(drive(&path, TICK).is_err());
+        let remaining = PS_FAILURES.with(std::cell::Cell::get);
+        assert_eq!(u32::MAX - remaining, MAX_CONSECUTIVE_CHECK_ERRORS);
+        PS_FAILURES.with(|failures| failures.set(0));
+        assert!(alive(&record));
+    }
+
+    #[test]
+    fn reaper_counts_only_consecutive_failures() {
+        let directory = tempfile::tempdir().unwrap();
+        let (path, _browser, record) = orphan(directory.path());
+        PS_FAILURES.with(|failures| failures.set(MAX_CONSECUTIVE_CHECK_ERRORS - 1));
+        drive(&path, TICK).unwrap();
+        assert!(!alive(&record));
+    }
+
+    #[test]
+    fn reaper_stays_fatal_on_corrupt_record() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("bad.json");
+        std::fs::write(&path, b"{").unwrap();
+        assert!(drive(&path, TICK).is_err());
+    }
+
+    #[test]
+    fn reaper_exits_when_record_is_gone() {
+        let directory = tempfile::tempdir().unwrap();
+        drive(&directory.path().join("missing.json"), TICK).unwrap();
     }
 }

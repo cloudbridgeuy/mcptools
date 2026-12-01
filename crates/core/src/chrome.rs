@@ -14,6 +14,30 @@ pub struct ChromeRecord {
     pub profile: String,
 }
 
+pub const MAX_CONSECUTIVE_CHECK_ERRORS: u32 = 20;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckFailure {
+    Fatal,
+    Transient,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Retry {
+    Again { consecutive: u32 },
+    GiveUp,
+}
+
+pub fn retry_after(failure: CheckFailure, consecutive_before: u32) -> Retry {
+    let consecutive = consecutive_before.saturating_add(1);
+    match failure {
+        CheckFailure::Transient if consecutive < MAX_CONSECUTIVE_CHECK_ERRORS => {
+            Retry::Again { consecutive }
+        }
+        _ => Retry::GiveUp,
+    }
+}
+
 pub fn orphaned_and_ours(
     record: &ChromeRecord,
     owner: Option<&ProcessIdentity>,
@@ -268,5 +292,45 @@ mod tests {
                 })
             ));
         }
+    }
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+
+    #[test]
+    fn fatal_failure_gives_up_at_once() {
+        assert_eq!(retry_after(CheckFailure::Fatal, 0), Retry::GiveUp);
+    }
+
+    #[test]
+    fn transient_failure_counts_up() {
+        assert_eq!(
+            retry_after(CheckFailure::Transient, 0),
+            Retry::Again { consecutive: 1 }
+        );
+    }
+
+    #[test]
+    fn transient_failure_gives_up_at_the_cap() {
+        assert_eq!(
+            retry_after(CheckFailure::Transient, MAX_CONSECUTIVE_CHECK_ERRORS - 2),
+            Retry::Again {
+                consecutive: MAX_CONSECUTIVE_CHECK_ERRORS - 1
+            }
+        );
+        assert_eq!(
+            retry_after(CheckFailure::Transient, MAX_CONSECUTIVE_CHECK_ERRORS - 1),
+            Retry::GiveUp
+        );
+    }
+
+    #[test]
+    fn counter_overflow_gives_up() {
+        assert_eq!(
+            retry_after(CheckFailure::Transient, u32::MAX),
+            Retry::GiveUp
+        );
     }
 }
