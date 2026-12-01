@@ -724,6 +724,31 @@ lives in `crates/core/src/web_url.rs`; classes live in
 `crates/mcptools/src/sandbox/web.js`. Not provided: `Blob`, `FormData`,
 `ReadableStream`, `structuredClone`, `crypto`.
 
+`present` in `execute` (GUZ-1974): synchronous text helpers that return
+ready-to-paste strings. Logic is pure in `crates/core/src/present/`; the thin
+binding is `crates/mcptools/src/sandbox/present.js`. Widths use Unicode display
+width, so CJK and emoji align. Failures throw `TypeError` (empty data, ragged
+rows, non-numeric chart values, too-large input, bad options).
+
+- `present.table(rows, {style, columns, maxRows})`: `rows` is an array of
+  objects (columns are the union of keys in JS insertion order, missing keys are
+  blank) or an array of arrays (all the same length, else `RaggedRows`).
+  `style` is `markdown` (default), `box`, or `compact`. `maxRows` defaults to
+  10000.
+- `present.ascii.bar(data, {width})`, `.line(data, {width, height})`,
+  `.sparkline(data)`, `.histogram(data, {bins, width})`: `data` is an array of
+  numbers, an array of `{label, value}`, or an object `{label: number}`. Default
+  width 40, height 10, bins 10; width and height max 500, points max 10000.
+- `present.tree(value, {maxDepth})`: box-drawing tree of nested JSON; object keys print in sorted order.
+- `present.diff(before, after, context = 3)`: unified line diff with `@@`
+  hunks; empty string when equal; inputs over 4M line pairs return a one-line
+  "diff too large" notice.
+- `present.timeline(items, width = 40)`: items are `{label, start, end?}`;
+  `start` and `end` are numbers, `Date`, or date strings; no `end` draws a
+  point.
+
+Image helpers (chart PNG, Mermaid) are out of scope.
+
 Intl in `execute` (QuickJS has none; this is a small polyfill in
 `crates/mcptools/src/sandbox/intl.js`): `Intl.NumberFormat` (decimal, percent,
 currency USD/EUR/GBP/JPY symbols, min/max fraction digits, `useGrouping`),

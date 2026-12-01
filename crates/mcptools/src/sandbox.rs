@@ -22,6 +22,7 @@ pub struct Bindings {
 pub const WEB: &str = include_str!("sandbox/web.js");
 pub const INTL: &str = include_str!("sandbox/intl.js");
 pub const INTL_LAZY: &str = include_str!("sandbox/intl_lazy.js");
+pub const PRESENT: &str = include_str!("sandbox/present.js");
 
 pub const PRELUDE: &str = r#"
 globalThis.console = {
@@ -202,11 +203,14 @@ async fn eval(
             install_fetch(&ctx, bindings.trace.clone()).map_err(|err| eval_error(&ctx, err))?;
             install_web(&ctx).map_err(|err| eval_error(&ctx, err))?;
             install_intl(&ctx).map_err(|err| eval_error(&ctx, err))?;
+            install_present(&ctx).map_err(|err| eval_error(&ctx, err))?;
             ctx.eval::<(), _>(PRELUDE)
                 .map_err(|err| eval_error(&ctx, err))?;
             ctx.eval::<(), _>(WEB)
                 .map_err(|err| eval_error(&ctx, err))?;
             ctx.eval::<(), _>(INTL_LAZY)
+                .map_err(|err| eval_error(&ctx, err))?;
+            ctx.eval::<(), _>(PRESENT)
                 .map_err(|err| eval_error(&ctx, err))?;
             bindings::install(&ctx, &bindings, &installed_for)
                 .map_err(|err| eval_error(&ctx, err))?;
@@ -291,6 +295,18 @@ fn install_fetch<'js>(ctx: &Ctx<'js>, recorder: trace::Recorder) -> rquickjs::Re
 fn install_intl(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
     let load = Func::from(|ctx: Ctx| -> rquickjs::Result<()> { ctx.eval::<(), _>(INTL) });
     ctx.globals().set("__loadIntl", load)
+}
+
+fn install_present(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
+    let present = Func::from(
+        |ctx: Ctx, op: String, args: String| -> rquickjs::Result<String> {
+            let args: Vec<serde_json::Value> = serde_json::from_str(&args)
+                .map_err(|err| Exception::throw_type(&ctx, &err.to_string()))?;
+            mcptools_core::present::call(&op, &args)
+                .map_err(|err| Exception::throw_type(&ctx, &err.to_string()))
+        },
+    );
+    ctx.globals().set("__present", present)
 }
 
 fn install_web(ctx: &Ctx<'_>) -> rquickjs::Result<()> {

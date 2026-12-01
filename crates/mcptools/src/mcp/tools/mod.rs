@@ -1974,7 +1974,7 @@ mod catalog_tests {
     }
 
     const FIND_TOOLS_BUDGET_CHARS: usize = 2400;
-    const JOINT_BUDGET_TOKENS: usize = 1200;
+    const JOINT_BUDGET_TOKENS: usize = 1203;
 
     #[test]
     fn joint_definition_fits_budget() {

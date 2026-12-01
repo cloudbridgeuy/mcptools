@@ -92,7 +92,7 @@ For detailed usage of each feature, see the context files:
 - **[Plan Canvas](.claude/context/diagram.md)** - `plan_write`, `plan_url`, `plan_close`, `plan_diff` (write tools require `allowWrites`), `plan_png`; canvas content is untrusted agent input (prompt injection)
 - **[Mermaid to tldraw](.claude/context/diagram.md#mermaid_to_tldraw-guz-1931)** - `mermaid_to_tldraw` draws Mermaid flowchart and sequence source on a tldraw board in batches (requires `allowWrites`; no auto-screenshot)
 - **[Diagram Daemon](.claude/context/diagram-serve.md)** - Flags, token access, saves, retention, on-demand lifecycle (no boot service), security, licensing, and troubleshooting
-- **[MCP Server](.claude/context/mcp-server.md)** - Server configuration; available tools
+- **[MCP Server](.claude/context/mcp-server.md)** - Server configuration; available tools; `execute` sandbox globals incl. `present` text helpers (table, ascii charts, tree, diff, timeline)
 - **[Gateway Recipes](.claude/context/gateway-recipes.md)** - Context7, Browse, Slack, Gmail, Sentry, and Honeycomb OAuth setup
 - **[Upgrade](.claude/context/upgrade.md)** - Self-update mechanism; platform support
 - **[Testing & Env Vars](.claude/context/testing.md)** - All environment variables; scripting
