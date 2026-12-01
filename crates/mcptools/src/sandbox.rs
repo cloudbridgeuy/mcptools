@@ -204,6 +204,7 @@ async fn eval(
             install_web(&ctx).map_err(|err| eval_error(&ctx, err))?;
             install_intl(&ctx).map_err(|err| eval_error(&ctx, err))?;
             install_present(&ctx).map_err(|err| eval_error(&ctx, err))?;
+            install_present_image(&ctx).map_err(|err| eval_error(&ctx, err))?;
             ctx.eval::<(), _>(PRELUDE)
                 .map_err(|err| eval_error(&ctx, err))?;
             ctx.eval::<(), _>(WEB)
@@ -307,6 +308,21 @@ fn install_present(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
         },
     );
     ctx.globals().set("__present", present)
+}
+
+fn install_present_image<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
+    let render = Function::new(
+        ctx.clone(),
+        Async(move |ctx: Ctx<'js>, op: String, args: String| async move {
+            let args: Vec<serde_json::Value> = serde_json::from_str(&args)
+                .map_err(|err| Exception::throw_type(&ctx, &err.to_string()))?;
+            tokio::task::spawn_blocking(move || crate::present_image::call(&op, &args))
+                .await
+                .map_err(|err| Exception::throw_type(&ctx, &err.to_string()))?
+                .map_err(|err| Exception::throw_type(&ctx, &err.to_string()))
+        }),
+    )?;
+    ctx.globals().set("__presentImage", render)
 }
 
 fn install_web(ctx: &Ctx<'_>) -> rquickjs::Result<()> {

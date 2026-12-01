@@ -354,3 +354,15 @@ fn call_dispatches_charts_with_options() {
             == 3
     );
 }
+
+#[test]
+fn bar_chart_draws_a_glyph_for_small_nonzero_values_next_to_a_large_one() {
+    let chart = AsciiChart::Bar {
+        labels: vec!["a".into(), "b".into(), "c".into(), "d".into()],
+        values: vec![244.0, 2.0, 1.0, 0.0],
+    };
+    let out = ascii_chart(&chart, 40, 10).unwrap();
+    let blocks: Vec<usize> = out.lines().map(|l| l.matches('█').count()).collect();
+    assert!(blocks[1] >= 1 && blocks[2] >= 1, "{out}");
+    assert_eq!(blocks[3], 0, "{out}");
+}

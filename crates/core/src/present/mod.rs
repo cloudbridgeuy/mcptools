@@ -1,9 +1,12 @@
 mod chart;
 mod diff;
+mod image;
 mod table;
 mod timeline;
 mod tree;
 
+#[cfg(test)]
+mod image_tests;
 #[cfg(test)]
 mod tests;
 
@@ -12,6 +15,10 @@ use serde_json::Value;
 
 pub use chart::{ascii_chart, series, AsciiChart, Series};
 pub use diff::diff;
+pub use image::{
+    chart_svg, expired_images, image_file_name, image_markdown, mermaid_page, parse_chart,
+    ChartSpec, Frame, ImageFormat, Theme,
+};
 pub use table::table;
 pub use timeline::{timeline, TimelineItem};
 pub use tree::tree;
@@ -36,6 +43,8 @@ pub enum PresentError {
     TooLarge { limit: usize },
     #[error("{message}")]
     InvalidArgument { message: String },
+    #[error("{message}")]
+    Render { message: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]

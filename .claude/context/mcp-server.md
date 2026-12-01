@@ -747,7 +747,32 @@ rows, non-numeric chart values, too-large input, bad options).
   `start` and `end` are numbers, `Date`, or date strings; no `end` draws a
   point.
 
-Image helpers (chart PNG, Mermaid) are out of scope.
+Image helpers (GUZ-1975) are async and return `{path, markdown}`, where
+`markdown` is `![alt](path)` (the path is wrapped in `<...>` when it holds a
+space or parenthesis). Failures throw `TypeError`.
+
+- `await present.chart({type, data, title?, width?, height?, theme?})`: `type`
+  is `bar`, `line`, `pie`, or `scatter`. `data` for bar, line, and pie has the
+  same shapes as `present.ascii.bar`; for scatter it is an array of `[x, y]` or
+  `{x, y}`. `theme` is `light` (default) or `dark`. Size defaults to 640x400
+  (min 100, max 2000). Pie values must be non-negative with a positive total.
+  Alt text is the title, else `chart`. SVG is generated in
+  `crates/core/src/present/image.rs` (deterministic, no I/O) and rasterized to
+  PNG by resvg in `crates/mcptools/src/present_image.rs`. No Chrome. Text uses
+  system fonts; with none installed the labels are blank.
+- `await present.mermaid(source, {format})`: `format` is `png` (default) or
+  `svg`. Renders in headless Chrome with the bundled Mermaid 11.12.0 (same
+  launcher as `md render`; `securityLevel` is `strict`). Needs Chrome 156+;
+  without it the call throws at once with `present.mermaid needs Chrome 156+`.
+  Source is limited to 100000 bytes; a 60 s page timeout applies. Alt text is
+  `diagram`.
+- Files are named `present-<hash>.<png|svg>` (content hash; same input reuses
+  the name) under `<data dir>/mcptools/present/`. Each call then sweeps that
+  directory with the trace retention settings (`MCPTOOLS_TRACE_RETENTION_DAYS`,
+  `MCPTOOLS_TRACE_MAX_FILES`, and their `[mcp]` keys): older files and files
+  past the cap are deleted. Only `present-*` files are touched.
+- `present.ascii.bar` draws at least one glyph for every non-zero value, so
+  small values next to a large one stay visible.
 
 Intl in `execute` (QuickJS has none; this is a small polyfill in
 `crates/mcptools/src/sandbox/intl.js`): `Intl.NumberFormat` (decimal, percent,

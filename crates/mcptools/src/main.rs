@@ -27,6 +27,7 @@ mod pdf;
 mod plan_render;
 mod plan_store;
 mod prelude;
+mod present_image;
 mod sandbox;
 mod trace;
 mod upgrade;

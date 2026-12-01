@@ -112,7 +112,7 @@ fn bounds(values: &[f64]) -> (f64, f64) {
         })
 }
 
-fn fmt(value: f64) -> String {
+pub(super) fn fmt(value: f64) -> String {
     let text = format!("{value:.2}");
     text.trim_end_matches('0').trim_end_matches('.').to_string()
 }
@@ -153,7 +153,12 @@ fn bar(labels: &[String], values: &[f64], width: usize) -> String {
             let len = if peak == 0.0 {
                 0
             } else {
-                (value.abs() / peak * space as f64).round() as usize
+                let scaled = (value.abs() / peak * space as f64).round() as usize;
+                if *value == 0.0 {
+                    0
+                } else {
+                    scaled.max(1)
+                }
             };
             let glyph = if *value < 0.0 { "░" } else { "█" };
             format!("{} │{} {text}", pad(name, label_width), glyph.repeat(len))
