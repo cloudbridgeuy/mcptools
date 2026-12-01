@@ -760,6 +760,11 @@ space or parenthesis). Failures throw `TypeError`.
   `crates/core/src/present/image.rs` (deterministic, no I/O) and rasterized to
   PNG by resvg in `crates/mcptools/src/present_image.rs`. No Chrome. Text uses
   system fonts; with none installed the labels are blank.
+  Bar, line, and scatter axes use round ticks (step 1, 2, or 5 times a power
+  of ten, at most 5 intervals) and the axis end extends to the next tick (max
+  245 gives 0, 50, ..., 250). Bars show a value label above the bar (inside
+  when above would leave the frame or hit the title; below for negative bars),
+  and every non-zero bar is at least 3 px tall. Pie is unchanged.
 - `await present.mermaid(source, {format})`: `format` is `png` (default) or
   `svg`. Renders in headless Chrome with the bundled Mermaid 11.12.0 (same
   launcher as `md render`; `securityLevel` is `strict`). Needs Chrome 156+;

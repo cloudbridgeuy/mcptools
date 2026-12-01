@@ -11,7 +11,11 @@ const MAX_SIZE: u32 = MAX_DIMENSION as u32 * 4;
 const MARGIN_LEFT: f64 = 64.0;
 const MARGIN_RIGHT: f64 = 24.0;
 const MARGIN_BOTTOM: f64 = 40.0;
-const TICKS: usize = 4;
+const MAX_INTERVALS: i64 = 5;
+const MIN_BAR_HEIGHT: f64 = 3.0;
+const LABEL_SIZE: f64 = 11.0;
+const LABEL_GAP: f64 = 4.0;
+const TITLE_BOTTOM: f64 = 34.0;
 const FILE_PREFIX: &str = "present-";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
@@ -277,6 +281,40 @@ fn span(lo: f64, hi: f64) -> (f64, f64) {
     }
 }
 
+struct Axis {
+    lo: f64,
+    hi: f64,
+    ticks: Vec<(f64, String)>,
+}
+
+fn nice_axis(lo: f64, hi: f64) -> Axis {
+    let (lo, hi) = span(lo, hi);
+    let base = ((hi - lo).log10().floor() as i32) - 2;
+    let (step, first, last, decimals) = (base..=base + 4)
+        .flat_map(|e| [1.0, 2.0, 5.0].map(|m| (m, e)))
+        .map(|(m, e)| (m * 10f64.powi(e), e))
+        .map(|(step, e)| {
+            let first = (lo / step + 1e-9).floor() as i64;
+            let last = (hi / step - 1e-9).ceil() as i64;
+            (step, first, last, (-e).max(0) as usize)
+        })
+        .find(|(_, first, last, _)| last - first <= MAX_INTERVALS)
+        .unwrap_or((hi - lo, 0, 1, 0));
+    let scale = 10f64.powi(decimals as i32);
+    let ticks: Vec<(f64, String)> = (first..=last)
+        .map(|k| {
+            let rounded = (k as f64 * step * scale).round() / scale;
+            let value = if rounded == 0.0 { 0.0 } else { rounded };
+            (value, format!("{value:.decimals$}"))
+        })
+        .collect();
+    Axis {
+        lo: ticks[0].0,
+        hi: ticks[ticks.len() - 1].0,
+        ticks,
+    }
+}
+
 fn range(values: impl Iterator<Item = f64>) -> (f64, f64) {
     values.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
         (lo.min(v), hi.max(v))
@@ -308,10 +346,9 @@ fn open(frame: &Frame, palette: &Palette) -> Vec<String> {
     out
 }
 
-fn y_axis(out: &mut Vec<String>, plot: &Plot, lo: f64, hi: f64, palette: &Palette) {
-    for i in 0..=TICKS {
-        let value = lo + (hi - lo) * i as f64 / TICKS as f64;
-        let y = plot.y(value, lo, hi);
+fn y_axis(out: &mut Vec<String>, plot: &Plot, axis: &Axis, palette: &Palette) {
+    for (value, text) in &axis.ticks {
+        let y = plot.y(*value, axis.lo, axis.hi);
         out.push(format!(
             r#"<line x1="{}" y1="{}" x2="{}" y2="{}" stroke="{}"/>"#,
             n(plot.left),
@@ -326,21 +363,20 @@ fn y_axis(out: &mut Vec<String>, plot: &Plot, lo: f64, hi: f64, palette: &Palett
             "end",
             11,
             palette.text,
-            &n(value),
+            text,
         ));
     }
 }
 
-fn x_axis(out: &mut Vec<String>, plot: &Plot, lo: f64, hi: f64, palette: &Palette) {
-    for i in 0..=TICKS {
-        let value = lo + (hi - lo) * i as f64 / TICKS as f64;
+fn x_axis(out: &mut Vec<String>, plot: &Plot, axis: &Axis, palette: &Palette) {
+    for (value, text) in &axis.ticks {
         out.push(text_el(
-            plot.x(value, lo, hi),
+            plot.x(*value, axis.lo, axis.hi),
             plot.bottom + 18.0,
             "middle",
             11,
             palette.text,
-            &n(value),
+            text,
         ));
     }
 }
@@ -366,26 +402,77 @@ fn category_labels(
     }
 }
 
+fn bar_label(
+    out: &mut Vec<String>,
+    plot: &Plot,
+    frame: &Frame,
+    (x, top, bottom): (f64, f64, f64),
+    value: f64,
+    palette: &Palette,
+) {
+    let floor = if frame.title.is_some() {
+        TITLE_BOTTOM
+    } else {
+        0.0
+    };
+    let (y, fill) = if value >= 0.0 {
+        if top - LABEL_GAP - LABEL_SIZE >= floor {
+            (top - LABEL_GAP, palette.text)
+        } else {
+            (top + LABEL_GAP + LABEL_SIZE, palette.background)
+        }
+    } else if bottom + LABEL_GAP + LABEL_SIZE <= plot.bottom {
+        (bottom + LABEL_GAP + LABEL_SIZE, palette.text)
+    } else {
+        (bottom - LABEL_GAP, palette.background)
+    };
+    out.push(text_el(x, y, "middle", LABEL_SIZE as u32, fill, &n(value)));
+}
+
 fn bar_svg(frame: &Frame, labels: &[String], values: &[f64], palette: &Palette) -> Vec<String> {
     let plot = Plot::new(frame);
     let (min, max) = range(values.iter().copied());
-    let (lo, hi) = span(min.min(0.0), max.max(0.0));
+    let (min, max) = (min.min(0.0), max.max(0.0));
+    let axis = if max > min {
+        nice_axis(min, max)
+    } else {
+        nice_axis(0.0, 1.0)
+    };
     let mut out = open(frame, palette);
-    y_axis(&mut out, &plot, lo, hi, palette);
+    y_axis(&mut out, &plot, &axis, palette);
     let band = plot.band(values.len());
     let width = band * 0.6;
+    let base = plot.y(0.0, axis.lo, axis.hi);
     for (i, value) in values.iter().enumerate() {
         let x = plot.left + band * i as f64 + (band - width) / 2.0;
-        let top = plot.y(value.max(0.0), lo, hi);
-        let base = plot.y(value.min(0.0), lo, hi);
+        let height = if *value == 0.0 {
+            0.0
+        } else {
+            (plot.y(*value, axis.lo, axis.hi) - base)
+                .abs()
+                .max(MIN_BAR_HEIGHT)
+        };
+        let (top, bottom) = if *value >= 0.0 {
+            (base - height, base)
+        } else {
+            (base, base + height)
+        };
         out.push(format!(
             r#"<rect x="{}" y="{}" width="{}" height="{}" fill="{}"/>"#,
             n(x),
             n(top),
             n(width),
-            n(base - top),
+            n(height),
             palette.series[0]
         ));
+        bar_label(
+            &mut out,
+            &plot,
+            frame,
+            (x + width / 2.0, top, bottom),
+            *value,
+            palette,
+        );
     }
     category_labels(&mut out, &plot, labels, values.len(), palette);
     out
@@ -394,9 +481,10 @@ fn bar_svg(frame: &Frame, labels: &[String], values: &[f64], palette: &Palette) 
 fn line_svg(frame: &Frame, labels: &[String], values: &[f64], palette: &Palette) -> Vec<String> {
     let plot = Plot::new(frame);
     let (min, max) = range(values.iter().copied());
-    let (lo, hi) = span(min, max);
+    let axis = nice_axis(min, max);
+    let (lo, hi) = (axis.lo, axis.hi);
     let mut out = open(frame, palette);
-    y_axis(&mut out, &plot, lo, hi, palette);
+    y_axis(&mut out, &plot, &axis, palette);
     let band = plot.band(values.len());
     let points: Vec<(f64, f64)> = values
         .iter()
@@ -426,11 +514,13 @@ fn line_svg(frame: &Frame, labels: &[String], values: &[f64], palette: &Palette)
 
 fn scatter_svg(frame: &Frame, points: &[(f64, f64)], palette: &Palette) -> Vec<String> {
     let plot = Plot::new(frame);
-    let (x_lo, x_hi) = span_of(points.iter().map(|p| p.0));
-    let (y_lo, y_hi) = span_of(points.iter().map(|p| p.1));
+    let x_axis_spec = axis_of(points.iter().map(|p| p.0));
+    let y_axis_spec = axis_of(points.iter().map(|p| p.1));
+    let (x_lo, x_hi) = (x_axis_spec.lo, x_axis_spec.hi);
+    let (y_lo, y_hi) = (y_axis_spec.lo, y_axis_spec.hi);
     let mut out = open(frame, palette);
-    y_axis(&mut out, &plot, y_lo, y_hi, palette);
-    x_axis(&mut out, &plot, x_lo, x_hi, palette);
+    y_axis(&mut out, &plot, &y_axis_spec, palette);
+    x_axis(&mut out, &plot, &x_axis_spec, palette);
     for (x, y) in points {
         out.push(format!(
             r#"<circle cx="{}" cy="{}" r="4" fill="{}"/>"#,
@@ -442,9 +532,9 @@ fn scatter_svg(frame: &Frame, points: &[(f64, f64)], palette: &Palette) -> Vec<S
     out
 }
 
-fn span_of(values: impl Iterator<Item = f64>) -> (f64, f64) {
+fn axis_of(values: impl Iterator<Item = f64>) -> Axis {
     let (lo, hi) = range(values);
-    span(lo, hi)
+    nice_axis(lo, hi)
 }
 
 fn pie_svg(

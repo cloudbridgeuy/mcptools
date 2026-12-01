@@ -215,3 +215,147 @@ fn mermaid_page_embeds_script_and_escapes_source() {
     assert!(!page.contains("</script><b>"), "{page}");
     assert!(page.contains("graph TD; A--\\u003eB"), "{page}");
 }
+
+fn bar_of(values: &[f64], title: Option<&str>) -> String {
+    let labels: Vec<String> = (0..values.len()).map(|i| format!("k{i}")).collect();
+    let spec = ChartSpec::Bar {
+        frame: Frame {
+            title: title.map(String::from),
+            width: 640,
+            height: 400,
+        },
+        labels,
+        values: values.to_vec(),
+    };
+    chart_svg(&spec, Theme::Light).unwrap()
+}
+
+fn texts(svg: &str, anchor: &str) -> Vec<String> {
+    let marker = format!(r#"text-anchor="{anchor}""#);
+    svg.lines()
+        .filter(|l| l.starts_with("<text") && l.contains(&marker))
+        .map(|l| {
+            let start = l.find('>').unwrap() + 1;
+            l[start..l.rfind("</text>").unwrap()].to_string()
+        })
+        .collect()
+}
+
+fn y_ticks(svg: &str) -> Vec<String> {
+    texts(svg, "end")
+}
+
+fn bar_rects(svg: &str) -> Vec<(f64, f64)> {
+    let attr = |l: &str, key: &str| -> f64 {
+        let pat = format!(r#" {key}=""#);
+        let s = l.find(&pat).unwrap() + pat.len();
+        l[s..s + l[s..].find('"').unwrap()].parse().unwrap()
+    };
+    svg.lines()
+        .filter(|l| l.starts_with("<rect") && l.contains("#2f6fdb"))
+        .map(|l| (attr(l, "y"), attr(l, "height")))
+        .collect()
+}
+
+#[test]
+fn nice_ticks_extend_max_to_next_step() {
+    assert_eq!(
+        y_ticks(&bar_of(&[2.0, 245.0], None)),
+        ["0", "50", "100", "150", "200", "250"]
+    );
+}
+
+#[test]
+fn nice_ticks_are_integers_for_small_integer_data() {
+    let ticks = y_ticks(&bar_of(&[3.0, 7.0], None));
+    assert!(ticks.iter().all(|t| !t.contains('.')), "{ticks:?}");
+    assert_eq!(ticks.first().map(String::as_str), Some("0"));
+    assert!(
+        ticks.last().unwrap().parse::<f64>().unwrap() >= 7.0,
+        "{ticks:?}"
+    );
+}
+
+#[test]
+fn nice_ticks_have_no_float_noise_for_fractions() {
+    let ticks = y_ticks(&bar_of(&[0.1, 0.3], None));
+    assert_eq!(ticks, ["0.0", "0.1", "0.2", "0.3"]);
+    for svg in [
+        bar_of(&[0.05, 0.17, 0.3], None),
+        bar_of(&[0.001, 0.0035], None),
+    ] {
+        assert!(!svg.contains("0000000"), "{svg}");
+        assert!(!svg.contains("9999999"), "{svg}");
+    }
+}
+
+#[test]
+fn nice_ticks_handle_all_zero_values() {
+    let ticks = y_ticks(&bar_of(&[0.0, 0.0], None));
+    assert_eq!(ticks.first().map(String::as_str), Some("0.0"));
+    assert!(ticks.len() >= 2, "{ticks:?}");
+    assert!(ticks.iter().all(|t| !t.starts_with('-')), "{ticks:?}");
+}
+
+#[test]
+fn nice_ticks_handle_negative_ranges() {
+    assert_eq!(
+        y_ticks(&bar_of(&[-245.0, -2.0], None)),
+        ["-250", "-200", "-150", "-100", "-50", "0"]
+    );
+    assert_eq!(
+        y_ticks(&bar_of(&[-30.0, 70.0], None)),
+        ["-50", "0", "50", "100"]
+    );
+}
+
+#[test]
+fn line_and_scatter_use_nice_y_ticks() {
+    let line = ChartSpec::Line {
+        frame: frame(None),
+        labels: names(&["a", "b"]),
+        values: vec![3.0, 245.0],
+    };
+    let ticks = y_ticks(&chart_svg(&line, Theme::Light).unwrap());
+    assert_eq!(ticks.last().map(String::as_str), Some("250"), "{ticks:?}");
+    let scatter = ChartSpec::Scatter {
+        frame: frame(None),
+        points: vec![(0.0, 0.0), (1.0, 245.0)],
+    };
+    let svg = chart_svg(&scatter, Theme::Light).unwrap();
+    assert_eq!(y_ticks(&svg), ["0", "50", "100", "150", "200", "250"]);
+}
+
+#[test]
+fn every_bar_gets_a_value_label() {
+    let svg = bar_of(&[2.0, 245.0, 1.5], None);
+    let labels = texts(&svg, "middle");
+    for expected in ["2", "245", "1.5"] {
+        assert!(
+            labels.iter().any(|l| l == expected),
+            "{expected} in {labels:?}"
+        );
+    }
+}
+
+#[test]
+fn value_label_sits_inside_when_above_would_leave_the_frame() {
+    let svg = bar_of(&[250.0], Some("T"));
+    let line = svg
+        .lines()
+        .find(|l| l.contains(">250<") && l.contains(r#"text-anchor="middle""#))
+        .unwrap_or_else(|| panic!("{svg}"));
+    assert!(line.contains(r##"fill="#ffffff""##), "{line}");
+    let above = bar_of(&[100.0, 245.0], None);
+    let line = above.lines().find(|l| l.contains(">245<")).unwrap();
+    assert!(line.contains(r##"fill="#1f2933""##), "{line}");
+}
+
+#[test]
+fn non_zero_bars_have_a_minimum_visible_height() {
+    let rects = bar_rects(&bar_of(&[2.0, 245.0, 0.0], None));
+    assert!(rects[0].1 >= 3.0, "{rects:?}");
+    assert_eq!(rects[2].1, 0.0, "{rects:?}");
+    let negative = bar_rects(&bar_of(&[-2.0, -245.0], None));
+    assert!(negative[0].1 >= 3.0, "{negative:?}");
+}
