@@ -1,7 +1,8 @@
 use crate::prelude::*;
 use mcptools_core::chrome::{
-    is_running, orphaned_and_ours, parse_process_line, recorded_chrome_matches, retry_after,
-    CheckFailure, ChromeRecord, ProcessEntry, ProcessIdentity, Retry,
+    is_running, orphaned_and_ours, parse_process_line, reaper_log_line, reaper_log_needs_rotation,
+    recorded_chrome_matches, retry_after, CheckFailure, ChromeRecord, ProcessEntry,
+    ProcessIdentity, Retry, MAX_CONSECUTIVE_CHECK_ERRORS, REAPER_LOG_CAP_BYTES,
 };
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -304,8 +305,31 @@ fn check_record(path: &Path, record: &ChromeRecord) -> Result<bool> {
     Ok(chrome.is_some() && !recorded_chrome_matches(record, chrome.as_ref()))
 }
 
+const LOG_NAME: &str = "chrome-reaper.log";
+
+fn log_event(directory: &Path, chrome_pid: Option<u32>, message: &str) {
+    let unix_seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs() as i64);
+    let line = reaper_log_line(unix_seconds, std::process::id(), chrome_pid, message);
+    let path = directory.join(LOG_NAME);
+    let length = std::fs::metadata(&path).map_or(0, |metadata| metadata.len());
+    if reaper_log_needs_rotation(length, line.len(), REAPER_LOG_CAP_BYTES) {
+        let _ = std::fs::rename(&path, directory.join(format!("{LOG_NAME}.1")));
+    }
+    let _ = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .and_then(|mut file| std::io::Write::write_all(&mut file, line.as_bytes()));
+}
+
 pub(crate) fn sweep() -> Result<()> {
-    let entries = match std::fs::read_dir(directory()?) {
+    sweep_directory(&directory()?)
+}
+
+fn sweep_directory(directory: &Path) -> Result<()> {
+    let entries = match std::fs::read_dir(directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error.into()),
@@ -316,6 +340,18 @@ pub(crate) fn sweep() -> Result<()> {
         {
             if let Err(error) = check(&entry.path()) {
                 std::eprintln!("Chrome startup sweep: {error}");
+                let chrome_pid = load_record(&entry.path())
+                    .ok()
+                    .flatten()
+                    .and_then(|record| record.chrome.map(|chrome| chrome.pid));
+                log_event(
+                    directory,
+                    chrome_pid,
+                    &format!(
+                        "startup sweep failed for {}: {error}",
+                        entry.path().display()
+                    ),
+                );
             }
         }
     }
@@ -327,28 +363,48 @@ pub(crate) fn run(app: App) -> Result<()> {
 }
 
 fn drive(path: &Path, interval: Duration) -> Result<()> {
+    let directory = path.parent().unwrap_or_else(|| Path::new("."));
     let mut consecutive = 0;
     loop {
+        let mut chrome_pid = None;
         let (failure, error) = match load_record(path) {
             Ok(None) => return Ok(()),
-            Ok(Some(record)) => match check_record(path, &record) {
-                Ok(true) => return Ok(()),
-                Ok(false) => {
-                    consecutive = 0;
-                    std::thread::sleep(interval);
-                    continue;
+            Ok(Some(record)) => {
+                chrome_pid = record.chrome.as_ref().map(|chrome| chrome.pid);
+                match check_record(path, &record) {
+                    Ok(true) => return Ok(()),
+                    Ok(false) => {
+                        consecutive = 0;
+                        std::thread::sleep(interval);
+                        continue;
+                    }
+                    Err(error) => (CheckFailure::Transient, error),
                 }
-                Err(error) => (CheckFailure::Transient, error),
-            },
+            }
             Err(error) => (CheckFailure::Fatal, error),
         };
         match retry_after(failure, consecutive) {
             Retry::Again { consecutive: next } => {
-                std::eprintln!("Chrome reaper check failed, retrying: {error}");
+                log_event(
+                    directory,
+                    chrome_pid,
+                    &format!(
+                        "check failed ({next}/{MAX_CONSECUTIVE_CHECK_ERRORS}), retrying: {error}"
+                    ),
+                );
                 consecutive = next;
                 std::thread::sleep(interval);
             }
-            Retry::GiveUp => return Err(error),
+            Retry::GiveUp => {
+                let message = match failure {
+                    CheckFailure::Fatal => format!("fatal, exiting: {error}"),
+                    CheckFailure::Transient => {
+                        format!("giving up after {MAX_CONSECUTIVE_CHECK_ERRORS} consecutive failures: {error}")
+                    }
+                };
+                log_event(directory, chrome_pid, &message);
+                return Err(error);
+            }
         }
     }
 }
@@ -450,6 +506,79 @@ mod tests {
         let path = directory.path().join("bad.json");
         std::fs::write(&path, b"{").unwrap();
         assert!(drive(&path, TICK).is_err());
+    }
+
+    fn log_lines(directory: &Path) -> Vec<String> {
+        std::fs::read_to_string(directory.join("chrome-reaper.log"))
+            .unwrap_or_default()
+            .lines()
+            .map(String::from)
+            .collect()
+    }
+
+    #[test]
+    fn reaper_logs_each_retry_with_pids_and_message() {
+        let directory = tempfile::tempdir().unwrap();
+        let (path, _browser, record) = orphan(directory.path());
+        PS_FAILURES.with(|failures| failures.set(3));
+        drive(&path, TICK).unwrap();
+        let lines = log_lines(directory.path());
+        assert_eq!(lines.len(), 3);
+        let chrome_pid = record.chrome.as_ref().unwrap().pid;
+        for line in &lines {
+            assert!(line.contains(&format!("reaper={}", std::process::id())));
+            assert!(line.contains(&format!("chrome={chrome_pid}")));
+            assert!(line.contains("retrying"));
+            assert!(line.contains("injected ps failure"));
+        }
+    }
+
+    #[test]
+    fn reaper_logs_give_up_after_the_retry_lines() {
+        let directory = tempfile::tempdir().unwrap();
+        let (path, _browser, _record) = orphan(directory.path());
+        PS_FAILURES.with(|failures| failures.set(u32::MAX));
+        assert!(drive(&path, TICK).is_err());
+        PS_FAILURES.with(|failures| failures.set(0));
+        let lines = log_lines(directory.path());
+        assert_eq!(lines.len(), MAX_CONSECUTIVE_CHECK_ERRORS as usize);
+        let last = lines.last().unwrap();
+        assert!(last.contains("giving up"));
+        assert!(last.contains("injected ps failure"));
+    }
+
+    #[test]
+    fn reaper_logs_fatal_corrupt_record() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("bad.json");
+        std::fs::write(&path, b"{").unwrap();
+        assert!(drive(&path, TICK).is_err());
+        let lines = log_lines(directory.path());
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("fatal"));
+        assert!(lines[0].contains("chrome=-"));
+    }
+
+    #[test]
+    fn reaper_still_reaps_when_log_path_is_unwritable() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::create_dir(directory.path().join("chrome-reaper.log")).unwrap();
+        let (path, _browser, record) = orphan(directory.path());
+        PS_FAILURES.with(|failures| failures.set(3));
+        drive(&path, TICK).unwrap();
+        assert!(!alive(&record), "orphan Chrome survived");
+        assert!(!path.exists(), "record left behind");
+    }
+
+    #[test]
+    fn sweep_logs_record_errors_to_the_directory_log() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(directory.path().join("bad.json"), b"{").unwrap();
+        sweep_directory(directory.path()).unwrap();
+        let lines = log_lines(directory.path());
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("startup sweep failed"));
+        assert!(lines[0].contains("bad.json"));
     }
 
     #[test]

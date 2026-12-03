@@ -38,6 +38,26 @@ pub fn retry_after(failure: CheckFailure, consecutive_before: u32) -> Retry {
     }
 }
 
+pub const REAPER_LOG_CAP_BYTES: u64 = 1024 * 1024;
+
+pub fn reaper_log_line(
+    unix_seconds: i64,
+    reaper_pid: u32,
+    chrome_pid: Option<u32>,
+    message: &str,
+) -> String {
+    let timestamp = chrono::DateTime::from_timestamp(unix_seconds, 0)
+        .map(|time| time.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+        .unwrap_or_else(|| unix_seconds.to_string());
+    let chrome = chrome_pid.map_or_else(|| "-".to_string(), |pid| pid.to_string());
+    let message = message.split_whitespace().collect::<Vec<_>>().join(" ");
+    format!("{timestamp} reaper={reaper_pid} chrome={chrome} {message}\n")
+}
+
+pub fn reaper_log_needs_rotation(current_len: u64, line_len: usize, cap: u64) -> bool {
+    current_len > 0 && current_len.saturating_add(line_len as u64) > cap
+}
+
 pub fn orphaned_and_ours(
     record: &ChromeRecord,
     owner: Option<&ProcessIdentity>,
@@ -139,6 +159,27 @@ mod tests {
             "{pid:>6} {parent:>6} Fri Nov 20 16:31:53 2026     {state}   chrome --flag {pid}"
         ))
         .unwrap()
+    }
+
+    #[test]
+    fn reaper_log_line_has_timestamp_pids_and_one_line_message() {
+        assert_eq!(
+            reaper_log_line(1_700_000_000, 7, Some(42), "check failed:\nboom  now"),
+            "2023-11-14T22:13:20Z reaper=7 chrome=42 check failed: boom now\n"
+        );
+        assert_eq!(
+            reaper_log_line(0, 7, None, "fatal"),
+            "1970-01-01T00:00:00Z reaper=7 chrome=- fatal\n"
+        );
+    }
+
+    #[test]
+    fn reaper_log_rotates_only_when_a_non_empty_file_would_pass_the_cap() {
+        assert!(!reaper_log_needs_rotation(0, 100, 10));
+        assert!(!reaper_log_needs_rotation(90, 10, 100));
+        assert!(reaper_log_needs_rotation(91, 10, 100));
+        assert!(!reaper_log_needs_rotation(10, 1, u64::MAX));
+        assert!(reaper_log_needs_rotation(u64::MAX, 1, u64::MAX - 1));
     }
 
     #[test]
