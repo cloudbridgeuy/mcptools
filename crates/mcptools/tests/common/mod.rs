@@ -26,6 +26,7 @@ pub struct McpServer {
     lines: Receiver<std::io::Result<String>>,
 }
 
+#[allow(dead_code)]
 pub fn spawn_server(env: &[(&str, &str)]) -> std::io::Result<McpServer> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_mcptools"));
     command
@@ -39,6 +40,37 @@ pub fn spawn_server(env: &[(&str, &str)]) -> std::io::Result<McpServer> {
     for (key, value) in env {
         command.env(key, value);
     }
+    start(command)
+}
+
+#[allow(dead_code)]
+pub fn spawn_isolated_server(args: &[&str], home: &std::path::Path) -> std::io::Result<McpServer> {
+    let config = home.join("config.toml");
+    std::fs::write(&config, "")?;
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mcptools"));
+    command
+        .args(["mcp", "stdio"])
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped());
+    for key in CLEARED_ENV {
+        command.env_remove(key);
+    }
+    for (key, _) in std::env::vars_os() {
+        let name = key.to_string_lossy();
+        if name.starts_with("MCPTOOLS_")
+            || name.starts_with("JEV_")
+            || name.starts_with("XDG_")
+            || name.ends_with("_API_KEY")
+        {
+            command.env_remove(&key);
+        }
+    }
+    command.env("HOME", home).env("MCPTOOLS_CONFIG", config);
+    start(command)
+}
+
+fn start(mut command: Command) -> std::io::Result<McpServer> {
     let mut child = command.spawn()?;
     let input = child.stdin.take().expect("piped stdin");
     let output = BufReader::new(child.stdout.take().expect("piped stdout"));
