@@ -204,7 +204,7 @@ fn build_per_tool_request(
             json!({
                 "type": "noul",
                 "instructions": format!(
-                    "Could the tool `{}` ({}) help with any part of this task?",
+                    "Is the tool `{}` ({}) the right one for this task or one of its steps?",
                     entry.name, entry.summary
                 ),
             }),
@@ -986,12 +986,12 @@ mod tests {
         assert_eq!(questions["jira_create"]["type"], "noul");
         assert_eq!(
             questions["jira_create"]["instructions"],
-            "Could the tool `jira_create` (Create a Jira issue) help with any part of this task?"
+            "Is the tool `jira_create` (Create a Jira issue) the right one for this task or one of its steps?"
         );
         assert_eq!(questions["slack_send"]["type"], "noul");
         assert_eq!(
             questions["slack_send"]["instructions"],
-            "Could the tool `slack_send` (Send a Slack message) help with any part of this task?"
+            "Is the tool `slack_send` (Send a Slack message) the right one for this task or one of its steps?"
         );
     }
 

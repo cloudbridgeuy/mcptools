@@ -1,7 +1,9 @@
 use super::JsonRpcError;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[schemars(inline)]
 pub struct FoundTool {
     pub name: String,
     pub domain: String,
@@ -11,6 +13,7 @@ pub struct FoundTool {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
+#[schemars(inline)]
 pub enum Backend {
     Jev,
     Local,
@@ -18,6 +21,7 @@ pub enum Backend {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(inline)]
 pub enum FallbackReason {
     Unreachable,
     HttpStatus,
@@ -38,6 +42,7 @@ pub struct FoundTools {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[schemars(inline)]
 pub struct ListedTool {
     pub name: String,
     pub domain: String,
@@ -65,6 +70,9 @@ pub enum FindToolsOutput {
         tools: Vec<ListedTool>,
         usage: String,
     },
+    Names {
+        names: BTreeMap<String, String>,
+    },
     Domains {
         domains: Vec<String>,
         #[schemars(skip)]
@@ -76,6 +84,7 @@ pub enum FindToolsOutput {
 enum Selector {
     ListDomains,
     Domain(String),
+    Names(String),
     Task { task: String, k: Option<usize> },
 }
 
@@ -89,25 +98,26 @@ pub enum QueryError {
     UnknownDomain(String, String),
     #[error("k is only valid with task")]
     KOnlyForTask,
+    #[error("namesOnly is only valid with domain")]
+    NamesOnlyForDomain,
     #[error(transparent)]
     Rank(#[from] mcptools_core::find_tools::FindToolsError),
 }
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct FindToolsArgs {
-    #[schemars(description = "Natural-language description of the task")]
+    #[schemars(description = "Task in plain words")]
     pub task: Option<String>,
-    #[schemars(description = "Maximum number of tools to return (default 5)")]
+    #[schemars(description = "Maximum tools (default 3)")]
     pub k: Option<usize>,
-    #[schemars(
-        description = "Domain prefix; lists every tool in that prefix with its declaration and does not rank"
-    )]
+    #[schemars(description = "Name prefix; lists all its tools, unranked")]
     pub domain: Option<String>,
     #[serde(rename = "listDomains")]
-    #[schemars(
-        description = "When true lists the sorted catalog domain prefixes; false is not a selector"
-    )]
+    #[schemars(description = "List the domain prefixes")]
     pub list_domains: Option<bool>,
+    #[serde(rename = "namesOnly")]
+    #[schemars(description = "With domain: names and summaries only")]
+    pub names_only: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -294,6 +304,17 @@ fn list_domain(domain: &str) -> Vec<ListedTool> {
         .collect()
 }
 
+fn list_names(domain: &str) -> BTreeMap<String, String> {
+    super::tool_catalog()
+        .into_iter()
+        .filter(|entry| entry.domain == domain)
+        .map(|entry| {
+            let summary = mcptools_core::catalog::one_line_summary(&entry.summary).to_string();
+            (entry.name, summary)
+        })
+        .collect()
+}
+
 fn usage_for(code_mode: bool) -> String {
     if code_mode {
         mcptools_core::find_tools::CODE_MODE_USAGE.to_string()
@@ -313,6 +334,10 @@ fn decide(args: FindToolsArgs, known_domains: &[String]) -> Result<Selector, Que
     if args.k.is_some() && !task_p {
         return Err(QueryError::KOnlyForTask);
     }
+    let names_only = args.names_only == Some(true);
+    if names_only && args.domain.is_none() {
+        return Err(QueryError::NamesOnlyForDomain);
+    }
     if count != 1 {
         if domain.is_some_and(|d| d.is_empty()) && !task_p && !list_p {
             return Err(QueryError::DomainEmpty);
@@ -330,7 +355,11 @@ fn decide(args: FindToolsArgs, known_domains: &[String]) -> Result<Selector, Que
         if !known_domains.contains(&d) {
             return Err(QueryError::UnknownDomain(d, known_domains.join(", ")));
         }
-        return Ok(Selector::Domain(d));
+        return Ok(if names_only {
+            Selector::Names(d)
+        } else {
+            Selector::Domain(d)
+        });
     }
     let t = task.unwrap().to_string();
     let k = args.k;
@@ -370,6 +399,9 @@ async fn query_with(
     })?;
     match sel {
         Selector::ListDomains => Ok(FindToolsOutput::Domains { domains, notices }),
+        Selector::Names(d) => Ok(FindToolsOutput::Names {
+            names: list_names(&d),
+        }),
         Selector::Domain(d) => {
             let tools = list_domain(&d);
             let usage = usage_for(code_mode);
@@ -615,6 +647,7 @@ mod find_tools_tests {
             k: None,
             domain: None,
             list_domains: list.then_some(true),
+            names_only: None,
         }
     }
 
@@ -1398,5 +1431,192 @@ mod find_tools_tests {
             .as_object()
             .unwrap()
             .contains_key("none"));
+    }
+
+    fn golden_top3() -> Vec<(String, String)> {
+        parse_golden()
+            .into_iter()
+            .filter(|(_, _, kind)| kind == "top3")
+            .map(|(task, expected, _)| (task, expected.unwrap().remove(0)))
+            .collect()
+    }
+
+    fn recorded_per_tool_reply(task: &str, request: &serde_json::Value) -> String {
+        let recorded: std::collections::HashMap<&str, f64> =
+            include_str!("fixtures/jev-per-tool-replies.tsv")
+                .lines()
+                .skip(1)
+                .filter_map(|line| {
+                    let mut cells = line.split('\t');
+                    (cells.next()? == task).then_some(())?;
+                    Some((cells.next()?, cells.next()?.parse().ok()?))
+                })
+                .collect();
+        let answers: serde_json::Map<String, serde_json::Value> = request["questions"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .filter_map(|(name, question)| {
+                let score = recorded.get(question["instructions"].as_str()?)?;
+                Some((
+                    name.clone(),
+                    serde_json::json!({"type": "noul", "noul": score}),
+                ))
+            })
+            .collect();
+        serde_json::json!({ "answers": answers }).to_string()
+    }
+
+    #[tokio::test]
+    async fn golden_top3_rows_on_local_backend() {
+        isolate_jev_env();
+        let rows = golden_top3();
+        assert_eq!(rows.len(), 2);
+        let mut failing = vec![];
+        for (task, expected) in rows {
+            let res = find_tools_with(Ok(None), &task, 3).await.unwrap();
+            let names: Vec<_> = res.tools.into_iter().map(|t| t.name).collect();
+            if !names.contains(&expected) {
+                failing.push(format!("{task} -> {names:?}"));
+            }
+        }
+        assert!(failing.is_empty(), "top3 rows failed: {failing:#?}");
+    }
+
+    #[tokio::test]
+    async fn golden_top3_rows_on_recorded_jev_per_tool_replies() {
+        isolate_jev_env();
+        let rows = golden_top3();
+        assert_eq!(rows.len(), 2);
+        let mode = mcptools_core::jev::RankingMode::PerTool;
+        let mut failing = vec![];
+        for (task, expected) in rows {
+            let catalog = super::super::tool_catalog();
+            let requests =
+                mcptools_core::jev::build_requests_for_mode(&task, &catalog, "test", mode);
+            assert_eq!(requests.len(), 1);
+            let reply: &'static str =
+                Box::leak(recorded_per_tool_reply(&task, &requests[0]).into_boxed_str());
+            let url = spawn_stub(vec![Stub::ok(reply)], Arc::new(AtomicUsize::new(0))).await;
+            let res = find_tools_with_catalog_and_mode(
+                Ok(Some(stub_cfg(url))),
+                &task,
+                3,
+                false,
+                catalog,
+                mode,
+            )
+            .await
+            .unwrap();
+            assert_eq!(res.backend, Backend::Jev, "{:?}", res.fallback_detail);
+            let names: Vec<_> = res.tools.into_iter().map(|t| t.name).collect();
+            if !names.contains(&expected) {
+                failing.push(format!("{task} -> {names:?}"));
+            }
+        }
+        assert!(
+            failing.is_empty(),
+            "top3 rows failed; a changed summary or question needs a new recording in fixtures/jev-per-tool-replies.tsv: {failing:#?}"
+        );
+    }
+
+    async fn call_find_tools(
+        arguments: serde_json::Value,
+    ) -> Result<serde_json::Value, JsonRpcError> {
+        isolate_jev_env();
+        super::super::handle_tools_call(
+            Some(serde_json::json!({"name": "find_tools", "arguments": arguments})),
+            &test_global(),
+            test_flags(false),
+        )
+        .await
+        .map(|result| result["structuredContent"].clone())
+    }
+
+    #[tokio::test]
+    async fn rank_returns_three_tools_by_default_and_k_overrides() {
+        let task = "search jira issues";
+        for (arguments, expected) in [
+            (serde_json::json!({"task": task}), 3),
+            (serde_json::json!({"task": task, "k": 1}), 1),
+            (serde_json::json!({"task": task, "k": 5}), 5),
+        ] {
+            let found = call_find_tools(arguments).await.unwrap();
+            assert_eq!(found["tools"].as_array().unwrap().len(), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn names_only_lists_the_whole_domain_without_declarations() {
+        let full = call_find_tools(serde_json::json!({"domain": "linear"}))
+            .await
+            .unwrap();
+        let names = call_find_tools(serde_json::json!({"domain": "linear", "namesOnly": true}))
+            .await
+            .unwrap();
+        assert_eq!(full["kind"], "domain");
+        assert!(full["tools"][0]["declaration"].is_string());
+        assert_eq!(names["kind"], "names");
+        let mut expected: Vec<_> = full["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect();
+        expected.sort();
+        let listed = names["names"].as_object().unwrap();
+        assert_eq!(listed.keys().collect::<Vec<_>>(), expected);
+        for summary in listed.values() {
+            let summary = summary.as_str().unwrap();
+            assert!(
+                !summary.is_empty() && !summary.contains('\n'),
+                "{summary:?}"
+            );
+            assert!(summary.chars().count() <= mcptools_core::catalog::SUMMARY_MAX_CHARS);
+        }
+        let (full, names) = (full.to_string().len(), names.to_string().len());
+        println!("linear listing: full {full} bytes, names only {names} bytes");
+        assert!(names * 8 < full, "full {full} bytes, names only {names}");
+    }
+
+    #[tokio::test]
+    async fn names_only_false_keeps_the_declaration_listing() {
+        let full = call_find_tools(serde_json::json!({"domain": "hn"}))
+            .await
+            .unwrap();
+        let explicit = call_find_tools(serde_json::json!({"domain": "hn", "namesOnly": false}))
+            .await
+            .unwrap();
+        assert_eq!(full, explicit);
+        assert_eq!(full["kind"], "domain");
+    }
+
+    #[tokio::test]
+    async fn names_only_is_rejected_without_domain() {
+        for arguments in [
+            serde_json::json!({"task": "search jira issues", "namesOnly": true}),
+            serde_json::json!({"listDomains": true, "namesOnly": true}),
+            serde_json::json!({"namesOnly": true}),
+        ] {
+            let error = call_find_tools(arguments).await.unwrap_err();
+            assert_eq!(error.code, -32602);
+            assert_eq!(error.message, "namesOnly is only valid with domain");
+        }
+    }
+
+    #[test]
+    fn schema_documents_names_only_and_the_default_of_three() {
+        let tool = super::super::builtin_tools()
+            .into_iter()
+            .find(|tool| tool.name == "find_tools")
+            .unwrap();
+        assert!(tool.description.contains("namesOnly"));
+        assert!(tool.description.contains("3 by default"));
+        let properties = &tool.input_schema["properties"];
+        assert!(properties["k"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("default 3"));
+        assert!(properties["namesOnly"]["description"].is_string());
     }
 }

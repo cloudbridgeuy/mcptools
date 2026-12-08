@@ -23,6 +23,14 @@ pub fn build_catalog<'a>(tools: impl IntoIterator<Item = (&'a str, &'a str)>) ->
         .collect()
 }
 
+pub fn one_line_summary(summary: &str) -> &str {
+    summary
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default()
+}
+
 pub fn render_catalog(entries: &[CatalogEntry]) -> String {
     entries
         .iter()
@@ -47,6 +55,16 @@ mod tests {
     fn build_catalog_keeps_name_without_underscore_as_domain() {
         let result = build_catalog([("ping", "Ping")]);
         assert_eq!(result[0].domain, "ping");
+    }
+
+    #[test]
+    fn one_line_summary_keeps_the_first_line_with_text() {
+        assert_eq!(one_line_summary("List issues"), "List issues");
+        assert_eq!(
+            one_line_summary("\n  Read a file. \r\nMore"),
+            "Read a file."
+        );
+        assert_eq!(one_line_summary(" \n"), "");
     }
 
     #[test]

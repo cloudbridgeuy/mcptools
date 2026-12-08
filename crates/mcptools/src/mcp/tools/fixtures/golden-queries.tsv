@@ -55,3 +55,5 @@ get a Linear issue	linear_issue_get	top1
 list Linear issues assigned to me	linear_issue_list	top1
 search jira for open bugs	jira_search	top1
 create a pull request in bitbucket	bitbucket_pr_create	top1
+linear issue graph: children and relations of an issue	linear_issue_graph	top3
+list the child issues of a Linear epic	linear_issue_graph	top3

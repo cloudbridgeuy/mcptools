@@ -957,7 +957,7 @@ fn build_builtin_tools() -> Vec<Tool> {
             name: "linear_issue_graph".to_string(),
             description: "Get a bounded structured Linear issue dependency closure from ids. Traverses children, parents, incoming blockers and outgoing blocks targets using the CLI chart traversal; no browser, HTML or local chart server. Returns canonical roots, nodes and relations, existing chart classes, frontier/inprogress lists, missing and unresolved blockers, and explicit issue/page limits, pending selectors and incomplete connections. Canceled nodes are retained with class null; stats exclude them. Frontier excludes nodes with incomplete blocked_by paging; their class/stats remain provisional chart classifications. Missing issues are reported; API failures remain errors. Default limit 100 (max 300), maxPages 2 (max 10). Requires LINEAR_API_KEY.".to_string(),
             input_schema: schema::input_schema_for::<crate::linear::args::IssueGraphArgs>(),
-            summary: "Get a bounded Linear dependency graph and ready-to-start frontier",
+            summary: "List a Linear issue's child issues, parents and blocking relations as a graph",
             kind: ToolKind::Read,
             destructive: false,
         },
@@ -1276,7 +1276,7 @@ fn build_builtin_tools() -> Vec<Tool> {
                 s
             },
             name: "find_tools".to_string(),
-            description: "Returns a TypeScript declaration per tool: ranked against `task`, every tool in a `domain` prefix (unranked), or the domain prefixes with `listDomains: true`. Call a returned tool with call_tool({ name, input }).".to_string(),
+            description: "Returns TypeScript declarations: tools ranked against `task` (3 by default) or all in a `domain` prefix; add `namesOnly: true` for just names and summaries. Call a returned tool with call_tool({ name, input }).".to_string(),
             input_schema: schema::input_schema_for::<find_tools::FindToolsArgs>(),
             summary: "Rank for task, listDomains, or domain",
             kind: ToolKind::Read,
