@@ -1,3 +1,4 @@
+use html2md::tables::TableHandler;
 use html2md::{Handle, NodeData, StructuredPrinter, TagHandler, TagHandlerFactory};
 use regex::Regex;
 use reqwest::Url;
@@ -298,6 +299,14 @@ fn html_to_markdown(html: &str, page_url: &str) -> Result<String, String> {
             base_url: base_url.clone(),
         }),
     );
+    handlers.insert(
+        "table".to_string(),
+        Box::new(|| LayoutTableHandler { flattened: false }),
+    );
+    handlers.insert("tr".to_string(), Box::new(|| BoundaryHandler("\n\n")));
+    for cell in ["td", "th"] {
+        handlers.insert(cell.to_string(), Box::new(|| BoundaryHandler(" ")));
+    }
     Ok(html2md::parse_html_custom(html, &handlers))
 }
 
@@ -335,6 +344,58 @@ impl TagHandler for PageDocumentHandler {
     }
 
     fn after_handle(&mut self, _printer: &mut StructuredPrinter) {}
+}
+
+fn count_descendants(tag: &Handle, name: &str) -> usize {
+    tag.children
+        .borrow()
+        .iter()
+        .map(|child| {
+            let matches = matches!(&child.data, NodeData::Element { name: tag_name, .. } if tag_name.local.as_ref() == name);
+            usize::from(matches) + count_descendants(child, name)
+        })
+        .sum()
+}
+
+fn is_layout_table(table: &Handle, inside_layout_table: bool) -> bool {
+    count_descendants(table, "table") > 0
+        || (inside_layout_table && count_descendants(table, "tr") < 2)
+}
+
+struct LayoutTableHandler {
+    flattened: bool,
+}
+
+impl TagHandler for LayoutTableHandler {
+    fn handle(&mut self, tag: &Handle, printer: &mut StructuredPrinter) {
+        let inside_layout_table = printer.parent_chain.iter().any(|parent| parent == "table");
+        self.flattened = is_layout_table(tag, inside_layout_table);
+        if self.flattened {
+            printer.append_str("\n\n");
+        } else {
+            TableHandler.handle(tag, printer);
+        }
+    }
+
+    fn after_handle(&mut self, printer: &mut StructuredPrinter) {
+        if self.flattened {
+            printer.append_str("\n\n");
+        }
+    }
+
+    fn skip_descendants(&self) -> bool {
+        !self.flattened
+    }
+}
+
+struct BoundaryHandler(&'static str);
+
+impl TagHandler for BoundaryHandler {
+    fn handle(&mut self, _tag: &Handle, _printer: &mut StructuredPrinter) {}
+
+    fn after_handle(&mut self, printer: &mut StructuredPrinter) {
+        printer.append_str(self.0);
+    }
 }
 
 pub fn process_html_content(
@@ -912,6 +973,93 @@ Title
         )
         .unwrap_err()
         .contains("Invalid page URL"));
+    }
+
+    fn nested_layout_tables(depth: usize, text: &str) -> String {
+        (1..=depth).fold(text.to_string(), |inner, level| {
+            format!(
+                "<table><tr><td>L{level}</td><td>{text}</td></tr><tr><td>R{level}</td><td>{inner}</td></tr></table>"
+            )
+        })
+    }
+
+    #[test]
+    fn nested_tables_keep_markdown_proportional_to_html() {
+        for text_length in [10, 40, 160] {
+            for depth in 1..=4 {
+                let html = nested_layout_tables(depth, &"x".repeat(text_length));
+                let markdown = html_to_markdown(&html, "https://example.com").unwrap();
+                let (input, output) = (html.chars().count(), markdown.chars().count());
+                assert!(
+                    output <= input * 2,
+                    "depth {depth}, text {text_length}: {input} HTML characters became {output}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn nested_table_text_and_links_appear_once_in_reading_order() {
+        let html = r#"<table><tr><td>first</td></tr><tr><td><table><tr><td>second</td><td><a href="/third">third</a></td></tr><tr><td><table><tr><td>fourth</td><td><a href="/fifth">fifth</a></td></tr></table></td><td>sixth</td></tr></table></td></tr><tr><td>seventh</td></tr></table>"#;
+        let markdown = html_to_markdown(html, "https://example.com").unwrap();
+        let positions: Vec<usize> = [
+            "first",
+            "second",
+            "[third](https://example.com/third)",
+            "fourth",
+            "[fifth](https://example.com/fifth)",
+            "sixth",
+            "seventh",
+        ]
+        .into_iter()
+        .map(|expected| {
+            let found: Vec<usize> = markdown
+                .match_indices(expected)
+                .map(|(position, _)| position)
+                .collect();
+            assert_eq!(found.len(), 1, "{expected:?} in:\n{markdown}");
+            found[0]
+        })
+        .collect();
+        assert!(positions.is_sorted(), "{positions:?} in:\n{markdown}");
+    }
+
+    #[test]
+    fn data_table_with_nested_table_loses_grid_but_keeps_text_in_order() {
+        let html = "<table><tr><th>Name</th><th>Sizes</th></tr><tr><td>Apple</td><td><table><tr><td>small</td><td>medium</td></tr><tr><td>large</td><td>huge</td></tr></table></td></tr><tr><td>Fig</td><td>tiny</td></tr></table>";
+        let markdown = html_to_markdown(html, "https://example.com").unwrap();
+        let positions: Vec<usize> = [
+            "Name", "Sizes", "Apple", "small", "medium", "large", "huge", "Fig", "tiny",
+        ]
+        .into_iter()
+        .map(|expected| {
+            assert_eq!(
+                markdown.matches(expected).count(),
+                1,
+                "{expected:?} in:\n{markdown}"
+            );
+            markdown.find(expected).unwrap()
+        })
+        .collect();
+        assert!(positions.is_sorted(), "{positions:?} in:\n{markdown}");
+        for outer_cell in ["Name", "Sizes", "Apple", "Fig", "tiny"] {
+            assert!(
+                markdown
+                    .lines()
+                    .filter(|line| line.contains(outer_cell))
+                    .all(|line| !line.contains('|')),
+                "{outer_cell:?} in:\n{markdown}"
+            );
+        }
+    }
+
+    #[test]
+    fn simple_data_table_stays_a_markdown_table() {
+        let html = "<table><thead><tr><th>Name</th><th>Qty</th></tr></thead><tbody><tr><td>Apple</td><td>3</td></tr><tr><td>Fig</td><td>12</td></tr></tbody></table>";
+        assert_eq!(
+            html_to_markdown(html, "https://example.com").unwrap(),
+            "|Name |Qty|\n|-----|---|\n|Apple| 3 |\n| Fig |12 |"
+        );
     }
 
     #[test]

@@ -91,6 +91,8 @@ mcptools md fetch https://example.com --json
 
 `limit` and `page` must be greater than 0. CLI and MCP reject zero values before launching Chrome, including `page: 0` with an offset. A positive offset takes precedence over the page number. Pages beyond the last page clamp to the last page; offsets beyond the content return empty content.
 
+**Tables:** Data tables become Markdown tables. A table that contains another table is treated as page layout: its cells become paragraphs in reading order, and so do single-row tables inside it. Inner tables with two or more rows and no nested table stay Markdown tables. A data table with a table inside one cell therefore loses its outer grid but keeps all its text. Use `--raw-html` when that grid matters.
+
 ### Extract Table of Contents
 
 ```bash
