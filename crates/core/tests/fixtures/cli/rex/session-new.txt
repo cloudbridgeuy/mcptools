@@ -1,0 +1,29 @@
+Create a session with one window that holds one terminal, and print the session's ID.
+
+The terminal runs your shell, or COMMAND if one is given after --. COMMAND runs through your login shell's environment but not its interactive configuration. Use --interactive to read that configuration too, --shell to pick another shell, or --shell=none to start COMMAND directly.
+
+Examples:
+  rex new
+  rex new work
+  rex new build --cwd ~/src/app -- make
+
+Usage:
+  rex session new [LABEL] [-- COMMAND...] [flags]
+
+Options:
+  -c, --cwd DIR       start the terminal in directory DIR
+      --keep-open     keep the terminal open after its command exits
+      --shell SHELL   run COMMAND through SHELL's login environment (none starts it directly)
+      --interactive   also read the shell's interactive startup files, such as ~/.zshrc
+      --env NAME      set NAME=VALUE, or copy NAME from this shell (repeatable, saved with the terminal, not for secrets)
+      --window LABEL  label the first window LABEL
+      --json          output the created session as JSON
+  -h, --help          help for new
+
+Global options:
+  -S, --server SERVER     connect to SERVER, a host's label or a server address (a value with a port is always an address)
+  -C, --client CLIENT     act on client CLIENT, given as a label or ID
+      --autostart         start a missing local server (default true)
+      --timeout DURATION  limit each connection and nonstreaming request to DURATION (default 10s)
+      --color WHEN        set color WHEN to auto, always, or never (default auto)
+  -v, --verbose count     increase diagnostic verbosity (repeatable)

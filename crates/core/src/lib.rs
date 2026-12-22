@@ -78,6 +78,7 @@ pub mod annotations;
 pub mod atlassian;
 pub mod catalog;
 pub mod chrome;
+pub mod cli;
 pub mod diagram;
 pub mod diagram_serve;
 pub mod find_tools;

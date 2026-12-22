@@ -1,0 +1,120 @@
+Simple multimedia streams analyzer
+usage: ffprobe [OPTIONS] INPUT_FILE
+
+Main options:
+-L                  show license
+-license            show license
+-h <topic>          show help
+-? <topic>          show help
+-help <topic>       show help
+--help <topic>      show help
+-version            show version
+-buildconf          show build configuration
+-formats            show available formats
+-muxers             show available muxers
+-demuxers           show available demuxers
+-devices            show available devices
+-codecs             show available codecs
+-decoders           show available decoders
+-encoders           show available encoders
+-bsfs               show available bit stream filters
+-protocols          show available protocols
+-filters            show available filters
+-pix_fmts           show available pixel formats
+-layouts            show standard channel layouts
+-sample_fmts        show available audio sample formats
+-dispositions       show available stream dispositions
+-colors             show available color names
+-loglevel <loglevel>  set logging level
+-v <loglevel>       set logging level
+-report             generate a report
+-max_alloc <bytes>  set maximum size of a single allocated block
+-cpuflags <flags>   force specific cpu flags
+-cpucount <count>   force specific cpu count
+-hide_banner <hide_banner>  do not show program banner
+-sources <device>   list sources of the input device
+-sinks <device>     list sinks of the output device
+-f <format>         force format
+-unit               show unit of the displayed values
+-prefix             use SI prefixes for the displayed values
+-byte_binary_prefix  use binary prefixes for byte units
+-sexagesimal        use sexagesimal format HOURS:MM:SS.MICROSECONDS for time units
+-pretty             prettify the format of displayed values, make it more human readable
+-output_format <format>  set the output printing format (available formats are: default, compact, csv, flat, ini, json, xml)
+-print_format       alias for -output_format (deprecated)
+-of <format>        alias for -output_format
+-select_streams <stream_specifier>  select the specified streams
+-sections           print sections structure and section information, and exit
+-data_dump_format   set data dump format (available formats are: xxd, base64)
+-show_data          show packets data
+-show_data_hash     show packets data hash
+-show_error         show probing error
+-show_format        show format/container info
+-show_frames        show frames info
+-show_entries <entry_list>  show a set of specified entries
+-show_log           show log
+-show_packets       show packets info
+-show_programs      show programs info
+-show_stream_groups  show stream groups info
+-show_streams       show streams info
+-show_chapters      show chapters info
+-count_frames       count the number of frames per stream
+-count_packets      count the number of packets per stream
+-show_program_version  show ffprobe version
+-show_library_versions  show library versions
+-show_versions      show program and library versions
+-show_pixel_formats  show pixel format descriptions
+-show_optional_fields  show optional fields
+-show_private_data  show private data
+-private            same as show_private_data
+-analyze_frames     analyze frames to provide additional stream-level information
+-bitexact           force bitexact output
+-read_intervals <read_intervals>  set read intervals
+-i <input_file>     read specified file
+-o <output_file>    write to specified output
+-print_filename <print_file>  override the printed input filename
+-find_stream_info   read and decode the streams to fill missing information with heuristics
+-c <decoder_name>   force decoder
+-codec <decoder_name>  alias for -c (force decoder)
+
+
+AVFormatContext AVOptions:
+  -avioflags         <flags>      ED......... (default 0)
+     direct                       ED......... reduce buffering
+  -probesize         <int64>      .D......... set probing size (from 32 to I64_MAX) (default 5000000)
+  -formatprobesize   <int>        .D......... number of bytes to probe file format (from 0 to 2.14748e+09) (default 1048576)
+  -fflags            <flags>      ED......... (default autobsf)
+     ignidx                       .D......... ignore index
+     genpts                       .D......... generate pts
+     nofillin                     .D......... do not fill in missing values that can be exactly calculated
+     noparse                      .D......... disable AVParsers, this needs nofillin too
+     igndts                       .D......... ignore dts
+     discardcorrupt               .D......... discard corrupted frames
+     sortdts                      .D......... try to interleave outputted packets by dts
+     fastseek                     .D......... fast but inaccurate seeks
+     nobuffer                     .D......... reduce the latency introduced by optional buffering
+  -seek2any          <boolean>    .D......... allow seeking to non-keyframes on demuxer level when supported (default false)
+  -analyzeduration   <int64>      .D......... specify how many microseconds are analyzed to probe the input (from 0 to I64_MAX) (default 0)
+  -cryptokey         <binary>     .D......... decryption key
+  -indexmem          <int>        .D......... max memory used for timestamp index (per stream) (from 0 to INT_MAX) (default 1048576)
+  -rtbufsize         <int>        .D......... max memory used for buffering real-time frames (from 0 to INT_MAX) (default 3041280)
+  -fdebug            <flags>      ED......... print specific debug info (default 0)
+     ts                           ED.........
+     id3v2                        ED.........
+  -max_delay         <int>        ED......... maximum muxing or demuxing delay in microseconds (from -1 to INT_MAX) (default -1)
+  -fpsprobesize      <int>        .D......... number of frames used to probe fps (from -1 to 2.14748e+09) (default -1)
+  -f_err_detect      <flags>      .D......... set error detection flags (deprecated; use err_detect, save via avconv) (default crccheck)
+     crccheck                     .D......... verify embedded CRCs
+     bitstream                    .D......... detect bitstream specification deviations
+     buffer                       .D......... detect improper bitstream length
+     explode                      .D......... abort decoding on minor error detection
+     ignore_err                   .D......... ignore errors
+     careful                      .D......... consider things that violate the spec, are fast to check and have not been seen in the wild as errors
+     compliant                    .D......... consider all spec non compliancies as errors
+     aggressive                   .D......... consider things that a sane encoder shouldn't do as an error
+  -err_detect        <flags>      .D......... set error detection flags (default crccheck)
+     crccheck                     .D......... verify embedded CRCs
+     bitstream                    .D......... detect bitstream specification deviations
+     buffer                       .D......... detect improper bitstream length
+     explode                      .D......... abort decoding on minor error detection
+     ignore_err                   .D......... ignore errors

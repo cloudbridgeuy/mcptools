@@ -1,0 +1,59 @@
+Perform an action or run a Lua script.
+
+You can run
+
+- a custom action defined using rex.action from your init.lua.
+
+- an action provided by a client. These will contain a dot. Use the -C flag (or
+  REX_CLIENT) to target the specific client.
+
+- a block action or method. These will start with a block creator's name such as
+  com.superlogical.terminal.reset. Run "rex actions" to list them.
+
+- a lua script by providing its path. (Or use - to read the script from stdin,
+  or -e to provide code directly.)
+
+Lua scripting is extremely powerful. See the documentation at
+https://www.superlogical.com/rex/docs/automate/lua-scripts for what is possible.
+
+You can provide arguments to actions and scripts. Arguments are KEY=VALUE pairs
+typed against the action's schema. Use --args to pass a JSON object instead, or
+@FILE to read one, or - for stdin. A script reads its arguments from rex.args.
+Scripts have no schema, so each value's type comes from how it is written: n=2
+is a number and name=x is a string.
+
+Examples:
+  rex do dev_layout branch=main
+  rex -C studio do pane.split direction=right
+  rex do com.superlogical.terminal.reset
+  rex -C studio do client.tab.goto index=2 --json
+  rex do ./layout.lua branch=main
+  rex do - < script.lua
+  rex do -e 'return rex.call("session.list")' --json
+  rex do notify.lua --args '{"title":"done"}'
+  rex do watch.lua --all --for 10m
+  rex do ~/.config/rex/init.lua --action dev_layout branch=main
+
+Usage:
+  rex do (ACTION | SCRIPT | -e CODE) [KEY=VALUE...] [flags]
+
+Options:
+      --args JSON        pass the arguments as a JSON object (@FILE, or - for stdin)
+  -s, --session SESSION  use session SESSION
+  -b, --block BLOCK      apply the action to BLOCK (default: the focused block)
+      --origin ORIGIN    report the origin as ORIGIN: key, palette, api, or cli (default cli)
+  -e, --eval CODE        run CODE as a Lua script
+  -a, --action NAME      run the action NAME that the script defines
+      --all              listen for events from every session
+      --for DURATION     stop listening for events after DURATION
+      --fail-fast        exit at the first rex.on handler that fails
+      --json             print the result as JSON
+  -h, --help             help for do
+
+Global options:
+  -S, --server SERVER     connect to SERVER, a host's label or a server address (a value with a port is always an address)
+  -C, --client CLIENT     act on client CLIENT, given as a label or ID
+      --autostart         start a missing local server (default true)
+      --timeout DURATION  limit each connection and nonstreaming request to DURATION (default 10s)
+      --color WHEN        set color WHEN to auto, always, or never (default auto)
+  -v, --verbose count     increase diagnostic verbosity (repeatable)
