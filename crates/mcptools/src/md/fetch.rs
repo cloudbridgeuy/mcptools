@@ -3,6 +3,7 @@ use colored::Colorize;
 use std::io::IsTerminal;
 
 use super::{fetch_and_convert_data, FetchOutput, SelectionStrategy};
+use mcptools_core::md::{FullPageReason, LandmarkRule, MainContentChoice};
 
 #[derive(Debug, clap::Args, serde::Deserialize, Clone)]
 pub struct FetchOptions {
@@ -37,6 +38,13 @@ pub struct FetchOptions {
     /// Index for 'n' strategy (0-indexed)
     #[arg(long, env = "MD_INDEX")]
     pub index: Option<usize>,
+
+    #[arg(
+        long,
+        help = "Convert only the page's main content; content outside it is dropped",
+        conflicts_with_all = ["selector", "strategy", "index"]
+    )]
+    pub main_content: bool,
 
     /// Enable pagination (automatically enabled when --offset, --limit, or --page are set)
     #[arg(long, env = "MD_PAGINATED")]
@@ -80,6 +88,7 @@ pub async fn fetch(options: FetchOptions) -> Result<()> {
                 selector: options.selector,
                 strategy: options.strategy,
                 index: options.index,
+                main_content: options.main_content,
                 offset: options.offset.unwrap_or(0),
                 limit: options.limit.unwrap_or(1000),
                 page: options.page.unwrap_or(1),
@@ -116,6 +125,8 @@ fn format_output_json(output: &FetchOutput, paginated: bool) -> Result<String> {
             elements_found: &'a Option<usize>,
             #[serde(skip_serializing_if = "Option::is_none")]
             strategy_applied: &'a Option<String>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            main_content: &'a Option<MainContentChoice>,
         }
 
         let output_without_pagination = OutputWithoutPagination {
@@ -127,6 +138,7 @@ fn format_output_json(output: &FetchOutput, paginated: bool) -> Result<String> {
             selector_used: &output.selector_used,
             elements_found: &output.elements_found,
             strategy_applied: &output.strategy_applied,
+            main_content: &output.main_content,
         };
 
         serde_json::to_string_pretty(&output_without_pagination)
@@ -186,6 +198,38 @@ fn format_output_text(output: &FetchOutput, options: &FetchOptions, paginated: b
                 "{}: {}\n",
                 "Selection Strategy".green(),
                 strategy.bright_yellow().bold()
+            ));
+        }
+    }
+
+    if let Some(choice) = &output.main_content {
+        let (value, rule) = match choice {
+            MainContentChoice::Landmark { rule, element } => (
+                element.clone(),
+                Some(match rule {
+                    LandmarkRule::ArticleBody => "article_body",
+                    LandmarkRule::Article => "article",
+                    LandmarkRule::Main => "main",
+                }),
+            ),
+            MainContentChoice::FullPage { reason } => {
+                let reason = match reason {
+                    FullPageReason::NoUniqueLandmark => "no unique landmark",
+                    FullPageReason::TooLittleText => "landmark holds too little text",
+                };
+                (format!("full page ({reason})"), None)
+            }
+        };
+        result.push_str(&format!(
+            "\n{}: {}\n",
+            "Main Content".green(),
+            value.bright_white().bold()
+        ));
+        if let Some(rule) = rule {
+            result.push_str(&format!(
+                "{}: {}\n",
+                "Main Content Rule".green(),
+                rule.bright_yellow().bold()
             ));
         }
     }
@@ -363,7 +407,10 @@ fn output_formatted(output: &FetchOutput, options: &FetchOptions, paginated: boo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mcptools_core::md::{FetchOutput as CoreFetchOutput, MdPaginationInfo};
+    use mcptools_core::md::{
+        FetchOutput as CoreFetchOutput, FullPageReason, LandmarkRule, MainContentChoice,
+        MdPaginationInfo,
+    };
 
     #[tokio::test]
     async fn cli_rejects_zero_pagination_before_browser_launch() {
@@ -398,6 +445,7 @@ mod tests {
             selector_used: Some("article".to_string()),
             elements_found: Some(1),
             strategy_applied: Some("first".to_string()),
+            main_content: None,
             pagination: if paginated {
                 MdPaginationInfo {
                     current_page: 1,
@@ -428,6 +476,7 @@ mod tests {
             selector: Some("article".to_string()),
             strategy: SelectionStrategy::First,
             index: None,
+            main_content: false,
             paginated: false,
             offset: None,
             limit: None,
@@ -586,5 +635,104 @@ mod tests {
         // When pagination is enabled, should not show "To enable pagination" hint
         // (though this test might need adjustment based on actual usage)
         assert!(result.contains("USAGE"));
+    }
+
+    fn fetch_options(app: crate::md::App) -> FetchOptions {
+        let crate::md::Commands::Fetch(options) = app.command else {
+            panic!("expected fetch command");
+        };
+        options
+    }
+
+    fn parse_fetch(flags: &[&str]) -> std::result::Result<FetchOptions, clap::Error> {
+        use clap::Parser;
+
+        let args = ["md", "fetch", "https://invalid.invalid"];
+        crate::md::App::try_parse_from(args.iter().chain(flags)).map(fetch_options)
+    }
+
+    #[test]
+    fn cli_main_content_is_off_by_default() {
+        assert!(!parse_fetch(&[]).unwrap().main_content);
+        assert!(parse_fetch(&["--main-content"]).unwrap().main_content);
+    }
+
+    #[test]
+    fn cli_main_content_conflicts_with_selection_flags() {
+        for flags in [
+            ["--selector", "main"],
+            ["--strategy", "first"],
+            ["--index", "0"],
+        ] {
+            let result = parse_fetch(&["--main-content", flags[0], flags[1]]);
+            assert_eq!(
+                result.err().map(|error| error.kind()),
+                Some(clap::error::ErrorKind::ArgumentConflict),
+                "{flags:?}"
+            );
+        }
+    }
+
+    fn output_with_choice(choice: Option<MainContentChoice>) -> FetchOutput {
+        FetchOutput {
+            selector_used: None,
+            elements_found: None,
+            strategy_applied: None,
+            main_content: choice,
+            ..create_test_output(false)
+        }
+    }
+
+    #[test]
+    fn text_output_names_the_main_content_rule_and_element() {
+        colored::control::set_override(false);
+        let output = output_with_choice(Some(MainContentChoice::Landmark {
+            rule: LandmarkRule::Article,
+            element: "article#post".to_string(),
+        }));
+        let text = format_output_text(&output, &create_test_options(false, false), false);
+        assert!(
+            text.contains("\nMain Content: article#post\nMain Content Rule: article\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn text_output_names_the_full_page_reason() {
+        colored::control::set_override(false);
+        for (reason, message) in [
+            (FullPageReason::NoUniqueLandmark, "no unique landmark"),
+            (
+                FullPageReason::TooLittleText,
+                "landmark holds too little text",
+            ),
+        ] {
+            let output = output_with_choice(Some(MainContentChoice::FullPage { reason }));
+            let text = format_output_text(&output, &create_test_options(false, false), false);
+            assert!(
+                text.contains(&format!("\nMain Content: full page ({message})\n")),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn json_output_carries_main_content_only_when_requested() {
+        for paginated in [false, true] {
+            let off = format_output_json(&output_with_choice(None), paginated).unwrap();
+            assert!(!off.contains("main_content"));
+            let on = format_output_json(
+                &output_with_choice(Some(MainContentChoice::FullPage {
+                    reason: FullPageReason::TooLittleText,
+                })),
+                paginated,
+            )
+            .unwrap();
+            let on: serde_json::Value = serde_json::from_str(&on).unwrap();
+            assert_eq!(
+                on["main_content"],
+                serde_json::json!({"outcome": "full_page", "reason": "too_little_text"})
+            );
+        }
     }
 }

@@ -13,5 +13,6 @@
     "has_more": false
   },
   "selector_used": "h1",
-  "strategy_applied": "first"
+  "strategy_applied": "first",
+  "main_content": { "outcome": "landmark", "rule": "article", "element": "article" }
 }

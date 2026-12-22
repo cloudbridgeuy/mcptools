@@ -70,6 +70,7 @@ pub struct FetchConfig {
     pub selector: Option<String>,
     pub strategy: SelectionStrategy,
     pub index: Option<usize>,
+    pub main_content: bool,
     pub offset: usize,
     pub limit: usize,
     pub page: usize,
@@ -121,7 +122,8 @@ fn fetch_with_browser(
     tab: &Tab,
 ) -> Result<FetchOutput> {
     use mcptools_core::md::{
-        calculate_pagination, process_html_content, slice_content, validate_document_status,
+        calculate_pagination, process_html_content, process_main_content, slice_content,
+        validate_document_status, ProcessedContent,
     };
 
     let remaining = || {
@@ -237,15 +239,28 @@ fn fetch_with_browser(
 
     remaining()?;
     let page_url = tab.get_url();
-    let processed = process_html_content(
-        html,
-        &page_url,
-        config.selector,
-        config.strategy.into(),
-        config.index,
-        config.raw_html,
-    )
-    .map_err(|e| eyre!("{}", e))?;
+    let (processed, main_content) = if config.main_content {
+        let page =
+            process_main_content(html, &page_url, config.raw_html).map_err(|e| eyre!("{}", e))?;
+        let processed = ProcessedContent {
+            content: page.content,
+            selector_used: None,
+            elements_found: None,
+            strategy_applied: None,
+        };
+        (processed, Some(page.choice))
+    } else {
+        let processed = process_html_content(
+            html,
+            &page_url,
+            config.selector,
+            config.strategy.into(),
+            config.index,
+            config.raw_html,
+        )
+        .map_err(|e| eyre!("{}", e))?;
+        (processed, None)
+    };
 
     let total_characters = processed.content.chars().count();
     let (content, pagination) = if config.paginated {
@@ -280,6 +295,7 @@ fn fetch_with_browser(
         selector_used: processed.selector_used,
         elements_found: processed.elements_found,
         strategy_applied: processed.strategy_applied,
+        main_content,
         pagination,
     })
 }
@@ -307,6 +323,7 @@ mod tests {
             selector: None,
             strategy: SelectionStrategy::First,
             index: None,
+            main_content: false,
             offset: 0,
             limit: 1000,
             page: 1,
@@ -331,6 +348,7 @@ mod tests {
                 selector: None,
                 strategy: SelectionStrategy::First,
                 index: None,
+                main_content: false,
                 offset,
                 limit,
                 page,

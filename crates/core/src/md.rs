@@ -2,9 +2,10 @@ use html2md::tables::TableHandler;
 use html2md::{Handle, NodeData, StructuredPrinter, TagHandler, TagHandlerFactory};
 use regex::Regex;
 use reqwest::Url;
-use schemars::JsonSchema;
-use scraper::{Html, Selector as CssSelector};
+use schemars::{JsonSchema, Schema};
+use scraper::{ElementRef, Html, Selector as CssSelector};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::HashMap;
 
 mod render;
@@ -146,6 +147,8 @@ pub struct FetchOutput {
     pub elements_found: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub strategy_applied: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub main_content: Option<MainContentChoice>,
     pub pagination: MdPaginationInfo,
 }
 
@@ -438,6 +441,142 @@ pub fn process_html_content(
         elements_found,
         strategy_applied,
     })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LandmarkRule {
+    ArticleBody,
+    Article,
+    Main,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FullPageReason {
+    NoUniqueLandmark,
+    TooLittleText,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+#[schemars(transform = tagged_union_as_any_of)]
+pub enum MainContentChoice {
+    Landmark { rule: LandmarkRule, element: String },
+    FullPage { reason: FullPageReason },
+}
+
+fn tagged_union_as_any_of(schema: &mut Schema) {
+    let Some(Value::Array(mut variants)) = schema.remove("oneOf") else {
+        return;
+    };
+    for variant in &mut variants {
+        if let Some(tag) = variant
+            .pointer_mut("/properties/outcome")
+            .and_then(Value::as_object_mut)
+        {
+            if let Some(value) = tag.remove("const") {
+                tag.insert("enum".to_string(), Value::Array(vec![value]));
+            }
+        }
+    }
+    schema.insert("anyOf".to_string(), Value::Array(variants));
+}
+
+#[derive(Debug, Clone)]
+pub struct MainContentPage {
+    pub content: String,
+    pub choice: MainContentChoice,
+}
+
+const MAIN_CONTENT_MIN_PERCENT: usize = 50;
+
+const LANDMARK_RULES: [(LandmarkRule, &str); 3] = [
+    (LandmarkRule::ArticleBody, "[itemprop=articleBody]"),
+    (LandmarkRule::Article, "article"),
+    (LandmarkRule::Main, "main, [role=main]"),
+];
+
+pub fn process_main_content(
+    html: String,
+    page_url: &str,
+    raw_html: bool,
+) -> Result<MainContentPage, String> {
+    let cleaned = clean_html(&html);
+    let (picked, choice) = select_main_content(&Html::parse_document(&cleaned))?;
+    let selected = picked.unwrap_or(cleaned);
+    let content = if raw_html {
+        selected
+    } else {
+        html_to_markdown(&selected, page_url)?
+    };
+    Ok(MainContentPage { content, choice })
+}
+
+fn select_main_content(document: &Html) -> Result<(Option<String>, MainContentChoice), String> {
+    let parse = |css: &str| {
+        CssSelector::parse(css).map_err(|e| format!("Invalid CSS selector '{css}': {e:?}"))
+    };
+    let body_chars = document
+        .select(&parse("body")?)
+        .next()
+        .map_or(0, visible_unlinked_chars);
+    let mut reason = FullPageReason::NoUniqueLandmark;
+
+    for (rule, css) in LANDMARK_RULES {
+        let selector = parse(css)?;
+        let mut outermost = document.select(&selector).filter(|element| {
+            !element
+                .ancestors()
+                .filter_map(ElementRef::wrap)
+                .any(|ancestor| selector.matches(&ancestor))
+        });
+        let (Some(element), None) = (outermost.next(), outermost.next()) else {
+            continue;
+        };
+        let chars = visible_unlinked_chars(element);
+        if chars == 0 || chars * 100 < body_chars * MAIN_CONTENT_MIN_PERCENT {
+            reason = FullPageReason::TooLittleText;
+            continue;
+        }
+        let choice = MainContentChoice::Landmark {
+            rule,
+            element: describe_landmark(element, rule),
+        };
+        return Ok((Some(element.html()), choice));
+    }
+
+    Ok((None, MainContentChoice::FullPage { reason }))
+}
+
+fn visible_unlinked_chars(root: ElementRef) -> usize {
+    root.descendants()
+        .filter_map(|node| node.value().as_text().map(|text| (node, text)))
+        .filter(|(node, _)| {
+            !node
+                .ancestors()
+                .filter_map(ElementRef::wrap)
+                .any(|ancestor| {
+                    let element = ancestor.value();
+                    matches!(
+                        element.name(),
+                        "script" | "style" | "noscript" | "template" | "svg" | "head"
+                    ) || (element.name() == "a" && element.attr("href").is_some())
+                })
+        })
+        .map(|(_, text)| text.chars().filter(|c| !c.is_whitespace()).count())
+        .sum()
+}
+
+fn describe_landmark(element: ElementRef, rule: LandmarkRule) -> String {
+    let node = element.value();
+    let name = node.name();
+    match (node.id(), rule) {
+        (Some(id), _) => format!("{name}#{id}"),
+        (None, LandmarkRule::ArticleBody) => format!("{name}[itemprop=articleBody]"),
+        (None, LandmarkRule::Main) if name != "main" => format!("{name}[role=main]"),
+        (None, _) => name.to_string(),
+    }
 }
 
 pub fn validate_pagination(limit: usize, page: usize) -> Result<(), String> {
@@ -1276,5 +1415,198 @@ Title
         let len = content.chars().count();
         let sliced = slice_content(content.clone(), 0, len);
         assert_eq!(sliced, content);
+    }
+
+    const BODY_TEXT: &str = "The body of the page explains the subject in enough words to be the bulk of the visible text, well beyond any menu or footer.";
+
+    fn main_content(body: &str) -> MainContentPage {
+        let html = format!("<html><body>{body}</body></html>");
+        process_main_content(html, "https://example.com/page", false).unwrap()
+    }
+
+    fn assert_landmark(page: &MainContentPage, rule: LandmarkRule, element: &str) {
+        assert_eq!(
+            page.choice,
+            MainContentChoice::Landmark {
+                rule,
+                element: element.to_string()
+            }
+        );
+        assert!(page.content.contains(BODY_TEXT));
+        assert!(!page.content.contains("Site menu"));
+    }
+
+    #[test]
+    fn main_content_uses_the_only_article_body() {
+        let page = main_content(&format!(
+            "<nav>Site menu</nav><article><div itemprop=\"articleBody\"><p>{BODY_TEXT}</p></div></article>"
+        ));
+        assert_landmark(
+            &page,
+            LandmarkRule::ArticleBody,
+            "div[itemprop=articleBody]",
+        );
+    }
+
+    #[test]
+    fn main_content_uses_the_only_article() {
+        let page = main_content(&format!(
+            "<nav>Site menu</nav><main><article id=\"post\"><p>{BODY_TEXT}</p></article></main>"
+        ));
+        assert_landmark(&page, LandmarkRule::Article, "article#post");
+    }
+
+    #[test]
+    fn main_content_uses_the_only_main() {
+        for (markup, element) in [
+            ("main id=\"content\"", "main#content"),
+            ("div role=\"main\"", "div[role=main]"),
+        ] {
+            let tag = markup.split(' ').next().unwrap();
+            let page = main_content(&format!(
+                "<nav>Site menu</nav><{markup}><p>{BODY_TEXT}</p></{tag}>"
+            ));
+            assert_landmark(&page, LandmarkRule::Main, element);
+        }
+    }
+
+    #[test]
+    fn main_content_falls_through_to_main_when_there_are_several_articles() {
+        let page = main_content(&format!(
+            "<nav>Site menu</nav><main><article><p>{BODY_TEXT}</p></article><article><p>Another story</p></article></main>"
+        ));
+        assert_landmark(&page, LandmarkRule::Main, "main");
+        assert!(page.content.contains("Another story"));
+    }
+
+    #[test]
+    fn main_content_rejects_a_teaser_article() {
+        let page = main_content(&format!(
+            "<article><p>Teaser</p></article><div><p>{BODY_TEXT}</p></div>"
+        ));
+        assert_eq!(
+            page.choice,
+            MainContentChoice::FullPage {
+                reason: FullPageReason::TooLittleText
+            }
+        );
+        assert!(page.content.contains(BODY_TEXT));
+    }
+
+    #[test]
+    fn main_content_without_a_landmark_returns_the_full_page_with_a_reason() {
+        let page = main_content(&format!(
+            "<nav>Site menu</nav><div><p>{BODY_TEXT}</p></div>"
+        ));
+        assert_eq!(
+            page.choice,
+            MainContentChoice::FullPage {
+                reason: FullPageReason::NoUniqueLandmark
+            }
+        );
+        assert!(page.content.contains("Site menu"));
+        assert!(page.content.contains(BODY_TEXT));
+    }
+
+    #[test]
+    fn default_processing_keeps_everything_outside_the_landmarks() {
+        let html = format!(
+            "<html><body><nav>Site menu</nav><main><article><p>{BODY_TEXT}</p></article></main><footer>Site footer</footer></body></html>"
+        );
+        let page = process_html_content(
+            html,
+            "https://example.com/page",
+            None,
+            SelectionStrategy::First,
+            None,
+            false,
+        )
+        .unwrap();
+        assert!(page.content.contains("Site menu"));
+        assert!(page.content.contains(BODY_TEXT));
+        assert!(page.content.contains("Site footer"));
+    }
+
+    fn sized_page(picked: usize, rest: usize) -> MainContentPage {
+        main_content(&format!(
+            "<article><p>{}</p></article><div><p>{}</p></div>",
+            "a".repeat(picked),
+            "b".repeat(rest)
+        ))
+    }
+
+    #[test]
+    fn main_content_guard_sits_at_half_of_the_visible_text() {
+        assert_eq!(
+            sized_page(49, 51).choice,
+            MainContentChoice::FullPage {
+                reason: FullPageReason::TooLittleText
+            }
+        );
+        for (picked, rest) in [(50, 50), (51, 49)] {
+            assert_eq!(
+                sized_page(picked, rest).choice,
+                MainContentChoice::Landmark {
+                    rule: LandmarkRule::Article,
+                    element: "article".to_string()
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn main_content_guard_ignores_link_and_hidden_text() {
+        let page = main_content(&format!(
+            "<nav><a href=\"/a\">{}</a></nav><div data-mcptools-hidden><p>{}</p></div><article><p>{BODY_TEXT}</p></article>",
+            "link ".repeat(200),
+            "hidden ".repeat(200)
+        ));
+        assert_landmark(&page, LandmarkRule::Article, "article");
+    }
+
+    #[test]
+    fn main_content_counts_nested_landmarks_once() {
+        let inner = format!("<p>{BODY_TEXT}</p>");
+        for (markup, rule, element) in [
+            (
+                format!("<main><div role=\"main\">{inner}</div></main>"),
+                LandmarkRule::Main,
+                "main",
+            ),
+            (
+                format!("<article id=\"outer\"><article>{inner}</article></article>"),
+                LandmarkRule::Article,
+                "article#outer",
+            ),
+            (
+                format!("<div itemprop=\"articleBody\"><div itemprop=\"articleBody\">{inner}</div></div>"),
+                LandmarkRule::ArticleBody,
+                "div[itemprop=articleBody]",
+            ),
+        ] {
+            let page = main_content(&format!("<nav>Site menu</nav>{markup}"));
+            assert_landmark(&page, rule, element);
+        }
+    }
+
+    #[test]
+    fn main_content_side_by_side_landmarks_are_not_unique() {
+        let page = main_content(&format!(
+            "<main><p>{BODY_TEXT}</p></main><div role=\"main\"><p>{BODY_TEXT}</p></div>"
+        ));
+        assert_eq!(
+            page.choice,
+            MainContentChoice::FullPage {
+                reason: FullPageReason::NoUniqueLandmark
+            }
+        );
+    }
+
+    #[test]
+    fn main_content_uses_main_after_the_guard_rejects_a_teaser_article() {
+        let page = main_content(&format!(
+            "<nav>Site menu</nav><article><p>Teaser</p></article><main><p>{BODY_TEXT}</p></main>"
+        ));
+        assert_landmark(&page, LandmarkRule::Main, "main");
     }
 }

@@ -57,6 +57,9 @@ mcptools md fetch https://example.com --selector "article" --strategy all
 mcptools md fetch https://example.com --selector "article" --strategy last
 mcptools md fetch https://example.com --selector "p" --strategy n --index 2
 
+# Convert only the page's main content (opt-in)
+mcptools md fetch https://docs.example.com --main-content
+
 # Get raw HTML instead of Markdown
 mcptools md fetch https://example.com --raw-html
 
@@ -82,6 +85,7 @@ mcptools md fetch https://example.com --json
 | `--selector` | `MD_SELECTOR` | - | CSS selector to filter content |
 | `--strategy` | `MD_STRATEGY` | first | Selection strategy: first, last, all, n |
 | `--index` | `MD_INDEX` | - | Index for 'n' strategy (0-indexed) |
+| `--main-content` | - | false | Convert only the main content; cannot be combined with `--selector`, `--strategy` or `--index` |
 | `--paginated` | `MD_PAGINATED` | false | Enable pagination explicitly |
 | `--offset` | `MD_OFFSET` | 0 | Character offset to start from |
 | `--limit` | `MD_LIMIT` | 1000 | Characters per page |
@@ -92,6 +96,24 @@ mcptools md fetch https://example.com --json
 `limit` and `page` must be greater than 0. CLI and MCP reject zero values before launching Chrome, including `page: 0` with an offset. A positive offset takes precedence over the page number. Pages beyond the last page clamp to the last page; offsets beyond the content return empty content.
 
 **Tables:** Data tables become Markdown tables. A table that contains another table is treated as page layout: its cells become paragraphs in reading order, and so do single-row tables inside it. Inner tables with two or more rows and no nested table stay Markdown tables. A data table with a table inside one cell therefore loses its outer grid but keeps all its text. Use `--raw-html` when that grid matters.
+
+### Main Content Mode
+
+Off by default; without it the full page is converted and the output has no `main_content` field. With `--main-content` (MCP `main_content: true`) these landmarks are tried in order, and the first that passes the guard is converted:
+
+1. the only `[itemprop=articleBody]`
+2. the only `article`
+3. the only `main` or `[role=main]`
+
+Nested matches of one rule count once, as the outermost element. Side-by-side matches are not unique, so the rule is skipped.
+
+**Guard:** the landmark must hold at least 50% of the page's visible, non-whitespace text outside links.
+
+**Fallback:** if no rule wins, the full page is returned with the reason `too_little_text` (a landmark was rejected by the guard) or `no_unique_landmark`.
+
+**Everything outside the chosen landmark is dropped**, including any text, tables or links there. Nothing inside it is removed. Drop the flag if something is missing.
+
+The choice is reported as `main_content` in JSON and MCP output, and as `Main Content` / `Main Content Rule` lines in the terminal output.
 
 ### Extract Table of Contents
 
@@ -158,6 +180,7 @@ Setext titles use only the nonblank text line immediately before the underline, 
 - `selector` (optional): CSS selector to filter content
 - `strategy` (optional): Selection strategy (first, last, all, n)
 - `index` (optional): Index for 'n' strategy (0-indexed)
+- `main_content` (optional): Convert only the main content (default: false); rejected together with `selector`, `strategy` or `index`. See [Main Content Mode](#main-content-mode)
 - `offset` (optional): Character offset to start from
 - `limit` (optional): Characters per page (default: 1000)
 - `page` (optional): Page number, 1-indexed

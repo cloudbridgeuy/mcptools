@@ -37,6 +37,8 @@ pub struct MdFetchArgs {
     #[serde(default)]
     pub index: Option<usize>,
     #[serde(default)]
+    pub main_content: bool,
+    #[serde(default)]
     pub offset: Option<usize>,
     #[serde(default)]
     pub limit: Option<usize>,
@@ -92,6 +94,15 @@ pub async fn handle_md_fetch(
             data: None,
         })?;
 
+    if args.main_content
+        && (args.selector.is_some() || args.strategy.is_some() || args.index.is_some())
+    {
+        return Err(JsonRpcError {
+            code: -32602,
+            message: "main_content cannot be combined with selector, strategy or index".to_string(),
+            data: None,
+        });
+    }
     let strategy = to_strategy(args.strategy)?;
     if matches!(strategy, crate::md::SelectionStrategy::N) && args.index.is_none() {
         return Err(invalid_strategy_index());
@@ -117,6 +128,7 @@ pub async fn handle_md_fetch(
             selector: args.selector,
             strategy,
             index: args.index,
+            main_content: args.main_content,
             offset: args.offset.unwrap_or(0),
             limit: args.limit.unwrap_or(1000),
             page: args.page.unwrap_or(1),
@@ -245,6 +257,32 @@ mod tests {
                 assert_eq!(error.code, -32602);
                 assert_eq!(error.message, message);
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn fetch_rejects_main_content_with_selection_arguments() {
+        let global = crate::Global {
+            verbose: false,
+            execute_timeout_secs: 30,
+            execute_max_timeout_secs: 1800,
+            execute_memory_mb: 64,
+            execute_output_kb: 256,
+        };
+        for (field, value) in [
+            ("selector", json!("main")),
+            ("strategy", json!("first")),
+            ("index", json!(0)),
+        ] {
+            let mut args =
+                json!({"url": "https://invalid.invalid", "main_content": true, "limit": 0});
+            args[field] = value;
+            let error = handle_md_fetch(Some(args), &global).await.unwrap_err();
+            assert_eq!(error.code, -32602);
+            assert_eq!(
+                error.message,
+                "main_content cannot be combined with selector, strategy or index"
+            );
         }
     }
 

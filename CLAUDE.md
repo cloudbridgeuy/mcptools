@@ -241,6 +241,7 @@ mcptools pdf info document.pdf
 ```bash
 mcptools md toc https://docs.example.com
 mcptools md fetch https://docs.example.com --selector "main"
+mcptools md fetch https://docs.example.com --main-content   # opt-in: drops everything outside the main landmark
 mcptools md render report.md -o report.html --title "Report" --open
 cat report.md | mcptools md render - --json
 ```

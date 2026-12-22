@@ -109,6 +109,7 @@ pub fn extract_toc_data(options: TocOptions) -> Result<TocOutput> {
         selector: options.selector.clone(),
         strategy: options.strategy,
         index: options.index,
+        main_content: false,
         offset: 0,         // No offset
         limit: usize::MAX, // Get all content
         page: 1,           // First page
