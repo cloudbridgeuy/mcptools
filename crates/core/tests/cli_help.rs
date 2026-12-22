@@ -562,3 +562,8 @@ fn example_sections_do_not_add_flags() {
     let names: Vec<_> = command.flags.iter().map(|f| f.name.to_string()).collect();
     assert_eq!(names, ["--real", "-h, --help"]);
 }
+
+#[test]
+fn help_never_declares_no_subcommands() {
+    assert!(!parse("fd/h", "fd").no_subcommands);
+}

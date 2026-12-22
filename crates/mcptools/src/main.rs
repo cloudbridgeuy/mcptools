@@ -9,6 +9,7 @@ use std::time::Duration;
 mod agent;
 mod atlassian;
 mod chrome_reaper;
+mod cli;
 mod config;
 mod diagram;
 mod error;
@@ -23,6 +24,7 @@ mod mcp;
 mod md;
 mod mermaid_tldraw;
 mod open;
+mod path_facts;
 mod pdf;
 mod plan_render;
 mod plan_store;
@@ -144,6 +146,9 @@ pub enum SubCommands {
     Diagram(crate::diagram::App),
     /// Agent setup, status, and uninstall
     Agent(crate::agent::App),
+
+    #[command(about = "Check and describe command-line programs used as gateway tools")]
+    Cli(crate::cli::App),
 
     /// Atlassian (Jira, Confluence) operations
     Atlassian(Box<crate::atlassian::App>),
@@ -296,6 +301,7 @@ async fn run(app: App) -> Result<()> {
         SubCommands::ChromeReaper(sub_app) => crate::chrome_reaper::run(sub_app),
         SubCommands::Diagram(sub_app) => crate::diagram::run(sub_app).await,
         SubCommands::Agent(sub_app) => crate::agent::run(sub_app, app.global).await,
+        SubCommands::Cli(args) => crate::cli::run(args),
         SubCommands::Atlassian(sub_app) => crate::atlassian::run(*sub_app, app.global).await,
         SubCommands::FindTools(sub_app) => crate::find_tools::run(sub_app, app.global).await,
         SubCommands::HN(sub_app) => crate::hn::run(sub_app, app.global).await,

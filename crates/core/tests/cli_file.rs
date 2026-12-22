@@ -313,3 +313,61 @@ fn fixed_flag_that_is_also_exposed_fails_to_construct() {
         })
     );
 }
+
+#[test]
+fn alias_equal_to_another_command_path_fails_to_load() {
+    for (aliased, other) in [("tool a", "tool b"), ("tool b", "tool a")] {
+        let text = format!(
+            r#"
+binary = "tool"
+version = "1"
+
+[commands."{aliased}"]
+aliases = ["{other}"]
+
+[commands."{other}"]
+"#
+        );
+        let error = CliFile::from_toml(&text).expect_err(&text).to_string();
+        assert!(
+            error.contains(&format!(
+                "command `{aliased}`: alias `{other}` already names command `{other}`"
+            )),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn same_alias_on_two_commands_fails_to_load() {
+    let text = r#"
+binary = "tool"
+version = "1"
+
+[commands."tool a"]
+aliases = ["tool x"]
+
+[commands."tool b"]
+aliases = ["tool x"]
+"#;
+    let error = CliFile::from_toml(text).expect_err(text).to_string();
+    assert!(
+        error.contains("command `tool b`: alias `tool x` already names command `tool a`"),
+        "{error}"
+    );
+}
+
+#[test]
+fn distinct_aliases_load() {
+    let text = r#"
+binary = "tool"
+version = "1"
+
+[commands."tool a"]
+aliases = ["tool x", "tool y"]
+
+[commands."tool b"]
+aliases = ["tool z"]
+"#;
+    assert!(CliFile::from_toml(text).is_ok());
+}

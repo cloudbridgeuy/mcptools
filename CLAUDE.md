@@ -94,6 +94,7 @@ For detailed usage of each feature, see the context files:
 - **[Diagram Daemon](.claude/context/diagram-serve.md)** - Flags, token access, saves, retention, on-demand lifecycle (no boot service), security, licensing, and troubleshooting
 - **[MCP Server](.claude/context/mcp-server.md)** - Server configuration; available tools; `execute` sandbox globals incl. `present` text helpers (table, ascii charts, tree, diff, timeline)
 - **[Gateway Recipes](.claude/context/gateway-recipes.md)** - Context7, Browse, Slack, Gmail, Sentry, and Honeycomb OAuth setup
+- **[CLI Programs](.claude/context/cli.md)** - `cli check`, `cli schema` and `cli argv` for the TOML file that describes a command-line program
 - **[Upgrade](.claude/context/upgrade.md)** - Self-update mechanism; platform support
 - **[Testing & Env Vars](.claude/context/testing.md)** - All environment variables; scripting
 - **[Lint](.claude/context/lint.md)** - Unified lint pipeline; nextest profiles and Chrome tests; skip flags; git hook management
@@ -244,6 +245,14 @@ mcptools md fetch https://docs.example.com --selector "main"
 mcptools md fetch https://docs.example.com --main-content   # opt-in: drops everything outside the main landmark
 mcptools md render report.md -o report.html --title "Report" --open
 cat report.md | mcptools md render - --json
+```
+
+### CLI Programs
+
+```bash
+mcptools cli check rg.toml
+mcptools cli schema
+mcptools cli argv rg --input '{"regexp":"-foo"}'
 ```
 
 ### MCP Server

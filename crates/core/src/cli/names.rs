@@ -1,4 +1,6 @@
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -47,7 +49,9 @@ macro_rules! string_conversions {
 
 macro_rules! word_type {
     ($type:ident, $inner:ty, $wrap:expr, $what:literal) => {
-        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+        #[derive(
+            Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+        )]
         #[serde(try_from = "String", into = "String")]
         pub struct $type($inner);
 
@@ -96,7 +100,7 @@ impl ValueName {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(try_from = "String", into = "String")]
 pub struct ToolVersion(String);
 
@@ -147,7 +151,7 @@ impl ShortFlag {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SingleDashName(Word);
 
 impl SingleDashName {
@@ -168,7 +172,9 @@ impl SingleDashName {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(try_from = "String", into = "String")]
 pub enum FlagName {
     Long(LongFlag),
@@ -216,6 +222,20 @@ impl FlagName {
         self.to_string().split(", ").any(|name| name == spelling)
     }
 
+    pub fn long(&self) -> Option<&LongFlag> {
+        match self {
+            Self::Long(long) | Self::Both(long, _) => Some(long),
+            Self::Short(_) | Self::SingleDashLong(_) => None,
+        }
+    }
+
+    pub fn input_names(&self) -> BTreeSet<String> {
+        self.to_string()
+            .split(", ")
+            .map(|spelling| spelling.trim_start_matches('-').to_string())
+            .collect()
+    }
+
     pub fn overlaps(&self, other: &Self) -> bool {
         other
             .to_string()
@@ -241,9 +261,12 @@ string_conversions!(FlagName);
 #[error("expected at least one item")]
 pub struct EmptyList;
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(try_from = "Vec<T>", into = "Vec<T>")]
 #[serde(bound(serialize = "T: Clone + Serialize"))]
+#[schemars(extend("minItems" = 1))]
 pub struct NonEmpty<T>(Vec<T>);
 
 impl<T> NonEmpty<T> {
@@ -270,7 +293,9 @@ impl<T> From<NonEmpty<T>> for Vec<T> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(try_from = "String", into = "String")]
 pub struct CommandPath(NonEmpty<Word>);
 

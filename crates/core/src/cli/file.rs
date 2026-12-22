@@ -2,11 +2,12 @@ use super::names::{
     BinaryName, Choice, CommandPath, FlagName, InvalidName, JsonField, NonEmpty, ToolVersion,
     ValueName,
 };
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Exposure {
     #[default]
@@ -15,7 +16,7 @@ pub enum Exposure {
     Write,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Arity {
     #[default]
@@ -24,13 +25,16 @@ pub enum Arity {
     Many,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ValueKind {
     #[default]
     Free,
+    Literal,
     Choice(NonEmpty<Choice>),
     Path,
+    File,
+    Directory,
     Number,
 }
 
@@ -44,7 +48,7 @@ pub enum DefaultValue {
 #[error("invalid default `{0}`: not one of the choices")]
 pub struct InvalidDefault(String);
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(try_from = "ValueSpecToml", into = "ValueSpecToml")]
 pub struct ValueSpec {
     name: ValueName,
@@ -91,7 +95,7 @@ impl ValueSpec {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ValueSpecToml {
     name: ValueName,
@@ -126,7 +130,7 @@ impl From<ValueSpec> for ValueSpecToml {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CliFlag {
     pub name: FlagName,
@@ -138,7 +142,7 @@ pub struct CliFlag {
     pub description: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CliArg {
     pub name: ValueName,
@@ -148,14 +152,23 @@ pub struct CliArg {
     pub arity: Arity,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Positional {
     One(CliArg),
     OneOf(NonEmpty<CliArg>),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+impl Positional {
+    pub fn args(&self) -> &[CliArg] {
+        match self {
+            Self::One(arg) => std::slice::from_ref(arg),
+            Self::OneOf(args) => args.as_slice(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum OutputMode {
     Json {
@@ -173,16 +186,28 @@ pub enum OutputMode {
     Text,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+impl OutputMode {
+    pub fn flag(&self) -> Option<&FlagName> {
+        match self {
+            Self::Json { flag, .. } | Self::Ndjson { flag } => flag.as_ref(),
+            Self::Lines | Self::Text => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ArgValue {
     Choice(Choice),
     Path(PathBuf),
+    File(PathBuf),
+    Directory(PathBuf),
     Number(i64),
     Free(String),
+    Literal(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CliCommand {
     #[serde(default)]
@@ -191,6 +216,12 @@ pub struct CliCommand {
     pub summary: String,
     #[serde(default)]
     pub passthrough: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub double_dash: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_subcommands: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub equals: Vec<FlagName>,
     #[serde(default)]
     pub aliases: Vec<CommandPath>,
     #[serde(default)]
@@ -198,6 +229,7 @@ pub struct CliCommand {
     #[serde(default)]
     pub args: Vec<Positional>,
     #[serde(default, with = "fixed_flags")]
+    #[schemars(with = "Vec<fixed_flags::FixedFlag>")]
     pub fixed: Vec<(FlagName, Option<ArgValue>)>,
     #[serde(default)]
     pub flags: Vec<CliFlag>,
@@ -214,11 +246,12 @@ impl CliCommand {
 
 mod fixed_flags {
     use super::{ArgValue, FlagName};
+    use schemars::JsonSchema;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    #[derive(Serialize, Deserialize)]
+    #[derive(Serialize, Deserialize, JsonSchema)]
     #[serde(deny_unknown_fields)]
-    struct FixedFlag {
+    pub struct FixedFlag {
         flag: FlagName,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         value: Option<ArgValue>,
@@ -244,6 +277,13 @@ mod fixed_flags {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Sandbox {
+    pub allowed_roots: NonEmpty<PathBuf>,
+    pub cwd: PathBuf,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum InvalidFile {
     #[error("command path `{path}` must start with the binary name `{binary}`")]
@@ -259,17 +299,25 @@ pub enum InvalidFile {
         fixed: FlagName,
         exposed: FlagName,
     },
+    #[error("command `{path}`: alias `{alias}` already names command `{other}`")]
+    AliasTaken {
+        path: CommandPath,
+        alias: CommandPath,
+        other: CommandPath,
+    },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(try_from = "CliFileToml")]
 pub struct CliFile {
     binary: BinaryName,
     version: ToolVersion,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sandbox: Option<Sandbox>,
     commands: BTreeMap<CommandPath, CliCommand>,
 }
 
-#[derive(PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(PartialEq, Eq, PartialOrd, Ord, Deserialize, JsonSchema)]
 #[serde(try_from = "String")]
 struct CommandKey {
     spelling: String,
@@ -285,11 +333,14 @@ impl TryFrom<String> for CommandKey {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(rename = "CliFile")]
 struct CliFileToml {
     binary: BinaryName,
     version: ToolVersion,
+    #[serde(default)]
+    sandbox: Option<Sandbox>,
     #[serde(default)]
     commands: BTreeMap<CommandKey, CliCommand>,
 }
@@ -309,7 +360,10 @@ impl TryFrom<CliFileToml> for CliFile {
             }
             commands.insert(key.path, command);
         }
-        Self::new(raw.binary, raw.version, commands)
+        Ok(Self {
+            sandbox: raw.sandbox,
+            ..Self::new(raw.binary, raw.version, commands)?
+        })
     }
 }
 
@@ -328,6 +382,20 @@ impl CliFile {
                 });
             }
         }
+        let mut names: BTreeMap<&CommandPath, &CommandPath> =
+            commands.keys().map(|path| (path, path)).collect();
+        for (path, command) in &commands {
+            for alias in &command.aliases {
+                let other = *names.entry(alias).or_insert(path);
+                if other != path {
+                    return Err(InvalidFile::AliasTaken {
+                        path: path.clone(),
+                        alias: alias.clone(),
+                        other: other.clone(),
+                    });
+                }
+            }
+        }
         let outside = commands
             .iter()
             .flat_map(|(path, command)| std::iter::once(path).chain(&command.aliases))
@@ -338,6 +406,7 @@ impl CliFile {
             None => Ok(Self {
                 binary,
                 version,
+                sandbox: None,
                 commands,
             }),
         }
@@ -351,6 +420,10 @@ impl CliFile {
         toml::to_string(self)
     }
 
+    pub fn json_schema() -> schemars::Schema {
+        schemars::schema_for!(Self)
+    }
+
     pub fn binary(&self) -> &BinaryName {
         &self.binary
     }
@@ -359,7 +432,18 @@ impl CliFile {
         &self.version
     }
 
+    pub fn sandbox(&self) -> Option<&Sandbox> {
+        self.sandbox.as_ref()
+    }
+
     pub fn commands(&self) -> &BTreeMap<CommandPath, CliCommand> {
         &self.commands
+    }
+
+    pub fn resolve(&self, name: &CommandPath) -> Option<&CommandPath> {
+        self.commands
+            .iter()
+            .find(|(path, command)| *path == name || command.aliases.contains(name))
+            .map(|(path, _)| path)
     }
 }
