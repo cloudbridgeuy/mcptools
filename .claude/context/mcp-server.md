@@ -1000,7 +1000,19 @@ fake_render = "spend"
 is denied by operator configuration. `tool_classes` forces a class (`write` or
 `spend`) for a tool; a class can only tighten, never lower, the built-in class.
 Names are the canonical bound names (gateway tools use the prefixed name). The
-file is read on each `execute` and `call_tool` run.
+file is read on each direct `tools/call` and each `execute` and `call_tool` run.
+
+The policy covers every route: direct `tools/call` (including by alias and for
+gateway tools), `call_tool`, `execute` tool calls and the sandbox `fetch`. On a
+direct call, a refusal is a result with `isError: true`, and a tool raised to
+`write` or `spend` needs `allowWrites` or `allowSpend` in its arguments.
+
+`deny_tools` also accepts `execute`, `call_tool` and `find_tools`, which blocks
+calling them. `tool_classes` does not apply to these three on direct calls.
+
+If the config file exists but cannot be read or parsed, every call is refused
+until it is fixed; run `mcptools config check`. No config file means no
+restrictions.
 
 ## Server instructions
 

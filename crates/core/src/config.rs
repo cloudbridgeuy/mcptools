@@ -155,7 +155,11 @@ impl Mcp {
         }
     }
 
-    pub fn effective_permission(&self, tool: &str, base: PermissionKind) -> Option<PermissionKind> {
+    pub(crate) fn effective_permission(
+        &self,
+        tool: &str,
+        base: PermissionKind,
+    ) -> Option<PermissionKind> {
         if self.deny_tools.iter().any(|denied| denied == tool) {
             return None;
         }

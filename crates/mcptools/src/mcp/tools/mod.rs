@@ -23,6 +23,10 @@ mod conformance_tests;
 #[cfg(test)]
 mod http_tests;
 
+use crate::sandbox::trace::{operator_policy, permission};
+use mcptools_core::trace::{
+    authorize, operator_denial_message, Access, Grants, PermissionKind, POLICY_UNAVAILABLE_MESSAGE,
+};
 use serde::{Deserialize, Serialize};
 
 pub use super::{JsonRpcError, ServeFlags, Tool, ToolKind};
@@ -81,12 +85,6 @@ pub fn annotations_for(tool: &Tool) -> ToolAnnotations {
 pub struct CallToolParams {
     pub name: String,
     pub arguments: Option<serde_json::Value>,
-}
-
-#[derive(Default)]
-struct DirectPermissions {
-    allow_writes: bool,
-    allow_spend: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -1434,30 +1432,41 @@ pub async fn handle_tools_call(
     global: &crate::Global,
     flags: ServeFlags,
 ) -> Result<serde_json::Value, JsonRpcError> {
+    match operator_policy() {
+        Some(policy) => call_with_policy(params, global, flags, &policy).await,
+        None => Ok(direct_refusal(POLICY_UNAVAILABLE_MESSAGE.to_string())),
+    }
+}
+
+async fn call_with_policy(
+    params: Option<serde_json::Value>,
+    global: &crate::Global,
+    flags: ServeFlags,
+    policy: &mcptools_core::config::Mcp,
+) -> Result<serde_json::Value, JsonRpcError> {
     let mut params = parse_call_tool_params(params)?;
     let tools = registered_tools();
     let name = aliases::resolve_name(&params.name, &tools)?;
     params.name = name.clone();
     let name = name.as_str();
-    if is_meta_tool(name) {
-        return dispatch_tool_call(params, global, flags).await;
-    }
-    let permissions = extract_direct_permissions(&mut params.arguments);
+    let meta = is_meta_tool(name);
+    let grants = if meta {
+        Grants::default()
+    } else {
+        extract_direct_permissions(&mut params.arguments)
+    };
     let kind = tools
         .iter()
         .find(|tool| tool.name == name)
         .map(|tool| tool.kind)
         .ok_or_else(|| invalid_tool_name(&params.name))?;
-    match kind {
-        ToolKind::Write if !permissions.allow_writes => {
-            return Ok(direct_permission_denied(name, "write", "allowWrites"));
+    match authorize(name, permission(kind), grants, policy) {
+        Access::DeniedByOperator => Ok(direct_refusal(operator_denial_message(name, "tools/call"))),
+        Access::NeedsGrant { required } if !meta => Ok(direct_permission_denied(name, required)),
+        Access::NeedsGrant { .. } | Access::Allowed { .. } => {
+            dispatch_tool_call(params, global, flags).await
         }
-        ToolKind::Spend if !permissions.allow_spend => {
-            return Ok(direct_permission_denied(name, "spend", "allowSpend"));
-        }
-        _ => {}
     }
-    dispatch_tool_call(params, global, flags).await
 }
 
 fn parse_call_tool_params(
@@ -1470,24 +1479,32 @@ fn parse_call_tool_params(
     })
 }
 
-fn extract_direct_permissions(arguments: &mut Option<serde_json::Value>) -> DirectPermissions {
+fn extract_direct_permissions(arguments: &mut Option<serde_json::Value>) -> Grants {
     let Some(values) = arguments
         .as_mut()
         .and_then(serde_json::Value::as_object_mut)
     else {
-        return DirectPermissions::default();
+        return Grants::default();
     };
-    DirectPermissions {
-        allow_writes: values.remove("allowWrites") == Some(serde_json::Value::Bool(true)),
-        allow_spend: values.remove("allowSpend") == Some(serde_json::Value::Bool(true)),
+    Grants {
+        writes: values.remove("allowWrites") == Some(serde_json::Value::Bool(true)),
+        spend: values.remove("allowSpend") == Some(serde_json::Value::Bool(true)),
     }
 }
 
-fn direct_permission_denied(name: &str, kind: &str, permission: &str) -> serde_json::Value {
+fn direct_permission_denied(name: &str, required: PermissionKind) -> serde_json::Value {
+    let (kind, flag) = match required {
+        PermissionKind::Spend => ("spend", "allowSpend"),
+        PermissionKind::Read | PermissionKind::Write => ("write", "allowWrites"),
+    };
+    direct_refusal(format!(
+        "{name} is a {kind} tool; pass {flag}: true in tools/call arguments"
+    ))
+}
+
+fn direct_refusal(message: String) -> serde_json::Value {
     serde_json::json!({
-        "content": [{"type": "text", "text": format!(
-            "{name} is a {kind} tool; pass {permission}: true in tools/call arguments"
-        )}],
+        "content": [{"type": "text", "text": message}],
         "isError": true
     })
 }
@@ -2641,5 +2658,212 @@ mod declaration_tests {
             }
         }
         assert_eq!(unknown_tools, std::collections::BTreeSet::new());
+    }
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::{call_tool, call_with_policy, execute, find_tools, handle_tools_call, ServeFlags};
+    use mcptools_core::config::Mcp;
+    use serde_json::{json, Value};
+
+    const UNAVAILABLE: &str = "Operator policy could not be loaded from the config file, so the call is refused; run `mcptools config check`";
+
+    fn global() -> crate::Global {
+        crate::Global {
+            verbose: false,
+            execute_timeout_secs: 30,
+            execute_max_timeout_secs: 1800,
+            execute_memory_mb: 64,
+            execute_output_kb: 256,
+        }
+    }
+
+    fn flags() -> ServeFlags {
+        ServeFlags {
+            discovery: false,
+            code_mode: false,
+        }
+    }
+
+    fn policy(text: &str) -> Mcp {
+        mcptools_core::config::parse(text).unwrap().mcp
+    }
+
+    async fn direct(
+        policy: &Mcp,
+        name: &str,
+        arguments: Value,
+    ) -> Result<Value, super::JsonRpcError> {
+        find_tools::isolate_jev_env();
+        call_with_policy(
+            Some(json!({"name": name, "arguments": arguments})),
+            &global(),
+            flags(),
+            policy,
+        )
+        .await
+    }
+
+    fn refusal(result: Result<Value, super::JsonRpcError>) -> String {
+        let result = result.expect("an isError result");
+        assert_eq!(result["isError"], true, "{result}");
+        result["content"][0]["text"].as_str().unwrap().to_string()
+    }
+
+    fn operator(tool: &str) -> String {
+        format!("{tool} is denied by operator configuration; it cannot be used from tools/call")
+    }
+
+    #[tokio::test]
+    async fn denied_tool_is_refused_with_both_grants() {
+        let policy = policy("[mcp]\ndeny_tools = ['jira_create']\n");
+        let arguments = json!({"allowWrites": true, "allowSpend": true});
+        let text = refusal(direct(&policy, "jira_create", arguments).await);
+        assert_eq!(text, operator("jira_create"));
+    }
+
+    #[tokio::test]
+    async fn denied_tool_is_refused_by_alias() {
+        let policy = policy("[mcp]\ndeny_tools = ['linear_issue_get']\n");
+        let text = refusal(direct(&policy, "linear_issue_view", json!({})).await);
+        assert_eq!(text, operator("linear_issue_get"));
+    }
+
+    #[tokio::test]
+    async fn read_tool_reclassified_to_write_needs_allow_writes() {
+        let policy = policy("[mcp.tool_classes]\npdf_info = 'write'\n");
+        let text = refusal(direct(&policy, "pdf_info", json!({"allowSpend": true})).await);
+        assert_eq!(
+            text,
+            "pdf_info is a write tool; pass allowWrites: true in tools/call arguments"
+        );
+        let error = direct(&policy, "pdf_info", json!({"allowWrites": true}))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, -32602);
+    }
+
+    #[tokio::test]
+    async fn read_tool_reclassified_to_spend_needs_allow_spend() {
+        let policy = policy("[mcp.tool_classes]\npdf_info = 'spend'\n");
+        let text = refusal(direct(&policy, "pdf_info", json!({"allowWrites": true})).await);
+        assert_eq!(
+            text,
+            "pdf_info is a spend tool; pass allowSpend: true in tools/call arguments"
+        );
+        let error = direct(&policy, "pdf_info", json!({"allowSpend": true}))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, -32602);
+    }
+
+    #[tokio::test]
+    async fn denied_meta_tools_are_refused_directly() {
+        let policy = policy("[mcp]\ndeny_tools = ['find_tools', 'execute', 'call_tool']\n");
+        for (name, arguments) in [
+            ("find_tools", json!({"domain": "pdf"})),
+            ("execute", json!({"code": "return 1"})),
+            ("call_tool", json!({"name": "pdf_info", "input": {}})),
+        ] {
+            let text = refusal(direct(&policy, name, arguments).await);
+            assert_eq!(text, operator(name));
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn meta_tools_keep_their_own_grants_and_ignore_tool_classes() {
+        let policy = policy(
+            "[mcp.tool_classes]\nexecute = 'spend'\ncall_tool = 'spend'\nfind_tools = 'spend'\n",
+        );
+        let found = direct(&policy, "find_tools", json!({"domain": "pdf"}))
+            .await
+            .unwrap();
+        assert_ne!(found["isError"], true, "{found}");
+        let executed = direct(
+            &policy,
+            "execute",
+            json!({"code": "try { await jira_create({}) } catch (e) { return e.kind }", "allowWrites": true}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(executed["structuredContent"]["result"], "invalid_input");
+        let error = direct(
+            &policy,
+            "call_tool",
+            json!({"name": "jira_create", "input": {}, "allowWrites": true}),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            error.message.starts_with("Invalid arguments"),
+            "{}",
+            error.message
+        );
+    }
+
+    fn config_file(dir: &tempfile::TempDir, text: &str) {
+        find_tools::isolate_jev_env();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, text).unwrap();
+        std::env::set_var("MCPTOOLS_CONFIG", path);
+    }
+
+    const BROKEN: &str = "[mcp]\ndeny_tools = ['x']\nsk-SECRET-KEY = 'sk-SECRET-VALUE'\n";
+
+    #[tokio::test]
+    async fn broken_config_refuses_direct_calls() {
+        let dir = tempfile::tempdir().unwrap();
+        config_file(&dir, BROKEN);
+        for name in ["pdf_info", "execute"] {
+            let result = handle_tools_call(
+                Some(json!({"name": name, "arguments": {"code": "return 1"}})),
+                &global(),
+                flags(),
+            )
+            .await;
+            assert_eq!(refusal(result), UNAVAILABLE);
+        }
+    }
+
+    #[tokio::test]
+    async fn broken_config_refuses_call_tool() {
+        let dir = tempfile::tempdir().unwrap();
+        config_file(&dir, BROKEN);
+        let result = call_tool::handle_call_tool(
+            Some(json!({"name": "pdf_info", "input": {}})),
+            &global(),
+            flags(),
+        )
+        .await;
+        assert_eq!(refusal(result), UNAVAILABLE);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn broken_config_refuses_execute_tool_calls_and_fetch() {
+        let dir = tempfile::tempdir().unwrap();
+        config_file(&dir, BROKEN);
+        let code = "const out = []; for (const call of [() => pdf_info({path: 'x'}), () => fetch('http://127.0.0.1:1/')]) { try { await call(); out.push('ran') } catch (e) { out.push(e.message) } } return out";
+        let executed = execute::handle_execute(Some(json!({"code": code})), &global(), flags())
+            .await
+            .unwrap();
+        let output = executed["structuredContent"].to_string();
+        assert_eq!(output.matches(UNAVAILABLE).count(), 2, "{output}");
+        assert!(!output.contains("SECRET"), "{output}");
+    }
+
+    #[tokio::test]
+    async fn missing_config_restricts_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        find_tools::isolate_jev_env();
+        std::env::set_var("MCPTOOLS_CONFIG", dir.path().join("absent.toml"));
+        let error = handle_tools_call(
+            Some(json!({"name": "pdf_info", "arguments": {}})),
+            &global(),
+            flags(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.code, -32602);
     }
 }

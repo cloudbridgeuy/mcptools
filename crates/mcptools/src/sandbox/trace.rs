@@ -4,9 +4,9 @@ use crate::prelude::{eprintln, *};
 use mcptools_core::config::{Mcp, TraceSettings};
 use mcptools_core::otlp::{export_request, traces_url};
 use mcptools_core::trace::{
-    child_id, decide, denial_message, operator_denial_message, redact_arguments, settle_outcome,
-    shape_trace, trace_file_name, Attempt, Decision, Grants, Origin, Outcome, PermissionKind,
-    Trace,
+    authorize, child_id, denial_message, operator_denial_message, redact_arguments, settle_outcome,
+    shape_trace, trace_file_name, Access, Attempt, Decision, Grants, Origin, Outcome,
+    PermissionKind, Trace, POLICY_UNAVAILABLE_MESSAGE,
 };
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -42,14 +42,14 @@ struct Target {
     requested_name: Option<String>,
     upstream: String,
     required: PermissionKind,
-    operator_denied: bool,
+    access: Option<Access>,
 }
 
 impl Target {
-    fn resolve(name: &str, restrictions: &Mcp) -> Result<Self, JsonRpcError> {
+    fn resolve(name: &str, grants: Grants, policy: Option<&Mcp>) -> Result<Self, JsonRpcError> {
         let tools = registered_tools();
         let canonical = aliases::resolve_name(name, &tools)?;
-        let required = tools
+        let base = tools
             .iter()
             .find(|tool| tool.name == canonical)
             .map_or(PermissionKind::Read, |tool| permission(tool.kind));
@@ -58,15 +58,58 @@ impl Target {
             .find(|tool| tool.name == canonical)
             .and_then(|tool| crate::gateway::upstream_name(tool.upstream))
             .unwrap_or_else(|| BUILTIN_UPSTREAM.to_string());
-        let effective = restrictions.effective_permission(&canonical, required);
+        let access = policy.map(|policy| authorize(&canonical, base, grants, policy));
         Ok(Self {
             requested_name: (canonical != name).then(|| name.to_string()),
             tool: canonical,
             upstream,
-            required: effective.unwrap_or(required),
-            operator_denied: effective.is_none(),
+            required: required_or(access, base),
+            access,
         })
     }
+
+    fn fetch(method: &str, grants: Grants, policy: Option<&Mcp>) -> Self {
+        let base = mcptools_core::http_request::fetch_permission(method);
+        let access = policy.map(
+            |policy| match authorize("http_request", base, grants, policy) {
+                Access::Allowed { required } | Access::NeedsGrant { required } => {
+                    authorize("fetch", required, grants, policy)
+                }
+                Access::DeniedByOperator => Access::DeniedByOperator,
+            },
+        );
+        Self {
+            tool: "fetch".to_string(),
+            requested_name: None,
+            upstream: BUILTIN_UPSTREAM.to_string(),
+            required: required_or(access, base),
+            access,
+        }
+    }
+
+    fn refusal(&self, surface: &str) -> Option<String> {
+        match self.access {
+            Some(Access::Allowed { .. }) => None,
+            Some(Access::NeedsGrant { required }) => {
+                Some(denial_message(&self.tool, required, surface))
+            }
+            Some(Access::DeniedByOperator) => Some(operator_denial_message(&self.tool, surface)),
+            None => Some(POLICY_UNAVAILABLE_MESSAGE.to_string()),
+        }
+    }
+}
+
+fn required_or(access: Option<Access>, base: PermissionKind) -> PermissionKind {
+    match access {
+        Some(Access::Allowed { required } | Access::NeedsGrant { required }) => required,
+        Some(Access::DeniedByOperator) | None => base,
+    }
+}
+
+pub fn operator_policy() -> Option<Mcp> {
+    crate::config::optional()
+        .ok()
+        .map(|config| config.unwrap_or_default().mcp)
 }
 
 pub fn permission(kind: ToolKind) -> PermissionKind {
@@ -84,29 +127,56 @@ struct Finished {
     error: Option<String>,
 }
 
+impl Finished {
+    fn refused(message: String) -> (Self, Result<Value, JsonRpcError>) {
+        let finished = Self {
+            decision: Decision::Denied,
+            outcome: Outcome::Denied,
+            result_bytes: 0,
+            error: Some(message.clone()),
+        };
+        let error = JsonRpcError {
+            code: -32602,
+            message,
+            data: None,
+        };
+        (finished, Err(error))
+    }
+
+    fn ran(result: Result<Value, JsonRpcError>) -> (Self, Result<Value, JsonRpcError>) {
+        let settled = settle_outcome(result.as_ref().map_err(|e| (e.code, e.message.as_str())));
+        let finished = Self {
+            decision: Decision::Allowed,
+            outcome: settled.outcome,
+            result_bytes: settled.result_bytes,
+            error: settled.error,
+        };
+        (finished, result)
+    }
+}
+
 #[derive(Clone)]
 pub struct Recorder {
-    restrictions: Arc<Mcp>,
+    restrictions: Arc<Option<Mcp>>,
     trace: Arc<Mutex<Trace>>,
     next_sequence: Arc<AtomicUsize>,
 }
 
 impl Recorder {
     pub fn new(origin: Origin, grants: Grants) -> Self {
-        let restrictions = crate::config::optional()
-            .ok()
-            .flatten()
-            .map(|config| config.mcp)
-            .unwrap_or_default();
-        Self::with_restrictions(origin, grants, restrictions)
+        Self::with_restrictions(origin, grants, operator_policy())
     }
 
-    pub fn with_restrictions(origin: Origin, grants: Grants, restrictions: Mcp) -> Self {
+    pub fn with_restrictions(
+        origin: Origin,
+        grants: Grants,
+        restrictions: impl Into<Option<Mcp>>,
+    ) -> Self {
         let started_unix_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_millis() as u64);
         Self {
-            restrictions: Arc::new(restrictions),
+            restrictions: Arc::new(restrictions.into()),
             trace: Arc::new(Mutex::new(Trace {
                 trace_id: format!("{:032x}", rand::random::<u128>()),
                 origin,
@@ -157,7 +227,9 @@ impl Recorder {
         flags: ServeFlags,
     ) -> Dispatched {
         let started = Instant::now();
-        let target = match Target::resolve(name, &self.restrictions) {
+        let grants = self.locked().grants;
+        let policy = self.restrictions.as_ref().as_ref();
+        let target = match Target::resolve(name, grants, policy) {
             Ok(target) => target,
             Err(error) => {
                 return Dispatched {
@@ -169,47 +241,14 @@ impl Recorder {
             }
         };
         let sequence = self.next_sequence.fetch_add(1, Ordering::SeqCst);
-        let grants = self.locked().grants;
-        let decision = if target.operator_denied {
-            Decision::Denied
-        } else {
-            decide(target.required, grants)
-        };
-        let (finished, result) = match decision {
-            Decision::Denied => {
-                let message = if target.operator_denied {
-                    operator_denial_message(&target.tool, surface)
-                } else {
-                    denial_message(&target.tool, target.required, surface)
-                };
-                let finished = Finished {
-                    decision,
-                    outcome: Outcome::Denied,
-                    result_bytes: 0,
-                    error: Some(message.clone()),
-                };
-                let error = JsonRpcError {
-                    code: -32602,
-                    message,
-                    data: None,
-                };
-                (finished, Err(error))
-            }
-            Decision::Allowed => {
+        let (finished, result) = match target.refusal(surface) {
+            Some(message) => Finished::refused(message),
+            None => {
                 let call = CallToolParams {
                     name: target.tool.clone(),
                     arguments: arguments.clone(),
                 };
-                let result = dispatch_tool_call(call, global, flags).await;
-                let settled =
-                    settle_outcome(result.as_ref().map_err(|e| (e.code, e.message.as_str())));
-                let finished = Finished {
-                    decision,
-                    outcome: settled.outcome,
-                    result_bytes: settled.result_bytes,
-                    error: settled.error,
-                };
-                (finished, result)
+                Finished::ran(dispatch_tool_call(call, global, flags).await)
             }
         };
         let outcome = finished.outcome;
@@ -234,64 +273,19 @@ impl Recorder {
             .and_then(|value| value.get("method"))
             .and_then(Value::as_str)
             .unwrap_or("GET");
-        let base = mcptools_core::http_request::fetch_permission(method);
-        let effective = self
-            .restrictions
-            .effective_permission("http_request", base)
-            .and_then(|perm| self.restrictions.effective_permission("fetch", perm));
-        let target = Target {
-            tool: "fetch".to_string(),
-            requested_name: None,
-            upstream: BUILTIN_UPSTREAM.to_string(),
-            required: effective.unwrap_or(base),
-            operator_denied: effective.is_none(),
-        };
-        let sequence = self.next_sequence.fetch_add(1, Ordering::SeqCst);
         let grants = self.locked().grants;
-        let decision = if target.operator_denied {
-            Decision::Denied
-        } else {
-            decide(target.required, grants)
-        };
-        let (finished, result) = match decision {
-            Decision::Denied => {
-                let message = if target.operator_denied {
-                    operator_denial_message(&target.tool, surface)
-                } else {
-                    denial_message(&target.tool, target.required, surface)
-                };
-                let finished = Finished {
-                    decision,
-                    outcome: Outcome::Denied,
-                    result_bytes: 0,
-                    error: Some(message.clone()),
-                };
-                let error = JsonRpcError {
-                    code: -32602,
-                    message,
+        let target = Target::fetch(method, grants, self.restrictions.as_ref().as_ref());
+        let sequence = self.next_sequence.fetch_add(1, Ordering::SeqCst);
+        let (finished, result) = match target.refusal(surface) {
+            Some(message) => Finished::refused(message),
+            None => Finished::ran(tokio::select! {
+                result = crate::mcp::tools::http_request::fetch(arguments.clone()) => result,
+                () = abort => Err(JsonRpcError {
+                    code: -32603,
+                    message: "fetch aborted".to_string(),
                     data: None,
-                };
-                (finished, Err(error))
-            }
-            Decision::Allowed => {
-                let result = tokio::select! {
-                    result = crate::mcp::tools::http_request::fetch(arguments.clone()) => result,
-                    () = abort => Err(JsonRpcError {
-                        code: -32603,
-                        message: "fetch aborted".to_string(),
-                        data: None,
-                    }),
-                };
-                let settled =
-                    settle_outcome(result.as_ref().map_err(|e| (e.code, e.message.as_str())));
-                let finished = Finished {
-                    decision,
-                    outcome: settled.outcome,
-                    result_bytes: settled.result_bytes,
-                    error: settled.error,
-                };
-                (finished, result)
-            }
+                }),
+            }),
         };
         let outcome = finished.outcome;
         let child = self.record(sequence, target, &arguments, started, finished);

@@ -488,7 +488,7 @@ async fn jev_runtime_file_and_environment_configuration() {
         ("AI_GATEWAY_API_KEY", "env-key"),
     ])
     .unwrap();
-    std::fs::write(&path, "invalid = true\n").unwrap();
+    std::fs::write(&path, "").unwrap();
     let response = server
         .tools_call("find_tools", serde_json::json!({"task":"close ticket"}))
         .await

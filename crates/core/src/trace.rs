@@ -1,3 +1,4 @@
+use crate::config::Mcp;
 use crate::sandbox::{redact_bearer, rpc_failure_kind, tool_outcome, ToolFailureKind};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -253,7 +254,7 @@ pub struct Settled {
     pub error: Option<String>,
 }
 
-pub fn decide(kind: PermissionKind, grants: Grants) -> Decision {
+fn decide(kind: PermissionKind, grants: Grants) -> Decision {
     let allowed = match kind {
         PermissionKind::Read => true,
         PermissionKind::Write => grants.writes,
@@ -263,6 +264,25 @@ pub fn decide(kind: PermissionKind, grants: Grants) -> Decision {
         Decision::Allowed
     } else {
         Decision::Denied
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    Allowed { required: PermissionKind },
+    NeedsGrant { required: PermissionKind },
+    DeniedByOperator,
+}
+
+pub const POLICY_UNAVAILABLE_MESSAGE: &str = "Operator policy could not be loaded from the config file, so the call is refused; run `mcptools config check`";
+
+pub fn authorize(tool: &str, base: PermissionKind, grants: Grants, policy: &Mcp) -> Access {
+    match policy.effective_permission(tool, base) {
+        None => Access::DeniedByOperator,
+        Some(required) => match decide(required, grants) {
+            Decision::Allowed => Access::Allowed { required },
+            Decision::Denied => Access::NeedsGrant { required },
+        },
     }
 }
 
@@ -344,7 +364,6 @@ pub fn settle_outcome(result: Result<&Value, (i32, &str)>) -> Settled {
 
 #[cfg(test)]
 mod tests {
-    use crate::config::Mcp;
 
     #[test]
     fn operator_restrictions_only_tighten() {
