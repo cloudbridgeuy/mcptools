@@ -110,6 +110,7 @@ pub mod upgrade;
 pub mod work_status;
 
 pub mod config;
+pub mod confine;
 pub mod diagram_endpoint;
 pub mod gateway;
 pub mod gateway_login;
