@@ -3,6 +3,7 @@ use mcptools_core::cli::{
 };
 use mcptools_core::confine::{FileType, PathError, PathFacts};
 use mcptools_core::gateway::ToolSource;
+use mcptools_core::ts_decl::tool_declaration;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -181,4 +182,59 @@ fn a_version_matches_a_whole_line_or_one_word_of_the_first_line() {
         let expected = ToolVersion::parse(expected).unwrap();
         assert!(!version_matches(&expected, printed), "{expected} {printed}");
     }
+}
+
+fn declared(flags: &str) -> String {
+    let schema = schema("tool", &format!("flags = [{flags}]\n"));
+    tool_declaration("tool", "", &schema, &json!({"type": "object"}))
+}
+
+#[test]
+fn a_required_flag_with_one_name_is_declared_required() {
+    let text = declared(
+        r#"
+  { name = "--block", required = true, value = { name = "B", kind = "literal" } },
+  { name = "-a", required = true },
+"#,
+    );
+    assert!(text.contains("\n  block: string;\n"), "{text}");
+    assert!(text.contains("\n  a: true;\n"), "{text}");
+}
+
+#[test]
+fn a_required_flag_with_two_names_says_to_pass_exactly_one() {
+    let text = declared(
+        r#"
+  { name = "-s, --session", required = true, value = { name = "S", kind = "literal" } },
+  { name = "-b, --block", required = true, value = { name = "B", kind = "literal" }, description = "Block to read" },
+"#,
+    );
+    assert!(
+        text.contains("  /** Required: pass this or `s`, not both */\n  session?: string;\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "  /**\n   * Block to read\n   * Required: pass this or `b`, not both\n   */\n  block?: string;\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("  /** Same as `session` */\n  s?: string;\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn optional_flags_stay_optional() {
+    let text = declared(
+        r#"
+  { name = "-s, --session", value = { name = "S", kind = "literal" } },
+  { name = "--limit", value = { name = "N", kind = "number" } },
+"#,
+    );
+    for member in ["  session?: string;", "  s?: string;", "  limit?: number;"] {
+        assert!(text.contains(member), "{text}");
+    }
+    assert!(!text.contains("Required"), "{text}");
 }

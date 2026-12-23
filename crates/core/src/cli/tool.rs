@@ -110,11 +110,24 @@ pub fn input_schema(profile: &ReviewedProfile) -> Value {
             let mut schema = flag_schema(profile, flag);
             if let Some(long) = long.as_ref().filter(|long| *long != name) {
                 schema["description"] = json!(format!("Same as `{long}`"));
+            } else if let Some(other) = names
+                .iter()
+                .find(|other| *other != name)
+                .filter(|_| flag.required)
+            {
+                let note = format!("Required: pass this or `{other}`, not both");
+                schema["description"] = json!(match flag.description.as_str() {
+                    "" => note,
+                    description => format!("{description}\n{note}"),
+                });
             }
             properties.insert(name.clone(), schema);
         }
         rules.extend(at_most_one(&names));
         if flag.required {
+            if let [name] = names.as_slice() {
+                required.push(name.clone());
+            }
             rules.push(filled(names));
         }
     }

@@ -541,4 +541,22 @@ mod tests {
             "declare function demo_tool(input: DemoToolInput): Promise<DemoToolOutput>;\n"
         ));
     }
+
+    #[test]
+    fn schema_rules_leave_a_declaration_unchanged() {
+        let text = tool_declaration(
+            "demo_tool",
+            "Does things.",
+            &json!({
+                "type": "object",
+                "properties": {"a": {"type": "string"}},
+                "allOf": [{"anyOf": [{"required": ["a"], "properties": {"a": {"minItems": 1}}}]}]
+            }),
+            &json!({"type": "object"}),
+        );
+        assert_eq!(
+            text,
+            "interface DemoToolInput {\n  a?: string;\n}\n\ninterface DemoToolOutput {\n}\n\n/** Does things. */\ndeclare function demo_tool(input: DemoToolInput): Promise<DemoToolOutput>;\n"
+        );
+    }
 }
