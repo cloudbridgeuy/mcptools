@@ -204,21 +204,19 @@ pub fn transform_hn_items(
     }
 }
 
-/// Strip HTML tags and decode HTML entities from text
-///
-/// Removes all HTML tags and decodes common HTML entities to their
-/// plain text equivalents.
 pub fn strip_html(text: &str) -> String {
-    let re = Regex::new(r"<[^>]*>").unwrap();
-    let stripped = re.replace_all(text, "");
-    stripped
+    let paragraph_breaks = Regex::new(r"(?i)\s*(?:</?p(?:\s[^>]*)?>\s*)+").unwrap();
+    let tags = Regex::new(r"<[^>]*>").unwrap();
+    let separated = paragraph_breaks.replace_all(text, "\n\n");
+    tags.replace_all(&separated, "")
+        .trim_start_matches('\n')
+        .trim_end()
         .replace("&gt;", ">")
         .replace("&lt;", "<")
         .replace("&amp;", "&")
         .replace("&quot;", "\"")
         .replace("&#x27;", "'")
         .replace("&#x2F;", "/")
-        .replace("<p>", "\n")
 }
 
 /// Transform HN items to comment outputs
@@ -742,7 +740,32 @@ mod tests {
         let stripped = strip_html(html);
         assert_eq!(
             stripped,
-            "First paragraph & some emphasisSecond paragraph with <code>"
+            "First paragraph & some emphasis\n\nSecond paragraph with <code>"
+        );
+    }
+
+    #[test]
+    fn test_strip_html_separates_paragraphs() {
+        for (html, expected) in [
+            ("One.<p>Two.<p>Three.", "One.\n\nTwo.\n\nThree."),
+            ("<p>One.</p>\n<p>Two.</p>\n", "One.\n\nTwo."),
+            ("<p></p><p>One.<p><p>Two.<p>", "One.\n\nTwo."),
+            ("One.<P class=\"x\">Two.", "One.\n\nTwo."),
+            (
+                "One.<p><pre><code>  a\n    b\n</code></pre>\nTwo.",
+                "One.\n\n  a\n    b\n\nTwo.",
+            ),
+            ("<pre><code>  a\n</code></pre>", "  a"),
+        ] {
+            assert_eq!(strip_html(html), expected, "input: {html:?}");
+        }
+    }
+
+    #[test]
+    fn test_strip_html_keeps_escaped_tags_literal() {
+        assert_eq!(
+            strip_html("Use &lt;p&gt; and &lt;b&gt;.<p>Done."),
+            "Use <p> and <b>.\n\nDone."
         );
     }
 
