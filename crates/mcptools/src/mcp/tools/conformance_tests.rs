@@ -46,6 +46,7 @@ fn roundtrip_by_tool(tool: &str, value: &serde_json::Value) -> serde_json::Value
         }
         "hn_read_item" => roundtrip::<mcptools_core::hn::PostOutput>(value),
         "hn_list_items" => roundtrip::<mcptools_core::hn::ListOutput>(value),
+        "hn_search" => roundtrip::<mcptools_core::hn_search::HnSearchOutput>(value),
         "trace_get" => roundtrip::<mcptools_core::trace::Trace>(value),
         "trace_list" => roundtrip::<mcptools_core::trace::TraceListOutput>(value),
         "md_fetch" => roundtrip::<mcptools_core::md::FetchOutput>(value),

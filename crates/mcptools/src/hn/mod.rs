@@ -4,10 +4,12 @@ use regex::Regex;
 
 pub mod list_items;
 pub mod read_item;
+pub mod search;
 
 // Re-export public data functions
 pub use list_items::list_items_data;
 pub use read_item::read_item_data;
+pub use search::search_data;
 
 // Re-export domain types from core
 pub use mcptools_core::hn::{strip_html, CommentOutput, PaginationInfo, PostOutput};
@@ -31,6 +33,9 @@ pub enum Commands {
     /// List HackerNews stories (top, new, best, ask, show, job)
     #[clap(name = "list")]
     List(list_items::ListOptions),
+
+    #[clap(name = "search", about = "Search HackerNews stories and comments")]
+    Search(search::SearchOptions),
 }
 
 pub async fn run(app: App, global: crate::Global) -> Result<()> {
@@ -42,6 +47,7 @@ pub async fn run(app: App, global: crate::Global) -> Result<()> {
     match app.command {
         Commands::Read(options) => read_item::run(options, global).await,
         Commands::List(options) => list_items::run(options, global).await,
+        Commands::Search(options) => search::run(options, global).await,
     }
 }
 

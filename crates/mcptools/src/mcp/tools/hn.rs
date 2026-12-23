@@ -1,4 +1,5 @@
 use crate::prelude::{eprintln, *};
+use mcptools_core::hn_search::{HnSearchArgs, SearchPlan};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -102,6 +103,33 @@ pub async fn handle_hn_list_items(
     super::to_dual_result(list_data)
 }
 
+pub async fn handle_hn_search(
+    arguments: Option<serde_json::Value>,
+    global: &crate::Global,
+) -> Result<serde_json::Value, JsonRpcError> {
+    let plan = HnSearchArgs::from_json(arguments.unwrap_or_default())
+        .and_then(SearchPlan::new)
+        .map_err(|message| JsonRpcError {
+            code: -32602,
+            message: format!("Invalid arguments: {message}"),
+            data: None,
+        })?;
+
+    if global.verbose {
+        eprintln!("Calling hn_search: {plan:?}");
+    }
+
+    let output = crate::hn::search_data(&plan)
+        .await
+        .map_err(|e| JsonRpcError {
+            code: -32603,
+            message: format!("Tool execution error: {e}"),
+            data: None,
+        })?;
+
+    super::to_dual_result(output)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -159,5 +187,71 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.code, -32603);
         assert!(error.message.contains("Invalid story type"));
+    }
+
+    #[tokio::test]
+    async fn search_rejects_invalid_arguments_as_invalid_params() {
+        let global = crate::Global {
+            verbose: false,
+            execute_timeout_secs: 30,
+            execute_max_timeout_secs: 1800,
+            execute_memory_mb: 64,
+            execute_output_kb: 256,
+        };
+        for (field, args) in [
+            ("since", json!({"since": "2024-13-01"})),
+            ("until", json!({"until": "tomorrow"})),
+            ("site", json!({"site": "https://github.com"})),
+            ("author", json!({"author": "a,b"})),
+            ("story_id", json!({"story_id": "abc"})),
+            ("limit", json!({"limit": 0})),
+            ("page", json!({"page": 0})),
+            ("page", json!({"limit": 1000, "page": 2})),
+        ] {
+            let error = handle_hn_search(Some(args), &global).await.unwrap_err();
+            assert_eq!(error.code, -32602, "{field}");
+            assert!(
+                error
+                    .message
+                    .starts_with(&format!("Invalid arguments: {field}: ")),
+                "{}",
+                error.message
+            );
+        }
+    }
+
+    #[test]
+    fn search_schema_describes_formats() {
+        let schema = super::super::schema::input_schema_for::<HnSearchArgs>();
+        for (field, format) in [
+            ("since", "YYYY-MM-DD"),
+            ("until", "YYYY-MM-DD"),
+            ("site", "github.com/minimaxir"),
+            ("author", "letters, digits, '-' and '_'"),
+            ("story_id", "https://news.ycombinator.com/item?id=8863"),
+        ] {
+            let property = &schema["properties"][field];
+            assert_eq!(property["type"], "string", "{field}");
+            let description = property["description"].as_str().unwrap();
+            assert!(description.contains(format), "{field}: {description}");
+        }
+        assert_eq!(schema.get("required"), None);
+    }
+
+    #[test]
+    fn search_tells_agents_which_id_hn_read_item_accepts() {
+        let tool = super::super::registered_tools()
+            .into_iter()
+            .find(|tool| tool.name == "hn_search")
+            .unwrap();
+        let schema = tool.output_schema.to_string();
+        for (place, text) in [("description", &tool.description), ("schema", &schema)] {
+            for want in [
+                "for a comment, pass its story_id",
+                "Jobs, polls and poll options cannot be read",
+            ] {
+                assert!(text.contains(want), "{place} lacks {want:?}: {text}");
+            }
+        }
     }
 }

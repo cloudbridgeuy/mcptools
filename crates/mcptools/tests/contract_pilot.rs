@@ -95,6 +95,7 @@ fn mcp_contract_pilot() {
             "github_pr_view",
             "hn_list_items",
             "hn_read_item",
+            "hn_search",
             "http_request",
             "images_edit",
             "images_generate",

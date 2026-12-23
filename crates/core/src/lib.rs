@@ -83,6 +83,7 @@ pub mod diagram;
 pub mod diagram_serve;
 pub mod find_tools;
 pub mod hn;
+pub mod hn_search;
 pub mod images;
 pub mod jev;
 pub mod json_schema;

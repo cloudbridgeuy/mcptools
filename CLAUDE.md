@@ -81,7 +81,7 @@ For detailed usage of each feature, see the context files:
 - **[GitHub](.claude/context/github.md)** - Deterministic pull request review, CI, and stack status
 - **[Work Status](.claude/context/work-status.md)** - `work_status` joins Linear/Jira tickets to GitHub PRs with stage, flags, Markdown, and snapshot diff
 - **[Bitbucket](.claude/context/bitbucket.md)** - Pull requests; list workspaces, repos, branches, and deploy keys
-- **[HackerNews](.claude/context/hackernews.md)** - Read posts/comments; list stories
+- **[HackerNews](.claude/context/hackernews.md)** - Read posts/comments; list stories; search stories and comments (Algolia API)
 - **[Web Scraping](.claude/context/web-scraping.md)** - Fetch pages as Markdown; extract TOC; render offline HTML with Mermaid
 - **[Images](.claude/context/images.md)** - Image generation, editing, variations, terminal preview; GIF and SVG generation via API key; subscription or API key; GPT Image 2.6 on both; default gpt-image-2.6-flare
 - **[PDF Navigation](.claude/context/pdf.md)** - PDF document tree, section reading, image extraction
@@ -219,6 +219,9 @@ mcptools atlassian bitbucket repo deploy-key remove -w "my-workspace" -r "my-rep
 ```bash
 mcptools hn read 8863
 mcptools hn list top
+mcptools hn search "sqlite" --kind story --sort date --min-points 100
+mcptools hn search --site github.com/minimaxir
+mcptools hn search --story-id 8863 --sort date
 ```
 
 ### PDF

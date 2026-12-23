@@ -10,7 +10,7 @@ Useful MCP Tools to use with LLM Coding Agents
 - **Atlassian Confluence**: Search, read, create, and update pages (`confluence_search`, `confluence_page_get`, `confluence_page_create`, `confluence_page_update`)
 - **Atlassian Bitbucket**: List and read pull requests with diff support; add, list, update, delete, resolve, and reopen comments; create and delete repository branches. See [Bitbucket](.claude/context/bitbucket.md).
 - **Linear**: Read a bounded issue dependency graph and ready-to-start frontier (`linear_issue_graph`); see [Linear](.claude/context/linear.md) for all Linear tools.
-- **HackerNews**: Access HN posts, comments, and stories (`hn_read_item`, `hn_list_items`)
+- **HackerNews**: Access HN posts, comments, and stories (`hn_read_item`, `hn_list_items`, `hn_search`)
 - **Web Scraping**: Fetch pages as Markdown with CSS selection and pagination (`md_fetch`, `md_toc`); render Markdown as self-contained offline HTML with Mermaid (`md_render`)
 - **PDF Navigation**: Parse PDF documents into navigable trees, read sections, peek at content, and extract images (`pdf_toc`, `pdf_read`, `pdf_peek`, `pdf_images`, `pdf_image`, `pdf_info`)
 - **Images**: Generate, edit, and vary images with GPT Image 2.6 via subscription or API key (`images_generate`, `images_edit`, `images_vary`)
@@ -484,7 +484,7 @@ Read details of a specific Bitbucket pull request including diff, diffstat, and 
 
 ### HackerNews Tools
 
-Both tools require `page` and `limit` greater than zero. Zero values return invalid params (`-32602`) before any API request.
+All three tools require `page` and `limit` greater than zero. Zero values return invalid params (`-32602`) before any API request.
 
 #### hn_read_item
 
@@ -555,6 +555,43 @@ List HackerNews stories with pagination support.
       "story_type": "top",
       "limit": 10,
       "page": 1
+    }
+  }
+}
+```
+
+#### hn_search
+
+Search Hacker News stories and comments through the public Algolia API. No key is needed.
+
+**Parameters:**
+
+- `query` (optional): Free text; every word must match, small typos are tolerated. `"quoted phrase"` and `-excluded` work
+- `kind` (optional): `story`, `comment`, `ask` or `show`; `story` includes ask and show
+- `sort` (optional): `relevance` (default) or `date` (newest first)
+- `min_points` (optional): Minimum points. Posts only: Hacker News does not publish comment points
+- `since`, `until` (optional): UTC days, inclusive, as `YYYY-MM-DD`
+- `site` (optional): Host with an optional path prefix, such as `github.com/minimaxir`, without scheme, port or query
+- `author` (optional): Exact, case-sensitive username; letters, digits, `-` and `_` only
+- `story_id` (optional): Story ID or `https://news.ycombinator.com/item?id=N`; returns the comments in that thread
+- `limit` (optional): Results per page, 1 to 1000 (default: 20)
+- `page` (optional): Page number, 1-indexed (default: 1)
+
+To read a result with `hn_read_item`, pass the `id` of a story, ask or show; for a comment, pass its `story_id`. Jobs, polls and poll options cannot be read. Results also carry `pagination`. Only the first 1000 results are reachable; `truncated: true` means more may exist. See [HackerNews](.claude/context/hackernews.md) for filter details.
+
+**Example Usage:**
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 3,
+  "method": "tools/call",
+  "params": {
+    "name": "hn_search",
+    "arguments": {
+      "query": "sqlite",
+      "kind": "story",
+      "min_points": 100
     }
   }
 }
@@ -1355,6 +1392,11 @@ mcptools hn read "https://news.ycombinator.com/item?id=8863"
 
 # List stories
 mcptools hn list top --limit 20
+
+# Search stories and comments
+mcptools hn search "sqlite" --kind story --sort date --min-points 100
+mcptools hn search --site github.com/minimaxir
+mcptools hn search --story-id 8863 --sort date
 ```
 
 ### Web Scraping (md)

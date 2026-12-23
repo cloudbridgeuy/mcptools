@@ -467,6 +467,7 @@ Enabled commands in `cli/*.toml` become tools such as `gh_pr_view`, found and ca
 |------|-------------|
 | `hn_read_item` | Read post and comments |
 | `hn_list_items` | List stories |
+| `hn_search` | Search stories and comments by text, kind, points, date, site, author or thread |
 
 ### Run Trace Lookup
 

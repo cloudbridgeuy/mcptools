@@ -1,0 +1,28 @@
+{
+  "items": [
+    {
+      "author": "BrandonM",
+      "comments": 71,
+      "id": 9224,
+      "kind": "comment",
+      "parent_id": 8863,
+      "score": 104,
+      "story_id": 8863,
+      "story_title": "My YC app: Dropbox - Throw away your USB drive",
+      "story_url": "http://www.getdropbox.com/u/2/screencast.html",
+      "text": "I have a few qualms with this app",
+      "time": "2007-04-05 15:16:54 UTC",
+      "title": "My YC app: Dropbox - Throw away your USB drive",
+      "url": "http://www.getdropbox.com/u/2/screencast.html"
+    }
+  ],
+  "pagination": {
+    "current_page": 2,
+    "limit": 1,
+    "next_page_command": "mcptools hn search --limit=1 --page=3 -- dropbox",
+    "prev_page_command": "mcptools hn search --limit=1 --page=1 -- dropbox",
+    "total_items": 6,
+    "total_pages": 6
+  },
+  "truncated": false
+}

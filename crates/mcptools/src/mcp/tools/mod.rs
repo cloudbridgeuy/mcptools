@@ -378,6 +378,15 @@ fn build_builtin_tools() -> Vec<Tool> {
             destructive: false,
         },
         Tool {
+            output_schema: schema::output_schema_for::<mcptools_core::hn_search::HnSearchOutput>(),
+            name: "hn_search".to_string(),
+            description: "Search Hacker News stories and comments by text, kind, points, date, site, author or thread, sorted by relevance or date. All filters are optional and combine. To follow up with hn_read_item, pass the id of a story, ask or show; for a comment, pass its story_id. Jobs, polls and poll options cannot be read, nor can comments on a poll. No matches returns an empty items list. Only the first 1000 results are reachable; truncated: true means more may exist, so narrow with since and until.".to_string(),
+            input_schema: schema::input_schema_for::<mcptools_core::hn_search::HnSearchArgs>(),
+            summary: "Search Hacker News posts and discussions",
+            kind: ToolKind::Read,
+            destructive: false,
+        },
+        Tool {
             output_schema: schema::output_schema_for::<mcptools_core::trace::Trace>(),
             name: "trace_get".to_string(),
             description: "Read one stored execute or call_tool run trace by its 32 lowercase hex character traceId. Returns the run origin, grants, and one entry per nested tool attempt with tool, upstream, permission, decision, duration, byte sizes, and outcome. Arguments and error text appear only when trace payload capture is enabled (MCPTOOLS_TRACE_PAYLOADS or [mcp] trace_payloads); export_error is set when OTLP export failed.".to_string(),
@@ -1734,6 +1743,7 @@ fn dispatch_named_call<'a>(
             }
             "hn_read_item" => hn::handle_hn_read_item(params.arguments, global).await,
             "hn_list_items" => hn::handle_hn_list_items(params.arguments, global).await,
+            "hn_search" => hn::handle_hn_search(params.arguments, global).await,
             "trace_get" => trace::handle_trace_get(params.arguments).await,
             "trace_list" => trace::handle_trace_list(params.arguments).await,
             "md_fetch" => md::handle_md_fetch(params.arguments, global).await,
@@ -1928,7 +1938,7 @@ mod catalog_tests {
         let catalog = super::tool_catalog();
         let registered = super::registered_tools();
         assert_eq!(catalog.len() + 3, registered.len());
-        assert_eq!(catalog.len(), 118);
+        assert_eq!(catalog.len(), 119);
         let catalog_names: BTreeSet<String> = catalog.into_iter().map(|entry| entry.name).collect();
         let registry_names: BTreeSet<String> = registered
             .into_iter()
@@ -2000,7 +2010,7 @@ mod catalog_tests {
     }
     #[test]
     fn registry_tool_count_matches_expected() {
-        assert_eq!(super::registered_tools().len(), 121);
+        assert_eq!(super::registered_tools().len(), 122);
     }
 
     #[test]
@@ -2085,7 +2095,7 @@ mod catalog_tests {
                 .map(|tool| tool["name"].as_str().unwrap().to_string())
                 .collect()
         };
-        assert_eq!(names(serve_flags(false)).len(), 121);
+        assert_eq!(names(serve_flags(false)).len(), 122);
         assert_eq!(names(serve_flags(true)), ["find_tools", "call_tool"]);
         assert_eq!(
             names(ServeFlags {
@@ -2212,7 +2222,7 @@ mod catalog_tests {
         let registry = super::registered_tools();
         let list = super::handle_tools_list(serve_flags(false)).unwrap();
         let tools = list["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 121);
+        assert_eq!(tools.len(), 122);
         for tool in registry {
             let entry = tools
                 .iter()
@@ -2316,6 +2326,7 @@ mod catalog_tests {
             "confluence_search",
             "hn_read_item",
             "hn_list_items",
+            "hn_search",
             "trace_get",
             "trace_list",
             "md_fetch",
@@ -2378,7 +2389,7 @@ mod catalog_tests {
         .collect();
         let union: std::collections::BTreeSet<&str> =
             write.union(&spend).chain(read.iter()).copied().collect();
-        assert_eq!(union.len(), 121);
+        assert_eq!(union.len(), 122);
         let mut actual_write = BTreeSet::new();
         let mut actual_spend = BTreeSet::new();
         let mut actual_read = BTreeSet::new();
