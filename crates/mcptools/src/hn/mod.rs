@@ -104,6 +104,36 @@ pub fn truncate_text(text: &str, max_len: usize) -> String {
     if text.len() <= max_len {
         text.to_string()
     } else {
-        format!("{}...", &text[..max_len])
+        format!("{}...", &text[..text.floor_char_boundary(max_len)])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn truncate_text_cuts_multibyte_text_at_a_char_boundary() {
+        for wide in ["é", "漢", "🦀"] {
+            let kept = "a".repeat(499);
+            let text = format!("{kept}{}", wide.repeat(10));
+
+            assert_eq!(truncate_text(&text, 500), format!("{kept}..."));
+        }
+    }
+
+    #[test]
+    fn truncate_text_returns_text_within_the_limit_unchanged() {
+        for text in ["", "short", &"a".repeat(500), &"é".repeat(250)] {
+            assert_eq!(truncate_text(text, 500), text);
+        }
+    }
+
+    #[test]
+    fn truncate_text_cuts_ascii_at_the_limit() {
+        assert_eq!(
+            truncate_text(&"a".repeat(501), 500),
+            format!("{}...", "a".repeat(500))
+        );
     }
 }
