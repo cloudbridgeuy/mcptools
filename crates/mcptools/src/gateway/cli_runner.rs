@@ -3,7 +3,7 @@ use crate::path_facts::LivePathFacts;
 use mcptools_core::cli::{
     check_file, is_redactable, parse_invocation, redact_cli_output, to_argv, CliFile, CliLimits,
     EnvName, InvocationError, OutputError, OutputMode, ProfileErrors, Reason, ReviewedProfile,
-    ValueError, MAX_TIMEOUT_SECS,
+    ValueError, VersionArgs, MAX_TIMEOUT_SECS,
 };
 use mcptools_core::confine::{check_executable, AllowedRoots, ConfinedCwd};
 use serde_json::Value;
@@ -49,6 +49,10 @@ pub enum CliError {
         "the host variable `{0}` must be text without control characters or surrounding spaces"
     )]
     UnusableCredential(EnvName),
+    #[error("the program file enables no command")]
+    NoCommand,
+    #[error("the host variable `{0}` must be set to run this program")]
+    MissingVariable(EnvName),
     #[error("no time was left to start the program")]
     Expired,
     #[error("the program timed out and was stopped")]
@@ -87,6 +91,8 @@ pub struct LoadedCli {
     roots: AllowedRoots,
     cwd: ConfinedCwd,
     limits: CliLimits,
+    version_args: VersionArgs,
+    inherit_env: Vec<EnvName>,
 }
 
 impl LoadedCli {
@@ -103,6 +109,8 @@ impl LoadedCli {
             roots,
             cwd,
             limits: sandbox.limits(),
+            version_args: file.version_args().clone(),
+            inherit_env: sandbox.inherit_env.clone(),
         })
     }
 }
@@ -132,27 +140,34 @@ pub async fn run_cli(
     let invocation =
         parse_invocation(profile, input, &program.roots, &program.cwd, &LivePathFacts)?;
     let credentials = read_credentials(profile)?;
-    let mut command = Command::new(&program.executable);
-    command
-        .args(to_argv(&invocation).into_iter().skip(1))
-        .env_clear()
-        .envs(profile.static_env().iter().copied())
-        .envs(
-            credentials
-                .iter()
-                .map(|(name, value)| (name.as_str(), value)),
-        );
+    let mut command = clean_command(program, profile)?;
+    command.args(to_argv(&invocation).into_iter().skip(1)).envs(
+        credentials
+            .iter()
+            .map(|(name, value)| (name.as_str(), value)),
+    );
     let secrets: Vec<String> = credentials.into_iter().map(|(_, value)| value).collect();
     let mode = &profile.command().output;
     launch(program, command, mode, &secrets, deadline, cap, permit).await
 }
 
-pub async fn read_version(program: &LoadedCli) -> Result<String, CliError> {
+fn clean_command(program: &LoadedCli, profile: &ReviewedProfile) -> Result<Command, CliError> {
     let mut command = Command::new(&program.executable);
-    command.arg("--version").env_clear();
-    if let Some(profile) = program.profiles.first() {
-        command.envs(profile.static_env().iter().copied());
+    command.env_clear();
+    for name in &program.inherit_env {
+        let value = std::env::var_os(name.as_str())
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| CliError::MissingVariable(name.clone()))?;
+        command.env(name.as_str(), value);
     }
+    command.envs(profile.static_env().iter().copied());
+    Ok(command)
+}
+
+pub async fn read_version(program: &LoadedCli) -> Result<String, CliError> {
+    let profile = program.profiles.first().ok_or(CliError::NoCommand)?;
+    let mut command = clean_command(program, profile)?;
+    command.args(program.version_args.as_slice());
     let limit = VERSION_LIMIT.min(program.limits.timeout);
     let deadline = call_deadline(limit, None, Instant::now());
     let cap = program.limits.output_bytes;

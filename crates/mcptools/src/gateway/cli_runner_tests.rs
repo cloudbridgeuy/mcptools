@@ -38,13 +38,29 @@ impl Host {
     }
 
     fn load(&self, binary: &str, body: &str, executable: &Path) -> Result<LoadedCli, LoadError> {
+        let command = format!("[commands.{binary}]\nexposure = \"read_only\"\n{body}\n");
+        self.load_commands(binary, &command, executable)
+    }
+
+    fn load_commands(
+        &self,
+        binary: &str,
+        commands: &str,
+        executable: &Path,
+    ) -> Result<LoadedCli, LoadError> {
         let root = self.dir.path().join("root");
         let root = root.display();
         let file = CliFile::from_toml(&format!(
-            "binary = \"{binary}\"\nversion = \"1\"\n[sandbox]\nallowed_roots = [\"{root}\"]\ncwd = \"{root}\"\n[commands.{binary}]\nexposure = \"read_only\"\n{body}\n"
+            "binary = \"{binary}\"\nversion = \"1\"\n[sandbox]\nallowed_roots = [\"{root}\"]\ncwd = \"{root}\"\n{commands}"
         ))
         .unwrap();
         LoadedCli::new(&file, executable)
+    }
+
+    fn rex(&self, command: &str, body: &str, script: &str) -> LoadedCli {
+        let path = self.write("bin", "rex", &format!("#!/bin/sh\n{script}\n"));
+        let command = format!("[commands.\"{command}\"]\nequals = [\"--autostart\"]\nfixed = [{{ flag = \"--autostart\", value = {{ choice = \"false\" }} }}]\n{body}\n");
+        self.load_commands("rex", &command, &path).unwrap()
     }
 
     fn write(&self, folder: &str, name: &str, text: &str) -> PathBuf {
@@ -627,4 +643,122 @@ async fn a_pipe_never_reads_or_keeps_more_than_one_excess_byte() {
     assert_eq!(pipe.fill(100).await.unwrap(), 100);
     assert_eq!(pipe.fill(0).await.unwrap(), 0);
     assert_eq!(pipe.bytes, source);
+}
+
+const PRINT_HOME: &str = "/usr/bin/env | /usr/bin/grep '^HOME=' || echo none";
+const REX_READ: &str = r#"exposure = "read_only""#;
+const REX_BLOCK_WRITE: &str = r#"exposure = "write"
+allow_restricted = true
+no_subcommands = true
+flags = [{ name = "-b, --block", required = true, value = { name = "B", kind = "literal" } }]"#;
+
+fn inheriting(host: &Host, binary: &str, names: &str, script: &str) -> LoadedCli {
+    let path = host.write("bin", binary, &format!("#!/bin/sh\n{script}\n"));
+    let commands =
+        format!("inherit_env = {names}\n[commands.{binary}]\nexposure = \"read_only\"\n");
+    host.load_commands(binary, &commands, &path).unwrap()
+}
+
+#[tokio::test]
+async fn only_listed_variables_reach_the_program() {
+    std::env::set_var("HOME", "/marker/home");
+    let host = Host::new();
+    let listed = inheriting(&host, "tool", r#"["HOME"]"#, PRINT_HOME);
+    assert_eq!(call(&listed).await.unwrap().stdout, "HOME=/marker/home\n");
+    assert_eq!(read_version(&listed).await.unwrap(), "HOME=/marker/home\n");
+    for binary in ["tool", "gh"] {
+        let other = host.program(binary, "", PRINT_HOME);
+        assert_eq!(call(&other).await.unwrap().stdout, "none\n", "{binary}");
+        assert_eq!(read_version(&other).await.unwrap(), "none\n", "{binary}");
+    }
+    let rex = host.rex("rex ls", REX_READ, PRINT_HOME);
+    assert_eq!(call(&rex).await.unwrap().stdout, "none\n");
+}
+
+#[tokio::test]
+async fn an_inherited_variable_never_replaces_a_set_one() {
+    std::env::set_var("LC_ALL", "marker");
+    let host = Host::new();
+    let tool = inheriting(&host, "tool", r#"["LC_ALL"]"#, "echo \"$LC_ALL\"");
+    assert_eq!(call(&tool).await.unwrap().stdout, "C\n");
+}
+
+#[tokio::test]
+async fn a_program_never_starts_without_its_inherited_variables() {
+    let host = Host::new();
+    std::env::set_var("HOME", "/marker/home");
+    let names = r#"["HOME", "MCPTOOLS_TEST_PLACE"]"#;
+    let listed = inheriting(&host, "listed", names, "echo > started");
+    let tool = host.tool("echo ran");
+    for place in [None, Some("")] {
+        match place {
+            Some(place) => std::env::set_var("MCPTOOLS_TEST_PLACE", place),
+            None => std::env::remove_var("MCPTOOLS_TEST_PLACE"),
+        }
+        for error in [
+            call(&listed).await.unwrap_err(),
+            read_version(&listed).await.unwrap_err(),
+        ] {
+            assert!(
+                error.to_string().contains("`MCPTOOLS_TEST_PLACE`"),
+                "{error}"
+            );
+        }
+        assert_eq!(call(&tool).await.unwrap().stdout, "ran\n");
+    }
+    assert!(!host.root("started").exists());
+}
+
+#[tokio::test]
+async fn the_version_is_asked_with_the_listed_arguments() {
+    let host = Host::new();
+    let path = host.write("bin", "tool", "#!/bin/sh\necho \"$*\"\n");
+    for (line, expected) in [
+        ("", "--version\n"),
+        ("version_args = [\"version\"]\n", "version\n"),
+        ("version_args = [\"-v\", \"--short\"]\n", "-v --short\n"),
+    ] {
+        let root = host.root("");
+        let file = CliFile::from_toml(&format!(
+            "binary = \"tool\"\nversion = \"1\"\n{line}[sandbox]\nallowed_roots = [{root:?}]\ncwd = {root:?}\n[commands.tool]\nexposure = \"read_only\"\n"
+        ))
+        .unwrap();
+        let tool = LoadedCli::new(&file, &path).unwrap();
+        assert_eq!(read_version(&tool).await.unwrap(), expected);
+    }
+}
+
+#[tokio::test]
+async fn unsafe_input_to_a_lifted_command_never_starts_rex() {
+    let host = Host::new();
+    for command in ["rex capture", "rex send", "rex send-key", "rex split"] {
+        let rex = host.rex(command, REX_BLOCK_WRITE, "echo > started");
+        let result = call(&rex).await;
+        assert!(matches!(result, Err(CliError::Input(_))), "{result:?}");
+    }
+    let api = r#"exposure = "write"
+allow_restricted = true
+no_subcommands = true
+double_dash = true
+args = [{ one = { name = "ARGS", kind = "json_object" } }]"#;
+    let rex = host.rex("rex api call session.new_layer", api, "echo > started");
+    for text in ["@/etc/hosts", "-", "[]", "{"] {
+        let result = run_cli(&rex, &rex.profiles[0], &json!({ "ARGS": text }), None).await;
+        assert!(matches!(result, Err(CliError::Input(_))), "{result:?}");
+    }
+    assert!(!host.root("started").exists());
+}
+
+#[tokio::test]
+async fn send_without_text_reads_an_empty_input() {
+    let host = Host::new();
+    let body = format!(
+        "{REX_BLOCK_WRITE}\nargs = [{{ one = {{ name = \"TEXT\", kind = \"literal\", arity = \"optional\" }} }}]"
+    );
+    let rex = host.rex("rex send", &body, "/bin/cat\necho \"$*\"");
+    let found = run_cli(&rex, &rex.profiles[0], &json!({ "block": "logs" }), None).await;
+    assert_eq!(
+        found.unwrap(),
+        output(0, "send --autostart=false --block logs\n", "")
+    );
 }

@@ -96,6 +96,7 @@ pub fn parse_help(
         passthrough: usage.passthrough,
         double_dash: false,
         no_subcommands: false,
+        allow_restricted: false,
         equals: Vec::new(),
         aliases: parse_aliases(&page, path)?,
         output: output_mode(&page, &flags),
@@ -210,6 +211,7 @@ fn parse_flag(format: HelpFormat, item: &Item<'_>) -> Result<Option<CliFlag>, Pa
     Ok(Some(CliFlag {
         name: FlagName::parse(&head[1])?,
         value,
+        required: false,
         arity,
         description,
     }))

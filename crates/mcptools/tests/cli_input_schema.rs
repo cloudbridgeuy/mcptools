@@ -19,9 +19,19 @@ impl PathFacts for Facts {
 }
 
 fn assert_same_verdict(command: &str, body: &str, accepted: &[Value], refused: &[Value]) {
+    assert_same_verdict_as("read_only", command, body, accepted, refused);
+}
+
+fn assert_same_verdict_as(
+    exposure: &str,
+    command: &str,
+    body: &str,
+    accepted: &[Value],
+    refused: &[Value],
+) {
     let binary = command.split(' ').next().unwrap();
     let file = CliFile::from_toml(&format!(
-        "binary = \"{binary}\"\nversion = \"1\"\n[sandbox]\nallowed_roots = [\"/srv/project\"]\ncwd = \"/srv/project\"\n[commands.\"{command}\"]\nexposure = \"read_only\"\n{body}"
+        "binary = \"{binary}\"\nversion = \"1\"\n[sandbox]\nallowed_roots = [\"/srv/project\"]\ncwd = \"/srv/project\"\n[commands.\"{command}\"]\nexposure = \"{exposure}\"\n{body}"
     ))
     .unwrap();
     let checked = check_file(&file, &Facts).unwrap_or_else(|errors| panic!("{errors}"));
@@ -150,4 +160,113 @@ fn ffprobe_needs_an_input_file_in_the_schema_too() {
         &[json!({"i": "a.mov"}), json!({"IN": "a.mov"})],
         &[json!({})],
     );
+}
+
+#[test]
+fn lifted_rex_commands_have_the_same_verdict_as_the_parser() {
+    let control = "allow_restricted = true\nno_subcommands = true\nequals = [\"--autostart\"]\nfixed = [{ flag = \"--autostart\", value = { choice = \"false\" } }]\n";
+    assert_same_verdict_as(
+        "write",
+        "rex capture",
+        &format!("{control}flags = [{{ name = \"-b, --block\", required = true, value = {{ name = \"B\", kind = \"literal\" }} }}, {{ name = \"--trim\" }}]"),
+        &[json!({"b": "logs"}), json!({"block": "my logs", "trim": true})],
+        &[
+            json!({}),
+            json!({"trim": true}),
+            json!({"b": ""}),
+            json!({"block": " \t"}),
+            json!({"b": "x", "block": "y"}),
+        ],
+    );
+    assert_same_verdict_as(
+        "write",
+        "rex api call session.new_layer",
+        &format!("{control}args = [{{ one = {{ name = \"ARGS\", kind = \"json_object\" }} }}]"),
+        &[json!({"ARGS": "{}"}), json!({"ARGS": " {\n\"a\": 1}\n"})],
+        &[
+            json!({}),
+            json!({"ARGS": {}}),
+            json!({"ARGS": "@a.json"}),
+            json!({"ARGS": "-"}),
+            json!({"ARGS": "[]"}),
+            json!({"ARGS": ""}),
+        ],
+    );
+}
+
+#[test]
+fn required_flags_have_the_same_verdict_as_the_parser() {
+    let given = |flag: &str, accepted: &[Value], refused: &[Value]| {
+        assert_same_verdict("tool", &format!("flags = [{flag}]"), accepted, refused);
+    };
+    given(
+        r#"{ name = "-t, --target", required = true, value = { name = "T", kind = "literal" } }, { name = "--dry" }"#,
+        &[json!({"t": "a"}), json!({"target": " a ", "dry": true})],
+        &[
+            json!({}),
+            json!({"dry": true}),
+            json!({"t": ""}),
+            json!({"target": ""}),
+            json!({"t": " \t\n"}),
+            json!({"target": "\u{a0}"}),
+            json!({"t": "a", "target": "b"}),
+        ],
+    );
+    given(
+        r#"{ name = "--tag", required = true, arity = "many", value = { name = "T", kind = "literal" } }"#,
+        &[json!({"tag": ["a"]}), json!({"tag": ["a", "b"]})],
+        &[json!({}), json!({"tag": []}), json!({"tag": ["a", " "]})],
+    );
+    given(
+        r#"{ name = "-f, --force", required = true }"#,
+        &[json!({"f": true}), json!({"force": true})],
+        &[json!({}), json!({"f": false}), json!({"force": false})],
+    );
+    given(
+        r#"{ name = "--count", required = true, value = { name = "N", kind = "number" } }"#,
+        &[json!({"count": 0})],
+        &[json!({})],
+    );
+}
+
+#[test]
+fn json_objects_have_the_same_verdict_as_the_parser() {
+    let accepted = [
+        "{}",
+        " {\n\"a\": 1}\n",
+        r#"{"a":[1,-2.5e+3,true,false,null,{"b":"} \\ \" \u00e9 @x"}]}"#,
+    ];
+    let refused = [
+        "",
+        " ",
+        "@a.json",
+        " @a.json",
+        "-",
+        "[]",
+        "[{}]",
+        "1",
+        "null",
+        "\"{}\"",
+        "{",
+        "}",
+        "{a:1}",
+        "{'a':1}",
+        "{\"a\"}",
+        "{\"a\":x}",
+        "{\"a\":\"\n\"}",
+        "{} x",
+        "{}@x",
+        "{\"a\":1}\u{0}",
+    ];
+    let named = |name: &str, texts: &[&str]| -> Vec<Value> {
+        texts.iter().map(|text| json!({ name: text })).collect()
+    };
+    for dashes in ["", "double_dash = true\nequals = [\"--data\"]\n"] {
+        let body = format!("{dashes}no_subcommands = true\nflags = [{{ name = \"--data\", value = {{ name = \"D\", kind = \"json_object\" }} }}]\nargs = [{{ one = {{ name = \"BODY\", kind = \"json_object\", arity = \"optional\" }} }}]");
+        for name in ["data", "BODY"] {
+            let mut bad = named(name, &refused);
+            bad.extend([json!({ name: {} }), json!({ name: ["{}"] })]);
+            assert_same_verdict("tool", &body, &named(name, &accepted), &bad);
+        }
+    }
 }

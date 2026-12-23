@@ -310,3 +310,67 @@ fn cli_schema_lists_exactly_the_command_fields() {
     let properties = &schema["$defs"]["CliCommand"]["properties"];
     assert_eq!(keys(properties), keys(&command));
 }
+
+#[test]
+fn cli_check_accepts_the_documented_rex_file() {
+    let docs = include_str!("../../../.claude/context/cli.md");
+    let example = docs
+        .split("```toml\n")
+        .filter_map(|block| block.split("```").next())
+        .find(|block| block.starts_with("binary = \"rex\""))
+        .expect("a rex example in cli.md");
+    for command in [
+        "rex ls",
+        "rex block ls",
+        "rex capture",
+        "rex send",
+        "rex send-key",
+        "rex split",
+        "rex api call session.new_layer",
+    ] {
+        assert!(
+            example.contains(&format!("[commands.\"{command}\"]")),
+            "{command}"
+        );
+    }
+    let (code, stdout, stderr) = check(example);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(stdout.contains("7 enabled, 0 disabled"), "{stdout}");
+}
+
+#[test]
+fn cli_schema_describes_the_restriction_opt_in() {
+    let schema = schema();
+    let field = &schema["$defs"]["CliCommand"]["properties"]["allow_restricted"];
+    assert_eq!(field["type"], "boolean", "{field}");
+    assert_eq!(field["default"], false, "{field}");
+}
+
+#[test]
+fn cli_schema_and_types_agree_on_the_version_arguments() {
+    let validator = jsonschema::validator_for(&schema()).unwrap();
+    for (arguments, expected) in [
+        (json!(["version"]), true),
+        (json!(["--version"]), true),
+        (json!(["-version"]), true),
+        (json!(["-V"]), true),
+        (json!(["-v", "--short"]), true),
+        (json!([]), false),
+        (json!(["delete"]), false),
+        (json!(["--help"]), false),
+        (json!(["version", "all"]), false),
+        (json!(["version", ""]), false),
+        (json!(["version", "-a\u{0}"]), false),
+        (json!("version"), false),
+    ] {
+        let mut instance = full();
+        instance["version_args"] = arguments.clone();
+        let loaded = serde_json::from_value::<CliFile>(instance.clone());
+        assert_eq!(loaded.is_ok(), expected, "types: {arguments} {loaded:?}");
+        assert_eq!(
+            validator.is_valid(&instance),
+            expected,
+            "schema: {arguments}"
+        );
+    }
+}

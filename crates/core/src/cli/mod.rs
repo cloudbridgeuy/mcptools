@@ -4,6 +4,7 @@ mod invocation;
 mod names;
 mod output;
 mod page;
+mod restrictions;
 mod review;
 mod sandbox;
 mod tool;
@@ -11,8 +12,8 @@ mod usage;
 
 pub use file::{
     ArgValue, Arity, CliArg, CliCommand, CliFile, CliFlag, CliLimits, DefaultValue, Exposure,
-    InvalidDefault, InvalidFile, InvalidLimit, Limit, OutputMode, Positional, Sandbox, ValueKind,
-    ValueSpec, MAX_OUTPUT_BYTES, MAX_TIMEOUT_SECS,
+    InvalidDefault, InvalidFile, InvalidLimit, InvalidVersionArgs, Limit, OutputMode, Positional,
+    Sandbox, ValueKind, ValueSpec, VersionArgs, MAX_OUTPUT_BYTES, MAX_TIMEOUT_SECS,
 };
 pub use help::{
     detect_format, distinct_child_help, parse_help, parse_subcommands, HelpFormat, ParseError,

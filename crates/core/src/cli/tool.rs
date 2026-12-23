@@ -5,6 +5,8 @@ use crate::gateway::{normalized, GatewayTool, ToolSource};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+const JSON_OBJECT: &str = r#"^[ \t\r\n]*\{[ \t\r\n]*("([^"\\\u0000-\u001f]|\\["\\/bfnrtu])*"[ \t\r\n]*:([ \t\r\n{}\[\],:0-9.eE+-]|"([^"\\\u0000-\u001f]|\\["\\/bfnrtu])*"|true|false|null)*)?\}[ \t\r\n]*$"#;
+
 #[derive(Debug, thiserror::Error)]
 #[error("the tool name `{0}` is already in use")]
 pub struct NameTaken(pub String);
@@ -112,6 +114,9 @@ pub fn input_schema(profile: &ReviewedProfile) -> Value {
             properties.insert(name.clone(), schema);
         }
         rules.extend(at_most_one(&names));
+        if flag.required {
+            rules.push(filled(names));
+        }
     }
     for positional in &command.args {
         let args = positional.args();
@@ -183,7 +188,11 @@ fn filled(names: impl IntoIterator<Item = String>) -> Value {
 
 fn flag_schema(profile: &ReviewedProfile, flag: &CliFlag) -> Value {
     let Some(spec) = &flag.value else {
-        return described(json!({"type": "boolean"}), &flag.description);
+        let mut schema = json!({"type": "boolean"});
+        if flag.required {
+            schema["enum"] = json!([true]);
+        }
+        return described(schema, &flag.description);
     };
     let is_attached = matches!(
         profile.value_forms().get(&flag.name),
@@ -192,6 +201,9 @@ fn flag_schema(profile: &ReviewedProfile, flag: &CliFlag) -> Value {
     let mut value = value_schema(spec.kind(), is_attached);
     if profile.has_api_fields(&flag.name) {
         value["not"] = json!({"pattern": "^(@|[^=]*=@)"});
+    }
+    if flag.required {
+        value["allOf"] = json!([{"pattern": r"\S"}]);
     }
     let schema = match flag.arity {
         Arity::Optional => json!({"anyOf": [value, {"type": "boolean", "enum": [true]}]}),
@@ -239,6 +251,11 @@ fn value_schema(kind: &ValueKind, may_lead_with_dash: bool) -> Value {
         ValueKind::Literal => {
             json!({"type": "string", "pattern": r"^([^\u0000-][^\u0000]*)?$"})
         }
+        ValueKind::JsonObject => json!({
+            "type": "string",
+            "pattern": JSON_OBJECT,
+            "description": "One JSON object as text",
+        }),
         ValueKind::File => path("file"),
         ValueKind::Directory => path("folder"),
         ValueKind::Number if may_lead_with_dash => json!({"type": "integer"}),

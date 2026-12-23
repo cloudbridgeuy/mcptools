@@ -37,6 +37,7 @@ pub enum ValueKind {
     File,
     Directory,
     Number,
+    JsonObject,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,6 +138,8 @@ pub struct CliFlag {
     pub name: FlagName,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<ValueSpec>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub required: bool,
     #[serde(default)]
     pub arity: Arity,
     #[serde(default)]
@@ -221,6 +224,8 @@ pub struct CliCommand {
     pub double_dash: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_subcommands: bool,
+    #[serde(default)]
+    pub allow_restricted: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub equals: Vec<FlagName>,
     #[serde(default)]
@@ -320,6 +325,8 @@ pub struct CliLimits {
 pub struct Sandbox {
     pub allowed_roots: NonEmpty<PathBuf>,
     pub cwd: PathBuf,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inherit_env: Vec<EnvName>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_secs: Option<Limit<MAX_TIMEOUT_SECS>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -332,6 +339,57 @@ impl Sandbox {
             timeout: Duration::from_secs(self.timeout_secs.map_or(MAX_TIMEOUT_SECS, u64::from)),
             output_bytes: self.output_bytes.map_or(MAX_OUTPUT_BYTES, u64::from) as usize,
         }
+    }
+}
+
+const VERSION_WORDS: [&str; 5] = ["version", "--version", "-version", "-V", "-v"];
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("`version_args` must start with one of `version`, `--version`, `-version`, `-V` or `-v`, and every later word must start with `-`")]
+pub struct InvalidVersionArgs;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(try_from = "Vec<String>", into = "Vec<String>")]
+#[schemars(extend(
+    "minItems" = 1,
+    "prefixItems" = [{"enum": VERSION_WORDS}],
+    "items" = {"type": "string", "pattern": r"^-[^\u0000]*$"}
+))]
+pub struct VersionArgs(Vec<String>);
+
+impl VersionArgs {
+    pub fn as_slice(&self) -> &[String] {
+        &self.0
+    }
+
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl Default for VersionArgs {
+    fn default() -> Self {
+        Self(vec!["--version".to_string()])
+    }
+}
+
+impl TryFrom<Vec<String>> for VersionArgs {
+    type Error = InvalidVersionArgs;
+
+    fn try_from(words: Vec<String>) -> Result<Self, InvalidVersionArgs> {
+        let is_valid = words.split_first().is_some_and(|(first, rest)| {
+            VERSION_WORDS.contains(&first.as_str())
+                && rest
+                    .iter()
+                    .all(|word| word.starts_with('-') && !word.contains('\0'))
+        });
+        is_valid.then_some(Self(words)).ok_or(InvalidVersionArgs)
+    }
+}
+
+impl From<VersionArgs> for Vec<String> {
+    fn from(args: VersionArgs) -> Self {
+        args.0
     }
 }
 
@@ -363,6 +421,8 @@ pub enum InvalidFile {
 pub struct CliFile {
     binary: BinaryName,
     version: ToolVersion,
+    #[serde(skip_serializing_if = "VersionArgs::is_default")]
+    version_args: VersionArgs,
     #[serde(skip_serializing_if = "Option::is_none")]
     sandbox: Option<Sandbox>,
     commands: BTreeMap<CommandPath, CliCommand>,
@@ -391,6 +451,8 @@ struct CliFileToml {
     binary: BinaryName,
     version: ToolVersion,
     #[serde(default)]
+    version_args: VersionArgs,
+    #[serde(default)]
     sandbox: Option<Sandbox>,
     #[serde(default)]
     commands: BTreeMap<CommandKey, CliCommand>,
@@ -412,6 +474,7 @@ impl TryFrom<CliFileToml> for CliFile {
             commands.insert(key.path, command);
         }
         Ok(Self {
+            version_args: raw.version_args,
             sandbox: raw.sandbox,
             ..Self::new(raw.binary, raw.version, commands)?
         })
@@ -457,6 +520,7 @@ impl CliFile {
             None => Ok(Self {
                 binary,
                 version,
+                version_args: VersionArgs::default(),
                 sandbox: None,
                 commands,
             }),
@@ -481,6 +545,10 @@ impl CliFile {
 
     pub fn version(&self) -> &ToolVersion {
         &self.version
+    }
+
+    pub fn version_args(&self) -> &VersionArgs {
+        &self.version_args
     }
 
     pub fn sandbox(&self) -> Option<&Sandbox> {

@@ -540,3 +540,69 @@ fn a_program_stops_when_the_client_of_its_run_disconnects() {
     server.kill().unwrap();
     server.wait().unwrap();
 }
+
+#[test]
+fn reading_a_terminal_needs_the_write_grant() {
+    let host = Host::new();
+    let capture = "[commands.\"rex capture\"]\nexposure = \"write\"\nallow_restricted = true\nequals = [\"--autostart\"]\nfixed = [{ flag = \"--autostart\", value = { choice = \"false\" } }, { flag = \"--block\", value = { literal = \"logs\" } }]\n";
+    host.program("rex", "1.0.1", capture, REX_SCRIPT);
+    let mut server = host.serve("");
+    let refused = server.on_all_routes("rex_capture", json!({}));
+    assert_refused(&refused, "rex_capture is a write tool");
+    for response in server.on_all_routes("rex_capture", json!({"allowWrites": true})) {
+        let text = response.to_string();
+        assert!(
+            text.contains("rex capture --autostart=false --block logs"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn the_documented_rex_script_runs() {
+    let docs = include_str!("../../../.claude/context/cli.md");
+    let block = |language: &str, marker: &str| {
+        docs.split(&format!("```{language}\n"))
+            .skip(1)
+            .filter_map(|block| block.split("```").next())
+            .find(|block| block.contains(marker))
+            .expect(marker)
+            .to_string()
+    };
+    let host = Host::new();
+    let project = host.path("project").display().to_string();
+    let profile = block("toml", "binary = \"rex\"").replace("/srv/project", &project);
+    std::fs::write(host.path("cli/rex.toml"), profile).unwrap();
+    host.script(
+        "bin/rex",
+        "[ \"$*\" = version ] && { echo 'rex 1.0.1'; exit; }\nprintf '%s|' \"$HOME\" \"$@\" >> rex.log\necho >> rex.log\n",
+    );
+    let code = block("js", "rex_send(");
+    let mut server = host.serve("");
+    let refused = server.call("execute", json!({"code": code}));
+    assert_refused(&[refused], "rex_send is a write tool");
+    assert_eq!(host.read("project/rex.log"), "");
+    let ran = server.call("execute", json!({"code": code, "allowWrites": true}));
+    assert_ne!(ran["result"]["isError"], true, "{ran}");
+    let home = host.path("").display().to_string();
+    let home = home.trim_end_matches('/');
+    let log = host.read("project/rex.log");
+    let lines: Vec<&str> = log.lines().collect();
+    assert_eq!(lines.len(), 3, "{log}");
+    assert_eq!(
+        lines[0],
+        format!("{home}|send|--autostart=false|--block|logs|--|make test|")
+    );
+    assert_eq!(
+        lines[1],
+        format!("{home}|send-key|--autostart=false|--block|logs|enter|")
+    );
+    let object = lines[2]
+        .strip_prefix(&format!(
+            "{home}|api|call|session.new_layer|--autostart=false|"
+        ))
+        .and_then(|rest| rest.strip_suffix('|'))
+        .expect(lines[2]);
+    let object: Value = serde_json::from_str(object).unwrap();
+    assert!(object["layout"]["block"].is_object(), "{object}");
+}

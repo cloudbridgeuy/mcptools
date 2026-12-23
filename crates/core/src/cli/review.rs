@@ -1,7 +1,9 @@
 use super::file::{
     ArgValue, Arity, CliArg, CliCommand, CliFile, DefaultValue, Exposure, Positional, ValueKind,
 };
-use super::names::{BinaryName, CommandPath, FlagName, LongFlag};
+use super::invocation::spelling;
+use super::names::{BinaryName, CommandPath, EnvName, FlagName, LongFlag};
+use super::restrictions::{lift_conditions, restrictions, Condition, Target};
 use super::sandbox::ValueError;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -93,6 +95,10 @@ pub enum Reason {
     WrongKind(&'static str),
     #[error("`{0}` must be fixed")]
     MissingFixed(&'static str),
+    #[error("`{0}={1}` must be fixed")]
+    MissingFixedValue(&'static str, &'static str),
+    #[error("must be `{0}`")]
+    NotFixedTo(&'static str),
     #[error("text after `{0}` could run `{1}`; use a `file`, `directory` or `number` here, or remove this positional")]
     RunsSubcommand(CommandPath, CommandPath),
     #[error(
@@ -107,6 +113,22 @@ pub enum Reason {
     AmbiguousInput(String),
     #[error("is not a reviewed credential for `{0}`")]
     UnreviewedCredential(BinaryName),
+    #[error("is only for a command with a restriction that can be lifted")]
+    NothingToLift,
+    #[error("must be `write` when `allow_restricted` is set")]
+    NeedsWrite,
+    #[error("needs one `{0}` flag with `required = true` and a single `literal` or `choice` value, or a fixed one that is not blank")]
+    NeedsFlag(String),
+    #[error("`{0}` takes no separate value; list its long flag in `equals`")]
+    NoSeparateValue(String),
+    #[error("a variable starting with `LD_` or `DYLD_` can make the program load other code")]
+    LoadsCode,
+    #[error("`{0}` looks like a credential, which is not removed from the output; use `env_from`")]
+    InheritedCredential(EnvName),
+    #[error("`{0}` is already a child variable in `env_from`")]
+    InheritedTwice(EnvName),
+    #[error("`gh` may not inherit variables; it would use your own login or settings")]
+    GhInherits,
     #[error(transparent)]
     Value(#[from] ValueError),
 }
@@ -148,12 +170,52 @@ pub fn review_file(file: &CliFile) -> Result<Vec<ReviewedProfile>, ProfileErrors
             Err(found) => errors.extend(found.0),
         }
     }
+    errors.extend(inherited(file));
     if errors.is_empty() {
         return Ok(profiles);
     }
     errors.sort_by_key(|error| error.reason != Reason::MissingSandbox);
     errors.dedup_by(|a, b| a.reason == Reason::MissingSandbox && a == b);
     Err(ProfileErrors(errors))
+}
+
+fn inherited(file: &CliFile) -> Vec<ProfileError> {
+    let names = file
+        .sandbox()
+        .map_or(&[][..], |sandbox| &sandbox.inherit_env);
+    if is_gh(file.binary()) && !names.is_empty() {
+        return vec![ProfileError {
+            field: "sandbox.inherit_env".to_string(),
+            reason: Reason::GhInherits,
+        }];
+    }
+    names
+        .iter()
+        .enumerate()
+        .filter_map(|(index, name)| {
+            Some(ProfileError {
+                field: format!("sandbox.inherit_env[{index}]"),
+                reason: refused_variable(file, name)?,
+            })
+        })
+        .collect()
+}
+
+fn refused_variable(file: &CliFile, name: &EnvName) -> Option<Reason> {
+    let upper = name.as_str().to_ascii_uppercase();
+    if upper.starts_with("LD_") || upper.starts_with("DYLD_") {
+        return Some(Reason::LoadsCode);
+    }
+    if upper
+        .split('_')
+        .any(|word| matches!(word, "TOKEN" | "KEY" | "SECRET" | "PASSWORD"))
+    {
+        return Some(Reason::InheritedCredential(name.clone()));
+    }
+    file.commands()
+        .values()
+        .any(|command| command.env_from.contains_key(name))
+        .then(|| Reason::InheritedTwice(name.clone()))
 }
 
 pub fn review_profile(
@@ -202,9 +264,9 @@ pub fn review_profile(
         "gh" => review.gh(),
         "ffprobe" => review.ffprobe(),
         "ffmpeg" => review.ffmpeg(),
-        "rex" => review.rex(),
         _ => {}
     }
+    review.restrictions(&value_forms);
     let needs_declaration = !matches!(
         binary.as_str(),
         "fd" | "fdfind" | "rg" | "ffprobe" | "ffmpeg"
@@ -269,6 +331,7 @@ enum Shape {
     Number,
     File,
     Directory,
+    JsonObject,
 }
 
 impl Shape {
@@ -281,6 +344,7 @@ impl Shape {
             ValueKind::Number => Self::Number,
             ValueKind::File => Self::File,
             ValueKind::Directory => Self::Directory,
+            ValueKind::JsonObject => Self::JsonObject,
         }
     }
 
@@ -313,6 +377,8 @@ struct Switch<'a> {
     shape: Shape,
     texts: Vec<String>,
     optional: bool,
+    single: bool,
+    required: bool,
 }
 
 struct Operand {
@@ -351,6 +417,8 @@ fn switches(command: &CliCommand) -> Vec<Switch<'_>> {
                 .map_or(Shape::Absent, |value| Shape::of_kind(value.kind())),
             texts,
             optional: flag.arity == Arity::Optional,
+            single: flag.arity == Arity::One,
+            required: flag.required,
         }
     });
     let fixed = command
@@ -365,6 +433,8 @@ fn switches(command: &CliCommand) -> Vec<Switch<'_>> {
             shape: value.as_ref().map_or(Shape::Absent, Shape::of_value),
             texts: value.iter().map(fixed_text).collect(),
             optional: false,
+            single: true,
+            required: true,
         });
     let output = command.output.flag().map(|name| Switch {
         source: Source::Output,
@@ -374,6 +444,8 @@ fn switches(command: &CliCommand) -> Vec<Switch<'_>> {
         shape: Shape::Absent,
         texts: Vec::new(),
         optional: false,
+        single: true,
+        required: true,
     });
     caller.chain(fixed).chain(output).collect()
 }
@@ -462,12 +534,6 @@ const FFPROBE_FORMATS: &[&str] = &[
     "mp4", "mpeg", "mpegts", "ogg", "wav", "webm",
 ];
 
-const REX_COMMANDS: &[&str] = &[
-    "api", "call", "capture", "cp", "do", "new", "open", "run", "send", "send-key", "server",
-    "split",
-];
-const REX_GROUPS: &[&str] = &["block", "client", "rex", "session", "window"];
-
 struct Review<'a> {
     binary: &'a BinaryName,
     path: &'a CommandPath,
@@ -525,7 +591,12 @@ impl Review<'_> {
         let failures = self
             .operands
             .iter()
-            .filter(|operand| matches!(operand.shape, Shape::Literal | Shape::Choice))
+            .filter(|operand| {
+                matches!(
+                    operand.shape,
+                    Shape::Literal | Shape::Choice | Shape::JsonObject
+                )
+            })
             .map(|operand| (operand.field.clone(), reason.clone()))
             .collect();
         self.fail_all(failures);
@@ -840,34 +911,102 @@ impl Review<'_> {
         self.fail("", Reason::NoReviewedOperation);
     }
 
-    fn rex(&mut self) {
+    fn restrictions(&mut self, value_forms: &BTreeMap<FlagName, ValueForm>) {
+        let conditions = lift_conditions(self.binary, self.path)
+            .filter(|_| self.command.allow_restricted)
+            .unwrap_or_default();
+        let is_lifted = !conditions.is_empty();
+        if self.command.allow_restricted && !is_lifted {
+            self.fail("allow_restricted", Reason::NothingToLift);
+        }
+        for condition in conditions {
+            self.condition(condition, value_forms);
+        }
+        let own_name: Vec<&str> = self.path.words().iter().map(|word| word.as_str()).collect();
+        let has_args = !self.operands.is_empty();
         let failures = self
             .names()
-            .filter_map(|name| {
-                let words = &name[1..];
-                let group = name.last().is_some_and(|last| REX_GROUPS.contains(last));
-                let banned = words.iter().any(|word| REX_COMMANDS.contains(word))
-                    || (group && !self.operands.is_empty());
-                banned.then(|| (String::new(), self.banned(name.join(" "))))
-            })
+            .filter(|name| !is_lifted || *name != own_name)
+            .filter(|name| restrictions(self.binary).any(|row| row.bans(name, has_args)))
+            .map(|name| (String::new(), self.banned(name.join(" "))))
             .collect();
         self.fail_all(failures);
-        self.ban_flags(&["-S", "--server"]);
-        self.fixed_only(&["--autostart"]);
-        let autostart = |switch: &&Switch<'_>| {
-            switch.source == Source::Fixed && switch.name.is_spelled("--autostart")
-        };
-        let attached = self
+        for row in restrictions(self.binary) {
+            match row.target {
+                Target::Flags(flags) => self.ban_flags(flags),
+                Target::Unfixed { flag, value } => self.always_fixed(flag, value),
+                _ => {}
+            }
+        }
+    }
+
+    fn condition(&mut self, condition: &Condition, value_forms: &BTreeMap<FlagName, ValueForm>) {
+        match condition {
+            Condition::WriteExposure => {
+                if self.command.exposure != Exposure::Write {
+                    self.fail("exposure", Reason::NeedsWrite);
+                }
+            }
+            Condition::RequiredFlag(names) => self.needs_flag(names),
+            Condition::JsonObjectArg => {
+                let takes_one_object = matches!(
+                    self.command.args.as_slice(),
+                    [Positional::One(arg)]
+                        if arg.kind == ValueKind::JsonObject && arg.arity == Arity::One
+                );
+                if !takes_one_object {
+                    self.fail("args", Reason::WrongKind("one required `json_object`"));
+                }
+            }
+            Condition::NoArgs => {
+                if !self.operands.is_empty() {
+                    self.fail("args", self.banned("COMMAND"));
+                }
+            }
+            Condition::WithoutFlags(flags) => self.ban_flags(flags),
+            Condition::SeparateValuesOnlyFor(flags) => self.check_switches(|_, switch| {
+                let name = spelling(switch.name);
+                let is_separate = value_forms.get(switch.name) == Some(&ValueForm::Separate);
+                (is_separate && !flags.contains(&name.as_str()))
+                    .then(|| (switch.field.clone(), Reason::NoSeparateValue(name)))
+            }),
+        }
+    }
+
+    fn needs_flag(&mut self, names: &[&str]) {
+        let found: Vec<_> = self
+            .switches
+            .iter()
+            .filter(|switch| {
+                switch.source != Source::Output && names.contains(&spelling(switch.name).as_str())
+            })
+            .collect();
+        let is_filled = matches!(found.as_slice(), [flag]
+            if flag.required
+                && flag.single
+                && matches!(flag.shape, Shape::Literal | Shape::Choice)
+                && (flag.source == Source::Caller
+                    || flag.texts.iter().all(|text| !text.trim().is_empty())));
+        if !is_filled {
+            self.fail("", Reason::NeedsFlag(names.join(", ")));
+        }
+    }
+
+    fn always_fixed(&mut self, flag: &'static str, value: &'static str) {
+        self.fixed_only(&[flag]);
+        let is_flag =
+            |switch: &Switch<'_>| switch.source == Source::Fixed && switch.name.is_spelled(flag);
+        let is_attached = self
             .command
             .equals
             .iter()
-            .any(|listed| listed.is_spelled("--autostart"));
-        if !attached || !self.switches.iter().any(|switch| autostart(&switch)) {
-            self.fail("fixed", Reason::MissingFixed("--autostart=false"));
+            .any(|listed| listed.is_spelled(flag));
+        if !is_attached || !self.switches.iter().any(is_flag) {
+            self.fail("fixed", Reason::MissingFixedValue(flag, value));
         }
         self.check_switches(|_, switch| {
-            (autostart(&switch) && switch.texts != ["false"])
-                .then(|| (switch.value_field.clone(), Reason::WrongKind("`false`")))
+            (is_flag(switch) && switch.texts != [value])
+                .then(|| (switch.value_field.clone(), Reason::NotFixedTo(value)))
         });
     }
 }

@@ -31,6 +31,10 @@ pub enum InputReason {
     NotPositive,
     #[error("must not read a file with `@`")]
     FileField,
+    #[error("is required and must not be blank")]
+    RequiredFlag,
+    #[error("must be one JSON object given as text; `@file` and `-` are refused")]
+    NotInlineObject,
     #[error("an `ffprobe` call needs an input file")]
     MissingInputFile,
     #[error(transparent)]
@@ -84,6 +88,7 @@ pub fn parse_invocation(
         paths: Paths { roots, cwd, facts },
     };
     call.known_names()?;
+    call.required_flags()?;
     let mut switches = call.fixed()?;
     for flag in &profile.command().flags {
         switches.extend(call.flag(flag)?);
@@ -138,7 +143,7 @@ fn render(value: &ArgValue) -> OsString {
     }
 }
 
-fn spelling(name: &FlagName) -> String {
+pub(super) fn spelling(name: &FlagName) -> String {
     name.long()
         .map_or_else(|| name.to_string(), |long| format!("--{long}"))
 }
@@ -148,6 +153,15 @@ fn has_leading_dash(input: &Value) -> bool {
         Value::String(text) => text.starts_with('-'),
         Value::Number(number) => number.as_i64().is_some_and(|number| number < 0),
         _ => false,
+    }
+}
+
+fn is_filled(input: &Value) -> bool {
+    match input {
+        Value::String(text) => !text.trim().is_empty(),
+        Value::Array(items) => !items.is_empty() && items.iter().all(is_filled),
+        Value::Bool(given) => *given,
+        _ => true,
     }
 }
 
@@ -194,6 +208,21 @@ impl<F: PathFacts> Call<'_, F> {
             } else {
                 InputReason::Unknown.at(key)
             });
+        }
+        Ok(())
+    }
+
+    fn required_flags(&self) -> Result<(), InvocationError> {
+        for flag in self.profile.command().flags.iter().filter(|f| f.required) {
+            let names = flag.name.input_names();
+            let is_filled = names
+                .iter()
+                .filter_map(|name| self.input.get(name))
+                .any(is_filled);
+            if !is_filled {
+                let names: Vec<String> = names.into_iter().collect();
+                return Err(InputReason::RequiredFlag.at(names.join(" or ")));
+            }
         }
         Ok(())
     }
@@ -336,6 +365,12 @@ impl<F: PathFacts> Call<'_, F> {
     fn value(&self, kind: &ValueKind, input: &Value) -> Result<ArgValue, InputReason> {
         match kind {
             ValueKind::Literal => Ok(literal(text(input)?)?),
+            ValueKind::JsonObject => {
+                let text = text(input)?;
+                serde_json::from_str::<Map<String, Value>>(text)
+                    .map_err(|_| InputReason::NotInlineObject)?;
+                Ok(literal(text)?)
+            }
             ValueKind::File => Ok(self
                 .paths
                 .confine(Path::new(text(input)?), PathUse::ExistingFile)?),
