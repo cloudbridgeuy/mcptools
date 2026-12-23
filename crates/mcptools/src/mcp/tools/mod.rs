@@ -24,6 +24,7 @@ mod conformance_tests;
 mod http_tests;
 
 use crate::sandbox::trace::{operator_policy, permission};
+use mcptools_core::gateway::ToolSource;
 use mcptools_core::trace::{
     authorize, operator_denial_message, Access, Grants, PermissionKind, POLICY_UNAVAILABLE_MESSAGE,
 };
@@ -181,8 +182,16 @@ pub fn registered_tools() -> Vec<Tool> {
         name: tool.name.clone(),
         description: tool.description.clone(),
         input_schema: tool.input_schema.clone(),
-        output_schema: serde_json::json!({"type": "object", "additionalProperties": true}),
-        summary: "Local upstream MCP tool",
+        output_schema: match tool.source {
+            ToolSource::Mcp(_) => {
+                serde_json::json!({"type": "object", "additionalProperties": true})
+            }
+            ToolSource::Cli(_) => schema::output_schema_for::<crate::gateway::CliOutput>(),
+        },
+        summary: match tool.source {
+            ToolSource::Mcp(_) => "Local upstream MCP tool",
+            ToolSource::Cli(_) => "Local command-line program",
+        },
         kind: if tool.requires_spend {
             ToolKind::Spend
         } else if tool.requires_writes {
@@ -1522,10 +1531,19 @@ pub fn dispatch_tool_call(
     global: &crate::Global,
     flags: ServeFlags,
 ) -> futures::future::BoxFuture<'_, Result<serde_json::Value, JsonRpcError>> {
+    dispatch_in_run(params, global, flags, None)
+}
+
+pub fn dispatch_in_run<'a>(
+    params: CallToolParams,
+    global: &'a crate::Global,
+    flags: ServeFlags,
+    run: Option<&'a crate::gateway::CliRunContext>,
+) -> futures::future::BoxFuture<'a, Result<serde_json::Value, JsonRpcError>> {
     Box::pin(async move {
         let requested = params.name.clone();
         let input = params.arguments.clone();
-        dispatch_named_call(params, global, flags)
+        dispatch_named_call(params, global, flags, run)
             .await
             .map_err(|error| hint_missing_field(error, &requested, input.as_ref()))
     })
@@ -1558,15 +1576,20 @@ fn hint_missing_field(
     error
 }
 
-fn dispatch_named_call(
+fn dispatch_named_call<'a>(
     params: CallToolParams,
-    global: &crate::Global,
+    global: &'a crate::Global,
     flags: ServeFlags,
-) -> futures::future::BoxFuture<'_, Result<serde_json::Value, JsonRpcError>> {
+    run: Option<&'a crate::gateway::CliRunContext>,
+) -> futures::future::BoxFuture<'a, Result<serde_json::Value, JsonRpcError>> {
     Box::pin(async move {
         let tools = registered_tools();
         let name = aliases::resolve(&params.name, &tools)?;
-        if crate::gateway::tools().iter().any(|tool| tool.name == name) {
+        let tools = crate::gateway::tools();
+        if let Some(tool) = tools.iter().find(|tool| tool.name == name) {
+            if matches!(tool.source, ToolSource::Cli(_)) {
+                return crate::gateway::call_cli(tool, params.arguments, run).await;
+            }
             return crate::gateway::call(name, params.arguments)
                 .await
                 .map_err(|error| JsonRpcError {

@@ -2200,6 +2200,7 @@ dependencies = [
  "include_dir",
  "indicatif",
  "jsonschema",
+ "libc",
  "mcptools_core",
  "pdf",
  "prettytable",

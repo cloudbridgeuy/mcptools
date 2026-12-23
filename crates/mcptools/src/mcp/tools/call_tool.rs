@@ -1,5 +1,6 @@
 use super::{aliases, is_meta_tool, registered_tools, JsonRpcError, ServeFlags};
 use crate::sandbox::trace::Recorder;
+use mcptools_core::gateway::ToolSource;
 use mcptools_core::trace::{Grants, Origin, Outcome};
 
 pub const DESCRIPTION: &str = r#"For a one-off call only: calls one catalog tool by name, e.g. `await tools.mcptools.call_tool({ name: "linear_issue_list", input: { team: "GUZ" } })`. For two or more calls, loops, or waiting, use execute. Use find_tools to look up names and input shapes. Write tools need allowWrites: true, spend tools need allowSpend: true."#;
@@ -67,7 +68,9 @@ pub async fn handle_call_tool(
         (Outcome::Denied, Err(error)) => denied(error.message),
         (_, result) => result?,
     };
-    let forwarded = crate::gateway::tools().iter().any(|tool| tool.name == name);
+    let forwarded = crate::gateway::tools()
+        .iter()
+        .any(|tool| tool.name == name && matches!(tool.source, ToolSource::Mcp(_)));
     if let (false, Some(id), Some(object)) = (forwarded, trace_id, envelope.as_object_mut()) {
         object.insert("_meta".to_string(), serde_json::json!({"traceId": id}));
     }

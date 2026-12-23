@@ -4,6 +4,7 @@ use tokio::io::AsyncWriteExt;
 
 pub async fn run_stdio(global: crate::Global, flags: crate::mcp::ServeFlags) -> Result<()> {
     let shutdown = crate::md::BrowserShutdown::new();
+    crate::gateway::check_cli_versions();
     #[cfg(unix)]
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     #[cfg(unix)]

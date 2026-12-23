@@ -820,3 +820,41 @@ fn ffprobe_values_are_never_attached() {
     let separate = format!("{FFPROBE_FIXED}{}", input.replace("--i", "-i"));
     assert_accepted(&[("ffprobe", &separate)]);
 }
+
+#[test]
+fn only_reviewed_credentials_may_be_mapped() {
+    assert_accepted(&[(
+        "gh pr list",
+        r#"env_from = { GH_TOKEN = "MCPTOOLS_GH_READ_TOKEN" }"#,
+    )]);
+    assert_rejected(&[
+        (
+            "gh pr list",
+            r#"env_from = { GITHUB_TOKEN = "MCPTOOLS_GH_READ_TOKEN" }"#,
+            r#"commands."gh pr list".env_from.GITHUB_TOKEN: is not a reviewed credential for `gh`"#,
+        ),
+        (
+            "tool",
+            r#"env_from = { GH_TOKEN = "MCPTOOLS_GH_READ_TOKEN" }"#,
+            r#"commands."tool".env_from.GH_TOKEN: is not a reviewed credential for `tool`"#,
+        ),
+        (
+            "rex",
+            r#"env_from = { PATH = "PATH" }"#,
+            "env_from.PATH: is not a reviewed credential",
+        ),
+    ]);
+}
+
+#[test]
+fn every_profile_gets_a_static_environment() {
+    let env = |command: &str| {
+        let profiles = review_file(&load(command, "read_only", "")).expect("reviewed");
+        profiles[0].static_env().to_vec()
+    };
+    assert_eq!(env("tool"), [("LC_ALL", "C")]);
+    assert_eq!(
+        env("gh pr list"),
+        [("LC_ALL", "C"), ("GH_PROMPT_DISABLED", "1")]
+    );
+}

@@ -1,11 +1,12 @@
 use super::names::{
-    BinaryName, Choice, CommandPath, FlagName, InvalidName, JsonField, NonEmpty, ToolVersion,
-    ValueName,
+    BinaryName, Choice, CommandPath, EnvName, FlagName, InvalidName, JsonField, NonEmpty,
+    ToolVersion, ValueName,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -233,6 +234,8 @@ pub struct CliCommand {
     pub fixed: Vec<(FlagName, Option<ArgValue>)>,
     #[serde(default)]
     pub flags: Vec<CliFlag>,
+    #[serde(default)]
+    pub env_from: BTreeMap<EnvName, EnvName>,
 }
 
 impl CliCommand {
@@ -277,11 +280,59 @@ mod fixed_flags {
     }
 }
 
+pub const MAX_TIMEOUT_SECS: u64 = 30;
+pub const MAX_OUTPUT_BYTES: u64 = 256 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("must be a whole number from 1 to {0}")]
+pub struct InvalidLimit(u64);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(try_from = "u64", into = "u64")]
+#[schemars(extend("minimum" = 1, "maximum" = MAX))]
+pub struct Limit<const MAX: u64>(u64);
+
+impl<const MAX: u64> TryFrom<u64> for Limit<MAX> {
+    type Error = InvalidLimit;
+
+    fn try_from(value: u64) -> Result<Self, InvalidLimit> {
+        if !(1..=MAX).contains(&value) {
+            return Err(InvalidLimit(MAX));
+        }
+        Ok(Self(value))
+    }
+}
+
+impl<const MAX: u64> From<Limit<MAX>> for u64 {
+    fn from(limit: Limit<MAX>) -> u64 {
+        limit.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CliLimits {
+    pub timeout: Duration,
+    pub output_bytes: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Sandbox {
     pub allowed_roots: NonEmpty<PathBuf>,
     pub cwd: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_secs: Option<Limit<MAX_TIMEOUT_SECS>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_bytes: Option<Limit<MAX_OUTPUT_BYTES>>,
+}
+
+impl Sandbox {
+    pub fn limits(&self) -> CliLimits {
+        CliLimits {
+            timeout: Duration::from_secs(self.timeout_secs.map_or(MAX_TIMEOUT_SECS, u64::from)),
+            output_bytes: self.output_bytes.map_or(MAX_OUTPUT_BYTES, u64::from) as usize,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

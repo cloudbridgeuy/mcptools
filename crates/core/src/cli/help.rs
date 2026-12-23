@@ -7,6 +7,7 @@ use super::names::{
 use super::page::{Item, Page};
 use super::usage::{kind_from_label, parse_argument, parse_usage, split_top};
 use regex::Regex;
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +102,7 @@ pub fn parse_help(
         args,
         fixed: Vec::new(),
         flags,
+        env_from: BTreeMap::new(),
     })
 }
 

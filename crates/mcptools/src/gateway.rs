@@ -1,3 +1,11 @@
+#[cfg(unix)]
+mod cli;
+#[cfg(not(unix))]
+#[path = "gateway/cli_unsupported.rs"]
+mod cli;
+#[cfg(unix)]
+mod cli_runner;
+mod cli_shared;
 mod http;
 mod login;
 mod oauth;
@@ -10,10 +18,14 @@ mod login_tests;
 #[cfg(test)]
 mod timeout_tests;
 
+pub use cli_shared::{CliOutput, CliRunContext};
 pub use oauth::{run, App};
 
 use crate::prelude::*;
-use mcptools_core::gateway::{self, Cache, GatewayTool, StartupFailure, Upstream, UpstreamTool};
+use mcptools_core::cli::CliCatalog;
+use mcptools_core::gateway::{
+    self, Cache, GatewayTool, StartupFailure, ToolSource, Upstream, UpstreamTool,
+};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::process::Stdio;
@@ -64,14 +76,18 @@ struct Gateway {
     discovered: std::sync::Mutex<Vec<Vec<UpstreamTool>>>,
     config: gateway::Config,
     clients: Vec<Mutex<Option<Client>>>,
+    programs: cli::Programs,
 }
 
 impl Gateway {
     fn tools(&self) -> Vec<GatewayTool> {
-        self.tools
+        let mut tools = self
+            .tools
             .read()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+            .clone();
+        tools.extend(self.programs.catalog.tools.iter().cloned());
+        tools
     }
 }
 
@@ -89,11 +105,36 @@ pub fn tools() -> Vec<GatewayTool> {
     GATEWAY.get().map_or_else(Vec::new, Gateway::tools)
 }
 
-pub fn upstream_name(index: usize) -> Option<String> {
-    GATEWAY
-        .get()
-        .and_then(|gateway| gateway.config.upstreams.get(index))
-        .map(|upstream| upstream.prefix.clone())
+pub fn upstream_name(source: ToolSource) -> Option<String> {
+    let gateway = GATEWAY.get()?;
+    match source {
+        ToolSource::Mcp(index) => Some(gateway.config.upstreams.get(index)?.prefix.clone()),
+        ToolSource::Cli(index) => gateway.programs.label(index),
+    }
+}
+
+pub fn cli_catalog() -> Option<&'static CliCatalog> {
+    GATEWAY.get().map(|gateway| &gateway.programs.catalog)
+}
+
+pub async fn call_cli(
+    tool: &GatewayTool,
+    arguments: Option<Value>,
+    run: Option<&CliRunContext>,
+) -> Result<Value, crate::mcp::JsonRpcError> {
+    let gateway = GATEWAY.get().ok_or_else(|| crate::mcp::JsonRpcError {
+        code: -32603,
+        message: "Gateway not initialized".into(),
+        data: None,
+    })?;
+    let arguments = arguments.unwrap_or_else(|| json!({}));
+    gateway.programs.call(tool, &arguments, run).await
+}
+
+pub fn check_cli_versions() {
+    if let Some(gateway) = GATEWAY.get() {
+        tokio::spawn(gateway.programs.check_versions());
+    }
 }
 
 pub async fn status_rows(offline: bool) -> Vec<mcptools_core::gateway_status::Row> {
@@ -114,7 +155,7 @@ pub async fn auth_notices() -> Vec<String> {
     let with_tools: Vec<String> = gateway
         .tools()
         .iter()
-        .filter_map(|tool| upstream_name(tool.upstream))
+        .filter_map(|tool| upstream_name(tool.source))
         .collect();
     let rows = status::collect(&gateway.config, false).await;
     mcptools_core::gateway_status::auth_notices(&rows, &with_tools)
@@ -154,7 +195,7 @@ async fn reconnect(name: &str) -> Result<()> {
         let merged = gateway::merge_tools(
             &gateway.config,
             &discovered,
-            crate::mcp::tools::reserved_names(),
+            crate::mcp::tools::reserved_names().chain(gateway.programs.catalog.names()),
         );
         if merged.is_err() {
             discovered[index] = previous;
@@ -182,13 +223,7 @@ pub async fn initialize() -> Result<()> {
 }
 
 async fn initialize_from(path: &Path) -> Result<()> {
-    let Some(config) = crate::config::load(path)? else {
-        return Ok(());
-    };
-    let config = config.gateway;
-    if config.upstreams.is_empty() {
-        return Ok(());
-    }
+    let config = crate::config::load(path)?.unwrap_or_default().gateway;
     #[cfg(not(unix))]
     if config
         .upstreams
@@ -237,7 +272,8 @@ async fn initialize_from(path: &Path) -> Result<()> {
         for warning in catalog.warnings {
             std::eprintln!("{warning}");
         }
-        if let Some(discovered) = catalog.cacheable {
+        let cacheable = catalog.cacheable.filter(|tools| !tools.is_empty());
+        if let Some(discovered) = cacheable {
             let cache = Cache {
                 version: 1,
                 fingerprint: gateway::fingerprint(&config),
@@ -261,12 +297,21 @@ async fn initialize_from(path: &Path) -> Result<()> {
             return Err(error);
         }
     };
+    let taken = crate::mcp::tools::reserved_names()
+        .chain(["console", "fetch", "present"].map(String::from))
+        .chain(tools.iter().map(|tool| tool.name.clone()))
+        .collect();
+    let programs = cli::Programs::load(&path.with_file_name("cli"), &taken);
+    if config.upstreams.is_empty() && programs.catalog.is_empty() {
+        return Ok(());
+    }
     GATEWAY
         .set(Gateway {
             tools: RwLock::new(tools),
             discovered: std::sync::Mutex::new(discovered),
             config,
             clients,
+            programs,
         })
         .map_err(|_| eyre!("Gateway already initialized"))?;
     Ok(())
@@ -303,8 +348,11 @@ pub async fn call(name: &str, arguments: Option<Value>) -> Result<Value> {
     if !arguments.is_object() {
         return Err(eyre!("Upstream arguments must be an object"));
     }
-    let mut slot = gateway.clients[tool.upstream].lock().await;
-    let upstream = &gateway.config.upstreams[tool.upstream];
+    let ToolSource::Mcp(index) = tool.source else {
+        return Err(eyre!("Unknown upstream tool"));
+    };
+    let mut slot = gateway.clients[index].lock().await;
+    let upstream = &gateway.config.upstreams[index];
     if slot.is_none() {
         *slot = Some(Client::start(upstream).await?);
     }
@@ -633,16 +681,21 @@ fn wait_until_exited(processes: &[mcptools_core::chrome::ProcessIdentity], grace
     }
 }
 
-fn github_tool(name: &str) -> Result<(&'static Gateway, GatewayTool)> {
+fn github_tool(name: &str) -> Result<(&'static Gateway, usize, GatewayTool)> {
     let gateway = GATEWAY.get().ok_or_else(|| {
         eyre!(mcptools_core::github::missing_upstream_tool(
             "pull_request_read"
         ))
     })?;
     let tools = gateway.tools();
-    let mut roots = tools
-        .iter()
-        .filter(|tool| tool.original_name == "pull_request_read" && !tool.requires_writes);
+    let mut roots = tools.iter().filter_map(|tool| match tool.source {
+        ToolSource::Mcp(index)
+            if tool.original_name == "pull_request_read" && !tool.requires_writes =>
+        {
+            Some(index)
+        }
+        _ => None,
+    });
     let root = roots.next().ok_or_else(|| {
         eyre!(mcptools_core::github::missing_upstream_tool(
             "pull_request_read"
@@ -658,7 +711,7 @@ fn github_tool(name: &str) -> Result<(&'static Gateway, GatewayTool)> {
     );
     #[cfg(not(test))]
     let origin = mcptools_core::github::GITHUB_UPSTREAM_ORIGIN;
-    let upstream = &gateway.config.upstreams[root.upstream];
+    let upstream = &gateway.config.upstreams[root];
     if !mcptools_core::github::is_github_upstream(upstream.url.as_deref(), origin) {
         return Err(eyre!(
             "GitHub upstream {} must use url {origin}",
@@ -668,20 +721,22 @@ fn github_tool(name: &str) -> Result<(&'static Gateway, GatewayTool)> {
     let tool = tools
         .iter()
         .find(|tool| {
-            tool.upstream == root.upstream && tool.original_name == name && !tool.requires_writes
+            tool.source == ToolSource::Mcp(root)
+                && tool.original_name == name
+                && !tool.requires_writes
         })
         .ok_or_else(|| eyre!(mcptools_core::github::missing_upstream_tool(name)))?;
-    Ok((gateway, tool.clone()))
+    Ok((gateway, root, tool.clone()))
 }
 
 pub async fn github_call(name: &str, arguments: Value) -> Result<Value> {
-    let (_, tool) = github_tool(name)?;
+    let (_, _, tool) = github_tool(name)?;
     call(&tool.name, Some(arguments)).await
 }
 
 pub async fn github_status(owner: &str, repo: &str, sha: &str) -> Result<Value> {
-    let (gateway, tool) = github_tool("pull_request_read")?;
-    let upstream = &gateway.config.upstreams[tool.upstream];
+    let (gateway, index, _) = github_tool("pull_request_read")?;
+    let upstream = &gateway.config.upstreams[index];
     let mut environment = std::collections::BTreeMap::new();
     for value in upstream.headers.values() {
         let template = gateway::EnvTemplate::parse(value).map_err(|reason| eyre!(reason))?;

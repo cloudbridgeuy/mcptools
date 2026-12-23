@@ -1,4 +1,5 @@
 use super::{is_meta_tool, JsonRpcError, Tool, ToolKind};
+use mcptools_core::gateway::ToolSource;
 use mcptools_core::tool_names::{self, CatalogEntry, Resolution};
 
 pub const HIDDEN_ALIASES: &[(&str, &str)] = &[("linear_issue_view", "linear_issue_get")];
@@ -37,15 +38,32 @@ pub fn resolve<'a>(name: &'a str, tools: &[Tool]) -> Result<&'a str, JsonRpcErro
 
 pub fn resolve_name(name: &str, tools: &[Tool]) -> Result<String, JsonRpcError> {
     let canonical = resolve(name, tools)?;
+    let programs = crate::gateway::cli_catalog();
+    let canonical = programs
+        .and_then(|programs| programs.aliases.get(canonical))
+        .map_or(canonical, String::as_str);
     if tools.iter().any(|tool| tool.name == canonical) {
         return Ok(canonical.to_string());
     }
+    if programs.is_some_and(|programs| programs.disabled.contains(name)) {
+        return Err(JsonRpcError {
+            code: -32602,
+            message: format!("{name} is disabled in its CLI program file"),
+            data: None,
+        });
+    }
+    let gateway_tools = crate::gateway::tools();
+    let runs_program = |name: &str| {
+        gateway_tools
+            .iter()
+            .any(|tool| tool.name == name && matches!(tool.source, ToolSource::Cli(_)))
+    };
     let catalog: Vec<CatalogEntry> = tools
         .iter()
         .filter(|tool| !matches!(tool.name.as_str(), "execute" | "call_tool"))
         .map(|tool| CatalogEntry {
             name: &tool.name,
-            read: tool.kind == ToolKind::Read,
+            read: tool.kind == ToolKind::Read && !runs_program(&tool.name),
         })
         .collect();
     match tool_names::resolve(name, &catalog) {
@@ -63,10 +81,16 @@ pub fn extend_bindings(
     tools: &[Tool],
 ) -> Result<Vec<String>, JsonRpcError> {
     validate(tools, HIDDEN_ALIASES)?;
+    let program_aliases = crate::gateway::cli_catalog()
+        .into_iter()
+        .flat_map(|programs| &programs.aliases)
+        .map(|(alias, canonical)| (alias.as_str(), canonical.as_str()));
     let aliases = HIDDEN_ALIASES
         .iter()
+        .copied()
+        .chain(program_aliases)
         .filter(|(_, canonical)| names.iter().any(|name| name == canonical))
-        .map(|(alias, _)| (*alias).to_string())
+        .map(|(alias, _)| alias.to_string())
         .collect::<Vec<_>>();
     names.extend(aliases);
     Ok(names)

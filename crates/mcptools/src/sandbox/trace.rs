@@ -1,4 +1,5 @@
-use crate::mcp::tools::{aliases, dispatch_tool_call, registered_tools, CallToolParams};
+use crate::gateway::CliRunContext;
+use crate::mcp::tools::{aliases, dispatch_in_run, registered_tools, CallToolParams};
 use crate::mcp::{JsonRpcError, ServeFlags, ToolKind};
 use crate::prelude::{eprintln, *};
 use mcptools_core::config::{Mcp, TraceSettings};
@@ -56,7 +57,7 @@ impl Target {
         let upstream = crate::gateway::tools()
             .iter()
             .find(|tool| tool.name == canonical)
-            .and_then(|tool| crate::gateway::upstream_name(tool.upstream))
+            .and_then(|tool| crate::gateway::upstream_name(tool.source))
             .unwrap_or_else(|| BUILTIN_UPSTREAM.to_string());
         let access = policy.map(|policy| authorize(&canonical, base, grants, policy));
         Ok(Self {
@@ -160,6 +161,7 @@ pub struct Recorder {
     restrictions: Arc<Option<Mcp>>,
     trace: Arc<Mutex<Trace>>,
     next_sequence: Arc<AtomicUsize>,
+    run: Option<Arc<CliRunContext>>,
 }
 
 impl Recorder {
@@ -186,7 +188,31 @@ impl Recorder {
                 export_error: None,
             })),
             next_sequence: Arc::new(AtomicUsize::new(0)),
+            run: None,
         }
+    }
+
+    pub fn in_run(self, run: CliRunContext) -> Self {
+        Self {
+            run: Some(Arc::new(run)),
+            ..self
+        }
+    }
+
+    fn resolve(&self, name: &str) -> Result<Target, JsonRpcError> {
+        let policy = self.restrictions.as_ref().as_ref();
+        let target = Target::resolve(name, self.locked().grants, policy)?;
+        if self.run.is_some() && matches!(target.tool.as_str(), "call_tool" | "execute") {
+            return Err(JsonRpcError {
+                code: -32602,
+                message: format!(
+                    "{} cannot be called inside execute; call the tool by its own name",
+                    target.tool
+                ),
+                data: None,
+            });
+        }
+        Ok(target)
     }
 
     pub fn trace_id(&self) -> String {
@@ -227,9 +253,7 @@ impl Recorder {
         flags: ServeFlags,
     ) -> Dispatched {
         let started = Instant::now();
-        let grants = self.locked().grants;
-        let policy = self.restrictions.as_ref().as_ref();
-        let target = match Target::resolve(name, grants, policy) {
+        let target = match self.resolve(name) {
             Ok(target) => target,
             Err(error) => {
                 return Dispatched {
@@ -248,7 +272,7 @@ impl Recorder {
                     name: target.tool.clone(),
                     arguments: arguments.clone(),
                 };
-                Finished::ran(dispatch_tool_call(call, global, flags).await)
+                Finished::ran(dispatch_in_run(call, global, flags, self.run.as_deref()).await)
             }
         };
         let outcome = finished.outcome;

@@ -94,7 +94,7 @@ For detailed usage of each feature, see the context files:
 - **[Diagram Daemon](.claude/context/diagram-serve.md)** - Flags, token access, saves, retention, on-demand lifecycle (no boot service), security, licensing, and troubleshooting
 - **[MCP Server](.claude/context/mcp-server.md)** - Server configuration; available tools; `execute` sandbox globals incl. `present` text helpers (table, ascii charts, tree, diff, timeline)
 - **[Gateway Recipes](.claude/context/gateway-recipes.md)** - Context7, Browse, Slack, Gmail, Sentry, and Honeycomb OAuth setup
-- **[CLI Programs](.claude/context/cli.md)** - `cli check`, `cli schema` and `cli argv` for the TOML file that describes a command-line program
+- **[CLI Programs](.claude/context/cli.md)** - `cli check`, `cli schema` and `cli argv` for the TOML file that describes a command-line program; enabled commands become MCP tools at server startup
 - **[Upgrade](.claude/context/upgrade.md)** - Self-update mechanism; platform support
 - **[Testing & Env Vars](.claude/context/testing.md)** - All environment variables; scripting
 - **[Lint](.claude/context/lint.md)** - Unified lint pipeline; nextest profiles and Chrome tests; skip flags; git hook management

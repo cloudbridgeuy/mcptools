@@ -40,6 +40,14 @@ impl ReviewedProfile {
         &self.value_forms
     }
 
+    pub fn static_env(&self) -> &'static [(&'static str, &'static str)] {
+        if is_gh(&self.binary) {
+            &[("LC_ALL", "C"), ("GH_PROMPT_DISABLED", "1")]
+        } else {
+            &[("LC_ALL", "C")]
+        }
+    }
+
     pub(super) fn has_api_fields(&self, name: &FlagName) -> bool {
         self.is_gh_api && spelled(name, GH_API_FIELDS).is_some()
     }
@@ -97,6 +105,8 @@ pub enum Reason {
     SeparateValue,
     #[error("callers could not tell which input `{0}` names")]
     AmbiguousInput(String),
+    #[error("is not a reviewed credential for `{0}`")]
+    UnreviewedCredential(BinaryName),
     #[error(transparent)]
     Value(#[from] ValueError),
 }
@@ -180,6 +190,7 @@ pub fn review_profile(
     let value_forms = review.value_forms();
     review.fields();
     review.input_names();
+    review.credentials();
     let listed = listed_subcommand(file, path, command);
     if let Some((parent, child)) = listed {
         review.refuse_text_operands(&Reason::RunsSubcommand(parent.clone(), child.clone()));
@@ -204,7 +215,7 @@ pub fn review_profile(
     if !review.errors.is_empty() {
         return Err(ProfileErrors(review.errors));
     }
-    let is_gh = file.binary().as_str().eq_ignore_ascii_case("gh");
+    let is_gh = is_gh(file.binary());
     Ok(ReviewedProfile {
         binary: file.binary().clone(),
         path: path.clone(),
@@ -214,6 +225,10 @@ pub fn review_profile(
         is_gh_view: is_gh && review.is_gh_view(),
         is_ffprobe: file.binary().as_str().eq_ignore_ascii_case("ffprobe"),
     })
+}
+
+fn is_gh(binary: &BinaryName) -> bool {
+    binary.as_str().eq_ignore_ascii_case("gh")
 }
 
 fn listed_subcommand<'a>(
@@ -581,6 +596,15 @@ impl Review<'_> {
             .filter_map(|operand| Some((operand.field.clone(), operand.shape.unreviewed()?)))
             .collect();
         self.fail_all(failures);
+    }
+
+    fn credentials(&mut self) {
+        for child in self.command.env_from.keys() {
+            if !(is_gh(self.binary) && child.as_str() == "GH_TOKEN") {
+                let reason = Reason::UnreviewedCredential(self.binary.clone());
+                self.fail(&format!("env_from.{child}"), reason);
+            }
+        }
     }
 
     fn input_names(&mut self) {

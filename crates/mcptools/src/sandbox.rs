@@ -84,8 +84,17 @@ function __fmt(args) {
 
 pub async fn run(code: &str, limits: Limits, bindings: Bindings) -> Run {
     let code = code.to_string();
+    let (_cancel_on_drop, cancelled) = tokio::sync::oneshot::channel::<()>();
     let outcome = tokio::task::spawn_blocking(move || {
-        tokio::runtime::Handle::current().block_on(run_inner(code, limits, bindings))
+        tokio::runtime::Handle::current().block_on(async {
+            tokio::select! {
+                run = run_inner(code, limits, bindings) => run,
+                _ = cancelled => Run {
+                    logs: Vec::new(),
+                    outcome: Err(message_error("Execute was cancelled".into())),
+                },
+            }
+        })
     })
     .await;
     match outcome {
@@ -97,13 +106,17 @@ pub async fn run(code: &str, limits: Limits, bindings: Bindings) -> Run {
     }
 }
 
-async fn run_inner(code: String, limits: Limits, bindings: Bindings) -> Run {
+async fn run_inner(code: String, limits: Limits, mut bindings: Bindings) -> Run {
     let Some(deadline) = Instant::now().checked_add(limits.timeout) else {
         return Run {
             logs: Vec::new(),
             outcome: Err(message_error("Execute timeout is too large".into())),
         };
     };
+    bindings.trace = bindings.trace.in_run(crate::gateway::CliRunContext::new(
+        deadline.into(),
+        limits.output_bytes,
+    ));
     let logs = Rc::new(RefCell::new(LogBuffer::new(limits.output_bytes)));
     let stop: Rc<Cell<Option<StopReason>>> = Rc::new(Cell::new(None));
     let outcome: Result<serde_json::Value, SandboxError> = {

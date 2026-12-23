@@ -325,13 +325,14 @@ Or manually add to `~/Library/Application Support/Claude/claude_code_config.json
 ### Hidden tool-name aliases
 
 Aliases are opt-in entries in `crates/mcptools/src/mcp/tools/aliases.rs`.
-The only alias is `linear_issue_view` → `linear_issue_get`. It accepts the same
+The only built-in alias is `linear_issue_view` → `linear_issue_get`. It accepts the same
 arguments and returns the same result through direct `tools/call`, `call_tool`,
 and the inner `execute` sandbox. Resolution precedes dispatch and policy checks;
 permissions and policy errors use the canonical name. Aliases are absent from
 `tools/list`, `mcptools mcp catalog`, declarations, and `find_tools` results.
 Alias names cannot collide with registered tools; targets must be real,
-non-meta tools. No CLI aliases exist.
+non-meta tools. [CLI programs](cli.md#mcp-tools) declare their own aliases in
+their TOML file, with the same rules.
 
 ### Typo-tolerant tool names
 
@@ -342,7 +343,8 @@ split on `_` are normalised: verbs (`destroy`/`remove` → `delete`,
 `create`, `edit`/`modify` → `update`), nouns (`ticket` → `issue`, `pull_request`
 → `pr`), then each catalog name is scored by edit distance or token overlap.
 A request auto-resolves only when the best match scores at least 0.85, leads
-the runner-up by 0.1, and is a read tool. Otherwise the call fails with
+the runner-up by 0.1, and is a read tool that does not run a
+[CLI program](cli.md#mcp-tools). Otherwise the call fails with
 `Unknown tool: <name>; did you mean a, b, c?` (best 1-3 candidates) and nothing
 runs, even with `allowWrites` or `allowSpend`.
 
@@ -454,6 +456,10 @@ has exactly one key outside the tool's schema properties, the error appends
 `gateway_login` accepts only names of configured `auth = "oauth"` HTTP upstreams; anything else fails with `Unknown OAuth upstream` before any network call. It runs discovery and registration, opens the browser, and returns the authorization URL within about 5 seconds, so harness tool timeouts (around 60 s) never cut it off. The callback listener and token exchange run in a background task for the existing 180 s login timeout. A repeat call while the login is pending returns the same pending login: no second listener and no port clash. `gateway_status` shows `pending` while it runs, then `ok` or `failed` (with a bounded single-line reason). A finished login (ok or failed) lets a later call start a new one.
 
 After a successful callback the server reconnects that upstream in process: it starts a client, discovers its tools, merges the catalog and replaces the shared tool list, so the tools work in `find_tools`, `call_tool` and `execute` without a restart. The upstream stays `pending` until the reconnect finishes. The on-disk catalog cache is not rewritten. Tools of upstreams that failed at startup are absent from `tools/list` until their login or reconnect succeeds; a `tools/list_changed` notification is not sent, so clients that cache `tools/list` may need to refresh, while `find_tools`, `call_tool` and `execute` see the change at once.
+
+### CLI programs
+
+Enabled commands in `cli/*.toml` become tools such as `gh_pr_view`, found and called like upstream tools through `tools/call`, `call_tool` and `execute`. See [CLI Programs](cli.md#mcp-tools).
 
 ### HackerNews
 
@@ -575,6 +581,8 @@ Failed tool calls inside `execute` reject with an `Error` carrying:
 | `details` | `tool_error` only: the tool's `structuredContent`, when present |
 | `code`, `data` | Dispatch errors only: JSON-RPC code and data |
 
+A script cannot call `execute` or `call_tool`; it calls each tool by its own name.
+
 An uncaught failure ends the run with `error: {name: "Error", message}`.
 
 ### Run traces
@@ -625,7 +633,7 @@ stored. Set `trace_payloads` to store redacted arguments and error text.
 |---------------|-------------|
 | `tool` | Canonical tool name (hidden aliases and typo resolution applied) |
 | `requested_name` | Only when the typed name differed from `tool`: the name as requested |
-| `upstream` | `builtin`, or the gateway upstream prefix |
+| `upstream` | `builtin`, the gateway upstream prefix, or `cli:<binary>` for a CLI program |
 | `arguments` | Only with `trace_payloads`; omitted otherwise. Arguments after redaction: `Bearer` tokens masked, and any value under a key containing `token`, `apikey`/`api_key`, `password`, `authorization` or `secret` (case-insensitive, `-` and `_` ignored) replaced by `[redacted]` |
 | `argument_bytes` | Compact JSON byte count of the arguments before redaction |
 | `required_permission`, `grants`, `decision` | Kind the tool needs (`read`, `write`, `spend`), the run's grants, and `allowed` or `denied` |

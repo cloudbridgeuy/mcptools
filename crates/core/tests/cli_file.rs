@@ -371,3 +371,48 @@ aliases = ["tool z"]
 "#;
     assert!(CliFile::from_toml(text).is_ok());
 }
+
+fn sandboxed(limits: &str) -> Result<mcptools_core::cli::CliLimits, String> {
+    let text = format!(
+        "binary = \"tool\"\nversion = \"1\"\n[sandbox]\nallowed_roots = [\"/srv\"]\ncwd = \"/srv\"\n{limits}\n"
+    );
+    CliFile::from_toml(&text)
+        .map(|file| file.sandbox().expect("sandbox").limits())
+        .map_err(|error| error.to_string())
+}
+
+#[test]
+fn sandbox_limits_can_only_be_lowered() {
+    let limits = |text| {
+        sandboxed(text)
+            .map(|limits| (limits.timeout.as_secs(), limits.output_bytes))
+            .unwrap()
+    };
+    assert_eq!(limits(""), (30, 262_144));
+    assert_eq!(limits("timeout_secs = 5\noutput_bytes = 1"), (5, 1));
+    assert_eq!(
+        limits("timeout_secs = 30\noutput_bytes = 262144"),
+        (30, 262_144)
+    );
+    for (text, message) in [
+        ("timeout_secs = 0", "from 1 to 30"),
+        ("timeout_secs = 31", "from 1 to 30"),
+        ("output_bytes = 0", "from 1 to 262144"),
+        ("output_bytes = 262145", "from 1 to 262144"),
+        ("timeout_secs = -1", "timeout_secs"),
+    ] {
+        let error = sandboxed(text).expect_err(text);
+        assert!(error.contains(message), "{text}: {error}");
+    }
+}
+
+#[test]
+fn env_from_names_must_be_variable_names() {
+    for (child, host) in [("GH TOKEN", "A"), ("GH_TOKEN", "A=B"), ("GH_TOKEN", "")] {
+        let text = format!(
+            "binary = \"gh\"\nversion = \"1\"\n[commands.gh]\nenv_from = {{ \"{child}\" = \"{host}\" }}\n"
+        );
+        let error = CliFile::from_toml(&text).expect_err(host).to_string();
+        assert!(error.contains("environment variable name"), "{error}");
+    }
+}

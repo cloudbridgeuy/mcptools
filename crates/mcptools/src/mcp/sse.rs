@@ -50,6 +50,7 @@ pub async fn run_sse(
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
         .map_err(|e| eyre!("Failed to bind to {}: {}", addr, e))?;
+    crate::gateway::check_cli_versions();
 
     axum::serve(listener, app_router)
         .await

@@ -84,10 +84,16 @@ pub struct UpstreamTool {
     pub input_schema: Value,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolSource {
+    Mcp(usize),
+    Cli(usize),
+}
+
 #[derive(Clone)]
 pub struct GatewayTool {
     pub name: String,
-    pub upstream: usize,
+    pub source: ToolSource,
     pub original_name: String,
     pub description: String,
     pub input_schema: Value,
@@ -563,6 +569,18 @@ pub fn reusable_cache(config: &Config, cache: &Cache) -> bool {
         && cache.tools.len() == config.upstreams.len()
 }
 
+pub(crate) fn normalized(name: &str) -> String {
+    name.chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || character == '_' {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
 pub fn merge_tools(
     config: &Config,
     discovered: &[Vec<UpstreamTool>],
@@ -583,25 +601,14 @@ pub fn merge_tools(
                     "tool names must be nonempty and inputSchema must be an object schema".into(),
                 ));
             }
-            let normalized: String = tool
-                .name
-                .chars()
-                .map(|character| {
-                    if character.is_ascii_alphanumeric() || character == '_' {
-                        character
-                    } else {
-                        '_'
-                    }
-                })
-                .collect();
-            let name = format!("{}_{}", upstream.prefix, normalized);
+            let name = format!("{}_{}", upstream.prefix, normalized(&tool.name));
             if !names.insert(name.clone()) {
                 return Err(Error(format!("duplicate tool name: {name}")));
             }
             let requires_spend = upstream.spend.contains(&tool.name);
             tools.push(GatewayTool {
                 name,
-                upstream: index,
+                source: ToolSource::Mcp(index),
                 original_name: tool.name.clone(),
                 description: tool.description.clone(),
                 input_schema: tool.input_schema.clone(),
@@ -735,7 +742,7 @@ mod tests {
                     .unwrap();
             let catalog = startup_catalog(&config, vec![Err(failure), Ok(tools)], []).unwrap();
             assert_eq!(catalog.tools[0].name, "healthy_echo");
-            assert_eq!(catalog.tools[0].upstream, 1);
+            assert_eq!(catalog.tools[0].source, ToolSource::Mcp(1));
             assert!(catalog.cacheable.is_none());
             assert_eq!(catalog.warnings.len(), 1);
             assert!(catalog.warnings[0].contains("run mcptools gateway login broken"));
