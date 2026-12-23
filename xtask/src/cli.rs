@@ -12,7 +12,7 @@ pub struct App {
 pub enum Commands {
     /// Builds a binary and installs it at the given path
     Install(InstallArgs),
-    /// Create and manage releases
+    #[command(about = "Check release rules; scripts/release.sh publishes")]
     Release(ReleaseArgs),
     /// Download and install binary from GitHub releases
     InstallBinary(InstallBinaryArgs),
@@ -64,20 +64,24 @@ pub struct InstallArgs {
 
 #[derive(Args, Debug)]
 pub struct ReleaseArgs {
-    /// Version to release (e.g., 1.0.0, 2.1.0-beta.1)
-    pub version: Option<String>,
+    #[command(subcommand)]
+    pub action: ReleaseAction,
+}
 
-    /// Clean up a failed release tag
-    #[arg(long)]
-    pub cleanup: Option<String>,
-
-    /// Automatically upgrade local binary after successful release
-    #[arg(long)]
-    pub auto_upgrade: bool,
-
-    /// Skip workflow monitoring
-    #[arg(long)]
-    pub no_monitor: bool,
+#[derive(Debug, Subcommand)]
+pub enum ReleaseAction {
+    #[command(
+        about = "Print the release plan on stderr and the approved version on stdout; changes nothing"
+    )]
+    Plan {
+        #[arg(help = "Version to release (defaults to the minimum the commits require)")]
+        version: Option<semver::Version>,
+    },
+    #[command(about = "Fail unless the tag, the crate version and Cargo.lock agree")]
+    VerifyTag {
+        #[arg(help = "Release tag, such as v1.2.3")]
+        tag: String,
+    },
 }
 
 #[derive(Args, Debug)]

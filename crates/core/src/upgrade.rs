@@ -349,4 +349,32 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(result.unwrap_err(), "Unsupported architecture: ");
     }
+
+    #[test]
+    fn upgrade_moves_one_eleven_to_two() {
+        assert!(!is_version_up_to_date("1.11.0", parse_version_tag("v2.0.0")).unwrap());
+        assert!(
+            !is_version_up_to_date("1.11.0+591.g61bab0b", parse_version_tag("v2.0.0")).unwrap()
+        );
+        assert!(is_version_up_to_date("2.0.0", parse_version_tag("v2.0.0")).unwrap());
+    }
+
+    #[test]
+    fn release_workflow_publishes_exactly_the_assets_upgrade_looks_for() {
+        let published: Vec<&str> = include_str!("../../../.github/workflows/release.yml")
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("asset_name: "))
+            .collect();
+        let expected: Vec<String> = ["x86_64", "aarch64"]
+            .into_iter()
+            .map(|arch| {
+                format!(
+                    "mcptools-{}-{}",
+                    get_github_os("macos").unwrap(),
+                    get_github_arch(arch).unwrap()
+                )
+            })
+            .collect();
+        assert_eq!(published, expected);
+    }
 }

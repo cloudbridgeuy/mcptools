@@ -96,6 +96,7 @@ For detailed usage of each feature, see the context files:
 - **[Gateway Recipes](.claude/context/gateway-recipes.md)** - Context7, Browse, Slack, Gmail, Sentry, and Honeycomb OAuth setup
 - **[CLI Programs](.claude/context/cli.md)** - `cli check`, `cli schema` and `cli argv` for the TOML file that describes a command-line program; enabled commands become MCP tools at server startup
 - **[Upgrade](.claude/context/upgrade.md)** - Self-update mechanism; platform support
+- **[Releases](.claude/context/release.md)** - `scripts/release.sh`, semver rules, dry run, CI gate, recording a missed breaking change
 - **[Testing & Env Vars](.claude/context/testing.md)** - All environment variables; scripting
 - **[Lint](.claude/context/lint.md)** - Unified lint pipeline; nextest profiles and Chrome tests; skip flags; git hook management
 - **[Deps](.claude/context/deps.md)** - `cargo xtask deps`: dated worktree dependency update, major bumps in a separate commit, nightly launchd schedules (deps and full tests)

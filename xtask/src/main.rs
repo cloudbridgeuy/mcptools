@@ -18,7 +18,7 @@ fn main() -> Result<()> {
     match &cli.command {
         Some(command) => match command {
             cli::Commands::Install(args) => scripts::install(args),
-            cli::Commands::Release(args) => scripts::release::release(args),
+            cli::Commands::Release(args) => scripts::release::run(args),
             cli::Commands::InstallBinary(args) => scripts::install_binary::install_binary(args),
             cli::Commands::Lint(args) => scripts::lint::run(args),
             cli::Commands::Deps(args) => scripts::deps::run(args),

@@ -42,14 +42,13 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-target-
 
-      - name: Run tests
-        run: cargo test --verbose
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
 
-      - name: Run clippy
-        run: cargo clippy -- -D warnings
-
-      - name: Check formatting
-        run: cargo fmt -- --check
+      - name: Run lint pipeline with every test, Chrome included
+        run: cargo xtask lint --verbose --require-chrome --no-machete --no-typos
 
   build:
     name: Build Check

@@ -25,12 +25,12 @@ mcptools upgrade --force
 
 The upgrade command automatically detects your platform:
 
-| OS | Architecture | Asset Pattern |
+| OS | Architecture | Asset |
 |----|--------------|---------------|
-| macOS | arm64 (M1/M2) | `*-darwin-arm64` |
-| macOS | x86_64 | `*-darwin-x86_64` |
-| Linux | x86_64 | `*-linux-x86_64` |
-| Linux | aarch64 | `*-linux-aarch64` |
+| macOS | arm64 (M1/M2) | `mcptools-Darwin-arm64` |
+| macOS | x86_64 | `mcptools-Darwin-x86_64` |
+
+Releases have no Linux or Windows builds. See [release.md](release.md) for how they are made.
 
 ## Error Handling
 

@@ -14,35 +14,37 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  verify:
+    name: Verify Version
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Check that the tag, the crate and Cargo.lock agree
+        if: github.ref_type == 'tag'
+        run: cargo run --locked --package xtask --bin xtask -- release verify-tag "$GITHUB_REF_NAME"
+
   build:
     name: Build ${{ matrix.target }}
+    needs: verify
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
         include:
-          # Linux x86_64
-          # - target: x86_64-unknown-linux-gnu
-          #   os: ubuntu-latest
-          #   binary_name: vnt
-          #   asset_name: mcptools-Linux-x86_64
 
-          # macOS x86_64 (Intel)
           - target: x86_64-apple-darwin
             os: macos-15
             binary_name: mcptools
             asset_name: mcptools-Darwin-x86_64
 
-          # macOS aarch64 (Apple Silicon)
           - target: aarch64-apple-darwin
             os: macos-15
             binary_name: mcptools
             asset_name: mcptools-Darwin-arm64
-
-          # Windows x86_64
-          # - target: x86_64-pc-windows-msvc
-          #   os: windows-2025
-          #   binary_name: vnt.exe
-          #   asset_name: mcptools-Windows-x86_64.exe
 
     steps:
       - name: Checkout code
@@ -99,6 +101,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
       - name: Download all artifacts
         uses: actions/download-artifact@v5

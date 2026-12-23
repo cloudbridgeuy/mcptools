@@ -30,11 +30,8 @@ fn detect_platform() -> Result<String> {
     let arch = env::consts::ARCH;
 
     let platform = match (os, arch) {
-        ("linux", "x86_64") => "Linux-x86_64",
-        ("linux", "aarch64") => "Linux-aarch64",
         ("macos", "x86_64") => "Darwin-x86_64",
         ("macos", "aarch64") => "Darwin-arm64",
-        ("windows", "x86_64") => "Windows-x86_64",
         _ => {
             return Err(eyre!("Unsupported platform: {} {}", os, arch));
         }
@@ -71,12 +68,7 @@ fn get_current_version() -> Option<String> {
 
 fn download_binary(version: &str, platform: &str) -> Result<PathBuf> {
     let temp_dir = env::temp_dir();
-    let filename = if platform.starts_with("Windows") {
-        format!("{BINARY_NAME}-{platform}.exe")
-    } else {
-        format!("{BINARY_NAME}-{platform}")
-    };
-
+    let filename = format!("{BINARY_NAME}-{platform}");
     let temp_file = temp_dir.join(&filename);
     let download_url = format!("https://github.com/{REPO}/releases/download/{version}/{filename}");
 

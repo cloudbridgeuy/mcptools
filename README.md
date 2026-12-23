@@ -1594,11 +1594,8 @@ mcptools upgrade --force
 # Build
 cargo build
 
-# Run tests
-cargo test
-
-# Run clippy
-cargo clippy
+# Run formatting, clippy and all tests except Chrome tests
+cargo xtask lint
 
 # Watch mode (requires bacon)
 bacon
