@@ -433,13 +433,23 @@ impl Group {
         Ok(unsafe { info.assume_init() }.si_signo != 0)
     }
 
-    fn signal(&self, signal: libc::c_int) -> io::Result<()> {
+    fn send(&self, signal: libc::c_int) -> io::Result<()> {
         #[cfg(test)]
-        tests::record(tests::Event::Signal(signal));
+        {
+            tests::record(tests::Event::Signal(signal));
+            tests::refuse(signal)?;
+        }
         if unsafe { libc::killpg(self.id, signal) } == 0 {
             return Ok(());
         }
-        let error = io::Error::last_os_error();
+        Err(io::Error::last_os_error())
+    }
+
+    fn signal(&self, signal: libc::c_int) -> io::Result<()> {
+        self.send(signal).or_else(|error| self.unless_gone(error))
+    }
+
+    fn unless_gone(&self, error: io::Error) -> io::Result<()> {
         let leader_exited = matches!(self.leader_exited(), Ok(true));
         if group_is_gone(&error, leader_exited) {
             return Ok(());
@@ -455,6 +465,7 @@ impl Group {
             }
         })
         .await;
+        let asked = asked.or_else(|error| self.unless_gone(error));
         let killed = self.signal(libc::SIGKILL);
         asked.and(killed).map_err(host_error("stop"))
     }

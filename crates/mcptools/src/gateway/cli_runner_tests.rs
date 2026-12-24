@@ -8,6 +8,7 @@ use tempfile::TempDir;
 
 const PATIENCE: Duration = Duration::from_secs(25);
 static EVENTS: Mutex<Vec<Event>> = Mutex::new(Vec::new());
+static REFUSED: Mutex<Vec<i32>> = Mutex::new(Vec::new());
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Event {
@@ -17,6 +18,13 @@ pub(super) enum Event {
 
 pub(super) fn record(event: Event) {
     EVENTS.lock().unwrap().push(event);
+}
+
+pub(super) fn refuse(signal: i32) -> io::Result<()> {
+    if REFUSED.lock().unwrap().contains(&signal) {
+        return Err(io::Error::from_raw_os_error(libc::EPERM));
+    }
+    Ok(())
 }
 
 const GH_ENV: &str = r#"env_from = { GH_TOKEN = "MCPTOOLS_TEST_GH_TOKEN" }"#;
@@ -519,6 +527,57 @@ async fn a_program_may_finish_its_term_handler_before_the_kill() {
     group.terminate(&mut exits, PATIENCE).await.unwrap();
     group.reap().await.unwrap();
     assert!(host.root("termed").exists());
+}
+
+fn waiting_group(host: &Host, script: &str) -> (Group, std::io::PipeWriter) {
+    let path = host.write("bin", "tool", &format!("#!/bin/sh\n{script}\nread line\n"));
+    let (reader, writer) = std::io::pipe().unwrap();
+    let leader = Command::new(path)
+        .current_dir(host.root(""))
+        .stdin(reader)
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    (Group::new(leader).unwrap(), writer)
+}
+
+#[tokio::test]
+async fn a_refused_stop_is_forgiven_once_the_leader_exits_in_the_grace() {
+    use Event::{Reaped, Signal};
+    let host = Host::new();
+    let gone = host.holders_gone("alive");
+    let mut exits = signal(SignalKind::child()).unwrap();
+    let (mut group, input) = waiting_group(&host, "exec 3>alive\n/bin/sleep 1000 &");
+    *REFUSED.lock().unwrap() = vec![libc::SIGTERM];
+    let (stopped, ()) = tokio::join!(biased; group.terminate(&mut exits, PATIENCE), async {
+        drop(input)
+    });
+    assert!(group.leader_exited().unwrap());
+    group.reap().await.unwrap();
+    assert_eq!(
+        events(),
+        [Signal(libc::SIGTERM), Signal(libc::SIGKILL), Reaped]
+    );
+    until("helper death", || gone.try_recv().is_ok()).await;
+    assert_eq!(stopped.is_ok(), cfg!(target_os = "macos"), "{stopped:?}");
+}
+
+#[tokio::test]
+async fn a_refused_stop_is_reported_while_the_leader_runs() {
+    let host = Host::new();
+    let mut exits = signal(SignalKind::child()).unwrap();
+    for refused in [vec![libc::SIGTERM], vec![libc::SIGTERM, libc::SIGKILL]] {
+        let (mut group, _input) = waiting_group(&host, "");
+        *REFUSED.lock().unwrap() = refused;
+        let stopped = group.terminate(&mut exits, Duration::ZERO).await;
+        assert!(
+            matches!(stopped, Err(CliError::Host { action: "stop", .. })),
+            "{stopped:?}"
+        );
+        REFUSED.lock().unwrap().clear();
+        let _ = group.signal(libc::SIGKILL);
+        group.reap().await.unwrap();
+    }
 }
 
 #[test]
