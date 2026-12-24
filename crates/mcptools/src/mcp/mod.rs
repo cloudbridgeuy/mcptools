@@ -18,100 +18,6 @@ struct JsonRpcRequest {
     params: Option<serde_json::Value>,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    async fn response(message: serde_json::Value) -> serde_json::Value {
-        let global = crate::Global {
-            verbose: false,
-            execute_timeout_secs: 30,
-            execute_max_timeout_secs: 1800,
-            execute_memory_mb: 64,
-            execute_output_kb: 256,
-        };
-        let flags = ServeFlags {
-            discovery: false,
-            code_mode: false,
-        };
-        serde_json::to_value(handle_request(&message.to_string(), &global, flags).await).unwrap()
-    }
-
-    async fn initialize_with(flags: ServeFlags) -> serde_json::Value {
-        let global = crate::Global {
-            verbose: false,
-            execute_timeout_secs: 30,
-            execute_max_timeout_secs: 1800,
-            execute_memory_mb: 64,
-            execute_output_kb: 256,
-        };
-        let message = serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}});
-        serde_json::to_value(handle_request(&message.to_string(), &global, flags).await).unwrap()
-    }
-
-    #[tokio::test]
-    async fn initialize_sends_instructions_in_code_mode() {
-        let response = initialize_with(ServeFlags {
-            discovery: false,
-            code_mode: true,
-        })
-        .await;
-        let text = response["result"]["instructions"].as_str().unwrap();
-        assert!(text.contains("execute"));
-        assert!(text.contains("one script"));
-        assert!(text.contains("fetch"));
-        assert!(text.contains("did-you-mean"));
-        assert!(text.contains("denied"));
-    }
-
-    #[tokio::test]
-    async fn initialize_omits_instructions_outside_code_mode() {
-        let response = initialize_with(ServeFlags {
-            discovery: false,
-            code_mode: false,
-        })
-        .await;
-        assert!(response["result"].get("instructions").is_none());
-    }
-
-    #[tokio::test]
-    async fn unknown_notification_has_no_response() {
-        assert_eq!(
-            response(serde_json::json!({"jsonrpc":"2.0","method":"unknown"})).await,
-            serde_json::Value::Null
-        );
-    }
-
-    #[tokio::test]
-    async fn unknown_request_returns_method_not_found() {
-        let response =
-            response(serde_json::json!({"jsonrpc":"2.0","id":7,"method":"unknown"})).await;
-        assert_eq!(response["id"], 7);
-        assert_eq!(response["error"]["code"], -32601);
-    }
-
-    #[test]
-    fn notifications_are_classified_before_dispatch() {
-        for method in [
-            "notifications/initialized",
-            "notifications/cancelled",
-            "unknown",
-            "tools/call",
-        ] {
-            let message = serde_json::json!({"jsonrpc":"2.0","method":method});
-            assert!(parse_request(&message.to_string()).unwrap().is_none());
-        }
-    }
-
-    #[tokio::test]
-    async fn null_id_is_still_a_request() {
-        let response =
-            response(serde_json::json!({"jsonrpc":"2.0","id":null,"method":"unknown"})).await;
-        assert_eq!(response["id"], serde_json::Value::Null);
-        assert_eq!(response["error"]["code"], -32601);
-    }
-}
-
 #[derive(Debug, Serialize)]
 pub struct JsonRpcResponse {
     jsonrpc: String,
@@ -231,4 +137,98 @@ pub async fn handle_request(
             error: Some(error),
         },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn response(message: serde_json::Value) -> serde_json::Value {
+        let global = crate::Global {
+            verbose: false,
+            execute_timeout_secs: 30,
+            execute_max_timeout_secs: 1800,
+            execute_memory_mb: 64,
+            execute_output_kb: 256,
+        };
+        let flags = ServeFlags {
+            discovery: false,
+            code_mode: false,
+        };
+        serde_json::to_value(handle_request(&message.to_string(), &global, flags).await).unwrap()
+    }
+
+    async fn initialize_with(flags: ServeFlags) -> serde_json::Value {
+        let global = crate::Global {
+            verbose: false,
+            execute_timeout_secs: 30,
+            execute_max_timeout_secs: 1800,
+            execute_memory_mb: 64,
+            execute_output_kb: 256,
+        };
+        let message = serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}});
+        serde_json::to_value(handle_request(&message.to_string(), &global, flags).await).unwrap()
+    }
+
+    #[tokio::test]
+    async fn initialize_sends_instructions_in_code_mode() {
+        let response = initialize_with(ServeFlags {
+            discovery: false,
+            code_mode: true,
+        })
+        .await;
+        let text = response["result"]["instructions"].as_str().unwrap();
+        assert!(text.contains("execute"));
+        assert!(text.contains("one script"));
+        assert!(text.contains("fetch"));
+        assert!(text.contains("did-you-mean"));
+        assert!(text.contains("denied"));
+    }
+
+    #[tokio::test]
+    async fn initialize_omits_instructions_outside_code_mode() {
+        let response = initialize_with(ServeFlags {
+            discovery: false,
+            code_mode: false,
+        })
+        .await;
+        assert!(response["result"].get("instructions").is_none());
+    }
+
+    #[tokio::test]
+    async fn unknown_notification_has_no_response() {
+        assert_eq!(
+            response(serde_json::json!({"jsonrpc":"2.0","method":"unknown"})).await,
+            serde_json::Value::Null
+        );
+    }
+
+    #[tokio::test]
+    async fn unknown_request_returns_method_not_found() {
+        let response =
+            response(serde_json::json!({"jsonrpc":"2.0","id":7,"method":"unknown"})).await;
+        assert_eq!(response["id"], 7);
+        assert_eq!(response["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn notifications_are_classified_before_dispatch() {
+        for method in [
+            "notifications/initialized",
+            "notifications/cancelled",
+            "unknown",
+            "tools/call",
+        ] {
+            let message = serde_json::json!({"jsonrpc":"2.0","method":method});
+            assert!(parse_request(&message.to_string()).unwrap().is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn null_id_is_still_a_request() {
+        let response =
+            response(serde_json::json!({"jsonrpc":"2.0","id":null,"method":"unknown"})).await;
+        assert_eq!(response["id"], serde_json::Value::Null);
+        assert_eq!(response["error"]["code"], -32601);
+    }
 }

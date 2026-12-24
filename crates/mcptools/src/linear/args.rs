@@ -592,6 +592,15 @@ fn split_label_text(value: &str) -> Vec<String> {
         .collect()
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StatusListArgs {
+    pub assignee: Option<String>,
+    pub team: Option<String>,
+    pub project: Option<String>,
+    pub open: Option<bool>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -641,13 +650,4 @@ mod tests {
         assert_eq!(planning.cycle.as_deref(), Some("Sprint 1"));
         assert_eq!(planning.project.as_deref(), Some("MCPTools"));
     }
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct StatusListArgs {
-    pub assignee: Option<String>,
-    pub team: Option<String>,
-    pub project: Option<String>,
-    pub open: Option<bool>,
 }
