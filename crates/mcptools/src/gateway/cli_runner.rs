@@ -19,13 +19,18 @@ use tokio::signal::unix::{signal, Signal, SignalKind};
 use tokio::sync::oneshot::{self, error::TryRecvError};
 use tokio::sync::OwnedSemaphorePermit;
 use tokio::task::JoinHandle;
-use tokio::time::{sleep_until, timeout, timeout_at, Instant};
+use tokio::time::{sleep, sleep_until, timeout, timeout_at, Instant};
 
 #[cfg(test)]
 #[path = "cli_runner_tests.rs"]
 mod tests;
 
 const TERM_GRACE: Duration = Duration::from_millis(250);
+const KILL_LIMIT: Duration = Duration::from_secs(2);
+const KILL_AGAIN: Duration = Duration::from_millis(100);
+const DROP_KILL_LIMIT: Duration = Duration::from_millis(25);
+const DROP_KILL_AGAIN: Duration = Duration::from_millis(2);
+const KILL_POLL: Duration = Duration::from_millis(1);
 const DRAIN_LIMIT: Duration = Duration::from_secs(2);
 const SETTLE_LIMIT: Duration = Duration::from_secs(5);
 const VERSION_LIMIT: Duration = Duration::from_secs(5);
@@ -373,7 +378,7 @@ async fn run_group(
         group.reap().await?;
         return Err(killed.err().unwrap_or(error));
     }
-    let killed = group.signal(libc::SIGKILL);
+    let killed = group.kill().await;
     let status = group.reap().await?;
     killed.map_err(host_error("stop"))?;
     let drain_deadline = drain_deadline(deadline, Instant::now());
@@ -438,6 +443,9 @@ impl Group {
         {
             tests::record(tests::Event::Signal(signal));
             tests::refuse(signal)?;
+            if tests::swallow(signal) {
+                return Ok(());
+            }
         }
         if unsafe { libc::killpg(self.id, signal) } == 0 {
             return Ok(());
@@ -466,8 +474,28 @@ impl Group {
         })
         .await;
         let asked = asked.or_else(|error| self.unless_gone(error));
-        let killed = self.signal(libc::SIGKILL);
+        let killed = self.kill().await;
         asked.and(killed).map_err(host_error("stop"))
+    }
+
+    async fn kill(&self) -> io::Result<()> {
+        let mut hunt = Hunt::new(KILL_LIMIT, KILL_AGAIN);
+        while !hunt.is_over(self)? {
+            sleep(KILL_POLL).await;
+        }
+        Ok(())
+    }
+
+    fn kill_blocking(&self) -> io::Result<()> {
+        let mut hunt = Hunt::new(DROP_KILL_LIMIT, DROP_KILL_AGAIN);
+        while !hunt.is_over(self)? {
+            std::thread::sleep(KILL_POLL);
+        }
+        Ok(())
+    }
+
+    fn is_dead(&self) -> io::Result<bool> {
+        Ok(!has_running_member(self.id)? && !has_running_member(self.id)?)
     }
 
     async fn reap(&mut self) -> Result<ExitStatus, CliError> {
@@ -482,9 +510,127 @@ impl Group {
 impl Drop for Group {
     fn drop(&mut self) {
         if self.may_signal {
-            let _ = self.signal(libc::SIGKILL);
+            if let Err(error) = self.kill_blocking() {
+                std::eprintln!("could not stop program group {}: {error}", self.id);
+            }
         }
     }
+}
+
+struct Hunt {
+    ends: Instant,
+    next_kill: Instant,
+    kill_again: Duration,
+}
+
+impl Hunt {
+    fn new(limit: Duration, kill_again: Duration) -> Self {
+        let now = Instant::now();
+        Self {
+            ends: now + limit,
+            next_kill: now,
+            kill_again,
+        }
+    }
+
+    fn is_over(&mut self, group: &Group) -> io::Result<bool> {
+        let now = Instant::now();
+        let last_try = now >= self.ends;
+        let mut sent = Ok(());
+        if last_try || now >= self.next_kill {
+            sent = group.send(libc::SIGKILL);
+            self.next_kill = now + self.kill_again;
+        }
+        if group.is_dead()? {
+            return Ok(true);
+        }
+        if last_try {
+            sent?;
+            return Err(io::Error::other("a process in its group is still running"));
+        }
+        Ok(false)
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn has_running_member(group: libc::pid_t) -> io::Result<bool> {
+    let mut members: Vec<libc::pid_t> = vec![0; 64];
+    loop {
+        let bytes = libc::c_int::try_from(std::mem::size_of_val(members.as_slice()))
+            .map_err(io::Error::other)?;
+        let count = unsafe { libc::proc_listpgrppids(group, members.as_mut_ptr().cast(), bytes) };
+        let count = usize::try_from(count).unwrap_or_default();
+        if count == 0 {
+            let error = io::Error::last_os_error();
+            return match error.raw_os_error() {
+                Some(libc::EPERM) => Ok(unsafe { libc::killpg(group, 0) } == 0),
+                _ => Err(error),
+            };
+        }
+        if count < members.len() {
+            members.truncate(count);
+            return Ok(members.into_iter().any(is_running));
+        }
+        members.resize(members.len() * 2, 0);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn is_running(pid: libc::pid_t) -> bool {
+    const SIZE: libc::c_int = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
+    let filled = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            SIZE,
+        )
+    };
+    if filled <= 0 {
+        return io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH);
+    }
+    unsafe { info.assume_init() }.pbi_status != libc::SZOMB
+}
+
+#[cfg(not(target_os = "macos"))]
+fn has_running_member(group: libc::pid_t) -> io::Result<bool> {
+    std::fs::metadata(format!("/proc/{group}/stat"))?;
+    for entry in std::fs::read_dir("/proc")? {
+        let entry = entry?;
+        if !entry.file_name().as_encoded_bytes()[0].is_ascii_digit() {
+            continue;
+        }
+        match std::fs::read(entry.path().join("stat")) {
+            Ok(stat) if stat_is_running_member(&String::from_utf8_lossy(&stat), group) => {
+                return Ok(true)
+            }
+            Ok(_) => {}
+            Err(error) if is_out_of_reach(&error) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(false)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn is_out_of_reach(error: &io::Error) -> bool {
+    matches!(
+        error.raw_os_error(),
+        Some(libc::ENOENT | libc::ESRCH | libc::EACCES | libc::EPERM)
+    )
+}
+
+#[cfg(any(test, not(target_os = "macos")))]
+fn stat_is_running_member(stat: &str, group: libc::pid_t) -> bool {
+    let Some((_, fields)) = stat.rsplit_once(')') else {
+        return false;
+    };
+    let mut fields = fields.split_ascii_whitespace();
+    let state = fields.next();
+    let member_of = fields.nth(1).and_then(|id| id.parse().ok());
+    member_of == Some(group) && !matches!(state, Some("Z" | "X"))
 }
 
 struct Pipe<R> {

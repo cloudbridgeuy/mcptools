@@ -9,6 +9,7 @@ use tempfile::TempDir;
 const PATIENCE: Duration = Duration::from_secs(25);
 static EVENTS: Mutex<Vec<Event>> = Mutex::new(Vec::new());
 static REFUSED: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+static KILLS_TO_SWALLOW: Mutex<usize> = Mutex::new(0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Event {
@@ -25,6 +26,13 @@ pub(super) fn refuse(signal: i32) -> io::Result<()> {
         return Err(io::Error::from_raw_os_error(libc::EPERM));
     }
     Ok(())
+}
+
+pub(super) fn swallow(signal: i32) -> bool {
+    let mut left = KILLS_TO_SWALLOW.lock().unwrap();
+    let swallowed = signal == libc::SIGKILL && *left > 0;
+    *left -= usize::from(swallowed);
+    swallowed
 }
 
 const GH_ENV: &str = r#"env_from = { GH_TOKEN = "MCPTOOLS_TEST_GH_TOKEN" }"#;
@@ -577,6 +585,171 @@ async fn a_refused_stop_is_reported_while_the_leader_runs() {
         REFUSED.lock().unwrap().clear();
         let _ = group.signal(libc::SIGKILL);
         group.reap().await.unwrap();
+    }
+}
+
+const MISSED_MEMBER: &str = "trap '' TERM\nexec 3>alive\n/bin/cat < hold > /dev/null 2>&1 &";
+
+struct MissedMember {
+    host: Host,
+    gone: mpsc::Receiver<()>,
+    _hold: std::fs::File,
+}
+
+impl MissedMember {
+    fn new(kills_to_swallow: usize) -> Self {
+        let host = Host::new();
+        let gone = host.holders_gone("alive");
+        let hold = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .open(host.fifo("hold"))
+            .unwrap();
+        *KILLS_TO_SWALLOW.lock().unwrap() = kills_to_swallow;
+        Self {
+            host,
+            gone,
+            _hold: hold,
+        }
+    }
+
+    async fn is_dead(&self) {
+        until("missed member death", || self.gone.try_recv().is_ok()).await;
+    }
+
+    async fn finish(&self) -> Result<CliOutput, CliError> {
+        call(&self.host.tool(&format!("{MISSED_MEMBER}\necho done"))).await
+    }
+
+    async fn cancel(&self) -> Result<Finished, CliError> {
+        let path = self.host.write(
+            "bin",
+            "tool",
+            &format!("#!/bin/sh\n{MISSED_MEMBER}\ntrap exit TERM\necho > ready\nwhile :; do /bin/sleep 0.05; done\n"),
+        );
+        let mut command = Command::new(path);
+        command.current_dir(self.host.root("")).process_group(0);
+        let (sender, cancelled) = oneshot::channel();
+        let (stopped, ()) = tokio::join!(
+            run_group(command, Instant::now() + 4 * PATIENCE, 1, cancelled),
+            async {
+                until("program start", || self.host.root("ready").exists()).await;
+                drop(sender);
+            }
+        );
+        stopped
+    }
+
+    async fn drop_group(&self) {
+        let (group, input) = waiting_group(&self.host, MISSED_MEMBER);
+        drop(input);
+        until("leader exit", || group.leader_exited().unwrap()).await;
+        drop(group);
+    }
+}
+
+fn assert_killed_again_before_the_reap(events: &[Event]) {
+    let (last, kills) = events.split_last().unwrap();
+    assert_eq!(*last, Event::Reaped);
+    assert!(kills.len() >= 2, "{events:?}");
+    assert!(
+        kills
+            .iter()
+            .all(|event| *event == Event::Signal(libc::SIGKILL)),
+        "{events:?}"
+    );
+}
+
+fn assert_not_stopped<T: std::fmt::Debug>(result: Result<T, CliError>) {
+    let error = result.unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "could not stop the program: a process in its group is still running"
+    );
+}
+
+#[tokio::test]
+async fn a_member_missed_by_the_kill_is_killed_again_after_a_normal_exit() {
+    let missed = MissedMember::new(1);
+    assert_eq!(missed.finish().await.unwrap(), output(0, "done\n", ""));
+    missed.is_dead().await;
+    assert_killed_again_before_the_reap(&events());
+}
+
+#[tokio::test]
+async fn a_member_missed_by_the_kill_is_killed_again_after_a_stop() {
+    let missed = MissedMember::new(1);
+    let result = missed.cancel().await;
+    assert!(matches!(result.err(), Some(CliError::Cancelled)));
+    missed.is_dead().await;
+    let events = events();
+    assert_eq!(events[0], Event::Signal(libc::SIGTERM));
+    assert_killed_again_before_the_reap(&events[1..]);
+}
+
+#[tokio::test]
+async fn a_member_missed_by_the_kill_is_killed_again_on_drop() {
+    let missed = MissedMember::new(1);
+    missed.drop_group().await;
+    missed.is_dead().await;
+    assert!(!events().contains(&Event::Reaped));
+}
+
+#[tokio::test]
+async fn a_normal_exit_reports_a_member_that_outlives_every_kill() {
+    let missed = MissedMember::new(usize::MAX);
+    assert_not_stopped(missed.finish().await);
+    assert!(missed.gone.try_recv().is_err());
+    assert_killed_again_before_the_reap(&events());
+}
+
+#[tokio::test]
+async fn a_stop_reports_a_member_that_outlives_every_kill() {
+    let missed = MissedMember::new(usize::MAX);
+    assert_not_stopped(missed.cancel().await.map(|_| ()));
+    assert!(missed.gone.try_recv().is_err());
+    assert_killed_again_before_the_reap(&events()[1..]);
+}
+
+#[tokio::test]
+async fn a_drop_gives_up_on_a_member_that_outlives_every_kill() {
+    let missed = MissedMember::new(usize::MAX);
+    missed.drop_group().await;
+    assert!(missed.gone.try_recv().is_err());
+    assert!(events().len() >= 2);
+}
+
+#[tokio::test]
+async fn only_a_running_member_keeps_a_group_alive() {
+    let host = Host::new();
+    let (mut group, input) = waiting_group(&host, "");
+    assert!(has_running_member(group.id).unwrap());
+    drop(input);
+    until("leader exit", || group.leader_exited().unwrap()).await;
+    assert!(!has_running_member(group.id).unwrap());
+    let mut member = Command::new("/bin/sleep")
+        .arg("1000")
+        .process_group(group.id)
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    assert!(has_running_member(group.id).unwrap());
+    member.kill().await.unwrap();
+    assert!(!has_running_member(group.id).unwrap());
+    group.reap().await.unwrap();
+}
+
+#[test]
+fn a_proc_stat_line_tells_a_running_member_from_a_zombie() {
+    for (stat, running) in [
+        ("12 (sleep) S 1 7 7 0", true),
+        ("12 (a) Z 9 (b) R 1 7 7 0", true),
+        ("12 (sleep) Z 1 7 7 0", false),
+        ("12 (sleep) X 1 7 7 0", false),
+        ("12 (sleep) S 7 8 7 0", false),
+        ("12", false),
+    ] {
+        assert_eq!(stat_is_running_member(stat, 7), running, "{stat}");
     }
 }
 
