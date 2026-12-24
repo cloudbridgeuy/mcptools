@@ -49,6 +49,10 @@ A release is refused unless:
 
 The rollback drops the version commit only while it is not on `origin/main`. Once pushed, it stays. CI skips version commits, so a later run from that commit is refused: push the fix as a new commit, wait for CI, and run the script again. The version already in the files is accepted.
 
+## Rust Version
+
+CI and releases use one exact Rust version, written in each `dtolnay/rust-toolchain@X.Y.Z` step of `.github/workflows/ci.yml` and `release.yml`. To raise it, change every one of those steps in one commit and run `cargo xtask lint` with that version. `crates/core/tests/workflow_toolchain.rs` fails when a step floats or the steps disagree. `dependabot.yml` still uses `stable`.
+
 ## Assets
 
 Releases are macOS only: `mcptools-Darwin-arm64` and `mcptools-Darwin-x86_64`. `mcptools upgrade` and `scripts/install.sh` look for these exact names, and a test in `crates/core/src/upgrade.rs` compares them with `release.yml`.

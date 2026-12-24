@@ -76,6 +76,8 @@ Detection, version parsing, and scope selection are pure functions in `xtask/src
 
 The CI `Test Suite` job and the Dependabot workflow run `cargo xtask lint --verbose --require-chrome --no-machete --no-typos` on `ubuntu-latest`, with the Google Chrome of the runner image. If that Chrome is missing or older than 156, the job fails. In CI, machete and typos have their own jobs. Do not replace this with `cargo test`: it runs a whole binary in one process, so tests that set environment variables break other tests.
 
+CI pins the Rust version; see [release.md](release.md#rust-version) for where it lives and how to raise it.
+
 ## Git Hook Management
 
 Hook management is integrated into the lint subcommand:
